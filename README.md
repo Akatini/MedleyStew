@@ -12,4 +12,6 @@ cmake --build build
 .\build\MedleyStew.exe
 ```
 
+构建文件放在项目的 `build/`，可直接启动的本地 Demo 和运行依赖放在 `bin/`。
+
 当前笔记使用纯文本。Word 版式对照和手写 LaTeX 样式见 [单栏 Word 版式样稿](experiments/simple-word/README.md)。
