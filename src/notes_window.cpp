@@ -2,10 +2,10 @@
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
@@ -34,9 +34,8 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* header = new QWidget(frame);
     header->setObjectName("header");
-    auto* headerLayout = new QGridLayout(header);
+    auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(18, 0, 18, 0);
-    headerLayout->setHorizontalSpacing(8);
     header->setFixedHeight(49);
 
     auto* menus = new QMenuBar(header);
@@ -45,21 +44,12 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* fileMenu = menus->addMenu(tr("文件"));
     auto* editMenu = menus->addMenu(tr("编辑"));
 
-    documentName_ = new QLabel(header);
-    documentName_->setObjectName("documentName");
-    documentName_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    documentName_->setAlignment(Qt::AlignCenter);
     editStatus_ = new QLabel(header);
     editStatus_->setObjectName("editStatus");
     editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    headerLayout->setColumnStretch(0, 1);
-    headerLayout->setColumnStretch(1, 2);
-    headerLayout->setColumnStretch(2, 1);
-    headerLayout->setColumnMinimumWidth(0, 142);
-    headerLayout->setColumnMinimumWidth(2, 142);
-    headerLayout->addWidget(menus, 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
-    headerLayout->addWidget(documentName_, 0, 1);
-    headerLayout->addWidget(editStatus_, 0, 2);
+    headerLayout->addWidget(menus, 0, Qt::AlignVCenter);
+    headerLayout->addStretch();
+    headerLayout->addWidget(editStatus_);
     layout->addWidget(header);
 
     auto addCommand = [this](QMenu* menu, const QString& label, QKeySequence::StandardKey shortcut,
@@ -115,7 +105,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     setStyleSheet(QStringLiteral(R"css(
         QWidget { font-family: "Segoe UI", "Microsoft YaHei UI"; color: #253431; }
         QWidget#header { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
-        QLabel#documentName { font-size: 14px; font-weight: 600; }
         QLabel#editStatus { color: #506962; font-size: 12px; }
         QMenuBar#noteMenus { background: transparent; font-size: 13px; spacing: 4px; }
         QMenuBar#noteMenus::item {
@@ -262,11 +251,11 @@ void NotesWindow::loadNote(const QString& text, const QString& path, const QStri
 
 void NotesWindow::updateTitle()
 {
-    setWindowTitle(tr("%1[*] · MedleyStew").arg(name_));
+    const auto productName = QCoreApplication::applicationName();
+    setWindowTitle(path_.isEmpty() ? productName + "[*]"
+                                  : tr("%1[*] · %2").arg(name_, productName));
     const bool modified = editor_->document()->isModified();
     setWindowModified(modified);
-    documentName_->setText(name_);
-    documentName_->setToolTip(path_.isEmpty() ? name_ : path_);
     editStatus_->setText(modified ? tr("有未保存更改") : path_.isEmpty() ? QString{} : tr("已保存"));
 }
 

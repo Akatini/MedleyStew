@@ -25,7 +25,6 @@ private:
     void updateCount();
 
     QPlainTextEdit* editor_;
-    QLabel* documentName_ = nullptr;
     QLabel* editStatus_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QString path_;
