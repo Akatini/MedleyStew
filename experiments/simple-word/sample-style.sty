@@ -1,0 +1,63 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{sample-style}[2026/12/20 MedleyStew single-column layout]
+\RequirePackage{fontspec}
+\RequirePackage{xeCJK}
+\RequirePackage{geometry}
+\RequirePackage{xcolor}
+\RequirePackage{enumitem}
+
+\geometry{paperwidth=595.3bp,paperheight=841.9bp,margin=72bp}
+\setmainfont{Times New Roman}
+\setCJKmainfont{SimSun}
+\newCJKfontfamily\SampleHei{SimHei}
+\definecolor{SampleBlue}{HTML}{245678}
+\definecolor{SampleGray}{HTML}{526476}
+\xeCJKsetup{
+  PunctStyle=plain,
+  CJKglue={\hskip 0bp plus 0.45bp minus 0.25bp},
+  CJKecglue={\hskip 0bp}
+}
+\setlength{\topskip}{22.5bp}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{0pt}
+\pagestyle{empty}
+\raggedbottom
+
+\AtBeginDocument{%
+  \fontsize{11bp}{17bp}\selectfont
+  \hyphenpenalty=10000
+}
+
+% Each style specifies baseline spacing and the gap from the previous block.
+\NewDocumentCommand\SampleBlock{m m m m +m}{%
+  \par\vskip\dimexpr#1-#2\relax
+  \begingroup
+    \fontsize{#3}{#2}\selectfont
+    \lineskiplimit=-20bp
+    #4\relax
+    #5\par
+  \endgroup
+}
+
+\NewDocumentCommand\ArchiveTitle{m}{\SampleBlock{28bp}{28bp}{21bp}{\centering\SampleHei}{#1}}
+\NewDocumentCommand\ArchiveSubtitle{m}{\SampleBlock{26.5bp}{16bp}{10bp}{\centering\color{SampleGray}}{#1}}
+\NewDocumentCommand\ArchiveHeading{m}{%
+  \SampleBlock{31.25bp}{21bp}{14bp}{\raggedright\SampleHei\color{SampleBlue}}{#1}%
+  \nobreak\vskip-1.5bp\relax
+}
+\NewDocumentCommand\ArchiveText{+m}{\SampleBlock{22bp}{17bp}{11bp}{\parindent=22bp}{#1}}
+\NewDocumentCommand\ArchiveNote{m}{\SampleBlock{23.5bp}{16bp}{10bp}{\raggedleft\color{SampleGray}}{#1}}
+\NewDocumentCommand\ArchiveHighlight{m}{\textcolor{SampleBlue}{#1}}
+
+\newlist{ArchiveChecklist}{enumerate}{1}
+\setlist[ArchiveChecklist]{
+  label=\arabic*.,
+  leftmargin=38bp,
+  labelwidth=18bp,
+  labelsep=0bp,
+  align=left,
+  topsep=3bp,
+  partopsep=0bp,
+  itemsep=2bp,
+  parsep=0bp
+}
