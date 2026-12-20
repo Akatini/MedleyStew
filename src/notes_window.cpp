@@ -5,47 +5,159 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QStringDecoder>
 #include <QTextCursor>
 #include <QTextDocument>
-#include <QToolBar>
+#include <QToolButton>
+#include <QVBoxLayout>
 
 NotesWindow::NotesWindow(QWidget* parent)
     : QMainWindow(parent), editor_(new QPlainTextEdit(this))
 {
-    resize(1120, 770);
+    resize(1120, 760);
     setMinimumSize(560, 420);
 
-    editor_->setObjectName("noteEditor");
-    editor_->setAccessibleName(tr("笔记正文"));
-    editor_->setPlaceholderText(tr("开始写作…"));
-    editor_->setTabChangesFocus(false);
-    setCentralWidget(editor_);
+    auto* frame = new QWidget(this);
+    auto* layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    setCentralWidget(frame);
 
-    auto* toolbar = addToolBar(tr("笔记"));
-    toolbar->setMovable(false);
-    auto addCommand = [this, toolbar](const QString& label, const QKeySequence& shortcut, auto handler) {
-        auto* action = toolbar->addAction(label, this, handler);
+    auto* header = new QWidget(frame);
+    header->setObjectName("header");
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(26, 0, 26, 0);
+    header->setFixedHeight(57);
+    auto* brand = new QLabel("MedleyStew", header);
+    brand->setObjectName("brand");
+    documentName_ = new QLabel(header);
+    documentName_->setObjectName("documentName");
+    documentName_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    documentName_->setAlignment(Qt::AlignCenter);
+    editStatus_ = new QLabel(header);
+    editStatus_->setObjectName("editStatus");
+    editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto* right = new QWidget(header);
+    auto* rightLayout = new QHBoxLayout(right);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    rightLayout->addWidget(editStatus_);
+    const int headerEdgeWidth = qMax(brand->sizeHint().width(), 112);
+    brand->setFixedWidth(headerEdgeWidth);
+    right->setFixedWidth(headerEdgeWidth);
+    headerLayout->addWidget(brand);
+    headerLayout->addWidget(documentName_, 1);
+    headerLayout->addWidget(right);
+    layout->addWidget(header);
+
+    auto* toolbar = new QWidget(frame);
+    toolbar->setObjectName("noteCommands");
+    toolbar->setFixedHeight(49);
+    auto* commands = new QHBoxLayout(toolbar);
+    commands->setContentsMargins(24, 0, 24, 0);
+    commands->setSpacing(5);
+    layout->addWidget(toolbar);
+
+    auto addCommand = [this, toolbar, commands](const QString& label, const QKeySequence& shortcut,
+                                                auto handler, const char* name = "") {
+        auto* action = new QAction(label, this);
         action->setShortcut(shortcut);
+        action->setToolTip(tr("%1（%2）").arg(label, shortcut.toString(QKeySequence::NativeText)));
+        connect(action, &QAction::triggered, this, handler);
+        addAction(action);
+        auto* button = new QToolButton(toolbar);
+        button->setObjectName(name);
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setDefaultAction(action);
+        commands->addWidget(button);
         return action;
     };
     addCommand(tr("新建"), QKeySequence::New, &NotesWindow::createNote);
     addCommand(tr("打开"), QKeySequence::Open, &NotesWindow::openNote);
-    addCommand(tr("保存"), QKeySequence::Save, [this] { saveNote(); });
+    addCommand(tr("保存"), QKeySequence::Save, [this] { saveNote(); }, "saveButton");
     addCommand(tr("另存为"), QKeySequence::SaveAs, [this] { saveNote(true); });
 
-    toolbar->addSeparator();
+    auto* divider = new QFrame(toolbar);
+    divider->setObjectName("commandDivider");
+    divider->setFixedSize(1, 19);
+    commands->addSpacing(5);
+    commands->addWidget(divider);
+    commands->addSpacing(5);
     auto* undo = addCommand(tr("撤销"), QKeySequence::Undo, [this] { editor_->undo(); });
     auto* redo = addCommand(tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
+    commands->addStretch();
     undo->setEnabled(false);
     redo->setEnabled(false);
     connect(editor_, &QPlainTextEdit::undoAvailable, undo, &QAction::setEnabled);
     connect(editor_, &QPlainTextEdit::redoAvailable, redo, &QAction::setEnabled);
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+
+    editor_->setObjectName("noteEditor");
+    editor_->setAccessibleName(tr("笔记正文"));
+    editor_->setPlaceholderText(tr("开始写作…"));
+    editor_->setTabChangesFocus(false);
+    editor_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    editor_->setFrameShape(QFrame::NoFrame);
+    editor_->setMaximumWidth(730);
+    auto* writingArea = new QWidget(frame);
+    writingArea->setObjectName("writingArea");
+    auto* writingLayout = new QHBoxLayout(writingArea);
+    writingLayout->setContentsMargins(24, 28, 24, 18);
+    writingLayout->addStretch();
+    writingLayout->addWidget(editor_, 10);
+    writingLayout->addStretch();
+    layout->addWidget(writingArea, 1);
+
+    auto* footer = new QWidget(frame);
+    footer->setObjectName("footer");
+    footer->setFixedHeight(34);
+    auto* footerLayout = new QHBoxLayout(footer);
+    footerLayout->setContentsMargins(26, 0, 26, 0);
+    characterCount_ = new QLabel(footer);
+    footerLayout->addStretch();
+    footerLayout->addWidget(characterCount_);
+    layout->addWidget(footer);
+    connect(editor_, &QPlainTextEdit::textChanged, this, &NotesWindow::updateCount);
+
+    setStyleSheet(QStringLiteral(R"css(
+        QWidget { font-family: "Segoe UI", "Microsoft YaHei UI"; color: #253431; }
+        QWidget#header { background: #f8faf8; }
+        QLabel#brand { color: #244940; font-size: 18px; font-weight: 700; }
+        QLabel#documentName { font-size: 14px; font-weight: 600; }
+        QLabel#editStatus { color: #506962; font-size: 12px; }
+        QWidget#noteCommands {
+            background: #f8faf8; border-top: 1px solid #e7ece8; border-bottom: 1px solid #e3e9e4;
+        }
+        QFrame#commandDivider { background: #dbe4de; }
+        QToolButton {
+            border: 1px solid transparent; border-radius: 6px; padding: 5px 11px;
+            font-size: 13px; min-height: 18px;
+        }
+        QToolButton:hover { background: #eaf1ec; }
+        QToolButton:pressed { background: #dce9e0; }
+        QToolButton:focus { border: 1px solid #528475; }
+        QToolButton:disabled { color: #88958f; }
+        QToolButton#saveButton { background: #285c4e; color: #ffffff; }
+        QToolButton#saveButton:hover { background: #336c5d; }
+        QToolButton#saveButton:pressed { background: #214d42; }
+        QWidget#writingArea { background: #fffefa; }
+        QPlainTextEdit#noteEditor {
+            background: #fffefa; border: 0; color: #202a27;
+            font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 17px;
+            selection-background-color: #d8eae0; selection-color: #17352b;
+        }
+        QScrollBar:vertical { background: #fffefa; width: 11px; margin: 0 2px; }
+        QScrollBar::handle:vertical { background: #cbd8d0; border-radius: 3px; min-height: 24px; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        QWidget#footer { background: #f8faf8; border-top: 1px solid #e3e9e4; }
+        QWidget#footer QLabel { color: #506962; font-size: 12px; }
+    )css"));
 
     QFile example(":/example.txt");
     if (example.open(QIODevice::ReadOnly)) {
@@ -138,13 +250,28 @@ void NotesWindow::loadNote(const QString& text, const QString& path, const QStri
     editor_->moveCursor(QTextCursor::Start);
     editor_->document()->setModified(false);
     updateTitle();
+    updateCount();
     editor_->setFocus();
 }
 
 void NotesWindow::updateTitle()
 {
     setWindowTitle(tr("%1[*] · MedleyStew").arg(name_));
-    setWindowModified(editor_->document()->isModified());
+    const bool modified = editor_->document()->isModified();
+    setWindowModified(modified);
+    documentName_->setText(name_);
+    documentName_->setToolTip(path_.isEmpty() ? name_ : path_);
+    editStatus_->setText(modified ? tr("有未保存更改") : path_.isEmpty() ? QString{} : tr("已保存"));
+}
+
+void NotesWindow::updateCount()
+{
+    const auto characters = editor_->toPlainText().toUcs4();
+    qsizetype count = 0;
+    for (const auto character : characters) {
+        count += !QChar::isSpace(character);
+    }
+    characterCount_->setText(tr("%1 字符").arg(count));
 }
 
 void NotesWindow::closeEvent(QCloseEvent* event)
