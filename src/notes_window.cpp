@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSaveFile>
 #include <QStringDecoder>
 #include <QTextCursor>
@@ -157,6 +158,20 @@ NotesWindow::NotesWindow(QWidget* parent)
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QWidget#footer { background: #f8faf8; border-top: 1px solid #e3e9e4; }
         QWidget#footer QLabel { color: #506962; font-size: 12px; }
+        QMessageBox { background: #f8faf8; }
+        QMessageBox QLabel { background: transparent; color: #253431; font-size: 14px; }
+        QMessageBox QPushButton {
+            background: #ffffff; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 6px; padding: 5px 12px; min-width: 60px; min-height: 22px;
+            font-size: 13px;
+        }
+        QMessageBox QPushButton:hover { background: #eaf1ec; }
+        QMessageBox QPushButton:focus { border-color: #528475; }
+        QMessageBox QPushButton:default {
+            background: #285c4e; color: #ffffff; border-color: #285c4e;
+        }
+        QMessageBox QPushButton:default:hover { background: #336c5d; }
+        QMessageBox QPushButton:default:focus { border-color: #528475; }
     )css"));
 
     QFile example(":/example.txt");
@@ -235,10 +250,16 @@ bool NotesWindow::confirmClose()
     if (!editor_->document()->isModified()) {
         return true;
     }
-    const auto choice = QMessageBox::question(this, tr("保存更改"),
-                                               tr("要保存「%1」中的更改吗？").arg(name_),
-                                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
-                                               QMessageBox::Save);
+    QMessageBox prompt(QMessageBox::Question, tr("保存更改"), {},
+                       QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    prompt.setTextFormat(Qt::PlainText);
+    prompt.setText(tr("要保存「%1」中的更改吗？").arg(name_));
+    prompt.button(QMessageBox::Save)->setText(tr("保存"));
+    prompt.button(QMessageBox::Discard)->setText(tr("不保存"));
+    prompt.button(QMessageBox::Cancel)->setText(tr("取消"));
+    prompt.setDefaultButton(QMessageBox::Save);
+    prompt.setEscapeButton(QMessageBox::Cancel);
+    const int choice = prompt.exec();
     return choice == QMessageBox::Discard || (choice == QMessageBox::Save && saveNote());
 }
 
