@@ -1,4 +1,5 @@
 #include "notes_window.h"
+#include "latex_compiler.h"
 #include "note_styles.h"
 #include "review_pane.h"
 
@@ -10,7 +11,6 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,15 +24,12 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QStandardPaths>
 #include <QStringDecoder>
-#include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -221,8 +218,19 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewTools->setObjectName("reviewTools");
     auto* reviewLayout = new QHBoxLayout(reviewTools);
     reviewLayout->setContentsMargins(24, 6, 24, 6);
-    auto* sourceReview = new QLabel(tr("LaTeX 源码"), reviewTools);
+    auto* reviewChoices = new QButtonGroup(reviewTools);
+    auto* sourceReview = new QPushButton(tr("LaTeX 源码"), reviewTools);
+    sourceReview->setObjectName("reviewShowSource");
+    sourceReview->setCheckable(true);
+    sourceReview->setChecked(true);
+    auto* pdfReview = new QPushButton(tr("PDF 渲染"), reviewTools);
+    pdfReview->setObjectName("reviewShowPdf");
+    pdfReview->setCheckable(true);
+    reviewChoices->addButton(sourceReview);
+    reviewChoices->addButton(pdfReview);
     reviewLayout->addWidget(sourceReview);
+    reviewLayout->addWidget(pdfReview);
+    reviewLayout->addSpacing(10);
     auto* compare = new QCheckBox(tr("并排对比"), reviewTools);
     compare->setObjectName("reviewCompare");
     compare->setChecked(true);
@@ -239,6 +247,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     workspace->setHandleWidth(5);
     workspace->addWidget(writingArea);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
+    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview] {
+        reviewPane_->setView(sourceReview->isChecked() ? ReviewPane::View::Source : ReviewPane::View::Pdf);
+    });
     workspace->addWidget(reviewPane_);
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
@@ -257,9 +268,11 @@ NotesWindow::NotesWindow(QWidget* parent)
         const bool comparing = reviewing && compare->isChecked();
         reviewTools->setVisible(reviewing);
         writingArea->setVisible(!reviewing || comparing);
+        reviewPane_->setComparing(comparing);
         reviewPane_->setActive(reviewing);
         if (comparing) {
-            workspace->setSizes({1, 1});
+            const int half = (workspace->width() - workspace->handleWidth()) / 2;
+            workspace->setSizes({half, half});
         }
         updateCommands();
     };
@@ -333,6 +346,16 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPushButton#styleCard:focus { border: 2px solid #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QWidget#reviewTools QPushButton, QPushButton#reviewRetry {
+            background: transparent; border: 1px solid transparent;
+            border-radius: 6px; padding: 5px 10px; font-size: 13px;
+        }
+        QWidget#reviewTools QPushButton:hover, QPushButton#reviewRetry:hover { background: #eaf1ec; }
+        QWidget#reviewTools QPushButton:checked { background: #deece4; color: #244b3f; }
+        QWidget#reviewTools QPushButton:focus, QPushButton#reviewRetry:focus { border-color: #528475; }
+        QWidget#reviewPdfPanel { background: #f4f7f4; }
+        QPdfView#reviewPdf { background: #eaf0ec; }
+        QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
         QSplitter#reviewWorkspace::handle { background: #e3e9e4; }
         QPlainTextEdit#reviewSource {
             background: #f4f7f4; color: #22342e; font-size: 14px;
@@ -456,14 +479,6 @@ bool NotesWindow::saveNote(bool choosePath)
 
 void NotesWindow::exportPdf()
 {
-    const auto appFolder = QCoreApplication::applicationDirPath();
-    const auto compiler = QStandardPaths::findExecutable(QStringLiteral("tectonic"), {appFolder});
-    const auto program = compiler.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("tectonic")) : compiler;
-    if (program.isEmpty()) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), tr("请将 TeX 编译器 Tectonic 放在 MedleyStew 旁边或加入 PATH。"));
-        return;
-    }
-
     QFileDialog destination(this, tr("导出 PDF"), QFileInfo(path_).absolutePath(), tr("PDF 文件 (*.pdf)"));
     destination.setAcceptMode(QFileDialog::AcceptSave);
     destination.setDefaultSuffix(QStringLiteral("pdf"));
@@ -477,52 +492,30 @@ void NotesWindow::exportPdf()
         return;
     }
 
-    QTemporaryDir job(QDir(appFolder).filePath(QStringLiteral(".latex-XXXXXX")));
-    if (!job.isValid()) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), tr("无法在程序目录中创建编译目录。"));
-        return;
-    }
-    QFile input(job.filePath(QStringLiteral("note.tex")));
     const auto source = NoteStyles::toLatex(*editor_->document()).toUtf8();
-    if (!input.open(QIODevice::WriteOnly) || input.write(source) != source.size() || !input.flush()) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), input.errorString());
-        return;
-    }
-    input.close();
-
-    QProcess process;
-    process.setWorkingDirectory(job.path());
-    process.setProgram(program);
-    process.setArguments({QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted"),
-                          QStringLiteral("note.tex")});
+    QByteArray pdf;
+    QString error;
+    LatexCompiler compiler;
     QProgressDialog progress(tr("正在用 LaTeX 排版…"), tr("取消"), 0, 0, this);
     progress.setWindowTitle(tr("导出 PDF"));
     progress.setMinimumDuration(0);
-    connect(&process, &QProcess::finished, &progress, &QDialog::accept);
-    connect(&process, &QProcess::errorOccurred, &progress, &QDialog::accept);
-    QTimer::singleShot(0, &progress, [&] { process.start(); });
-    progress.exec();
-    if (progress.wasCanceled() || progress.result() != QDialog::Accepted) {
-        if (process.state() != QProcess::NotRunning) {
-            process.kill();
-            process.waitForFinished(3000);
-        }
+    connect(&compiler, &LatexCompiler::ready, &progress, [&](const QByteArray& rendered) {
+        pdf = rendered;
+        progress.accept();
+    });
+    connect(&compiler, &LatexCompiler::failed, &progress, [&](const QString& details) {
+        error = details;
+        progress.accept();
+    });
+    QTimer::singleShot(0, &progress, [&] { compiler.compile(source); });
+    if (progress.exec() != QDialog::Accepted) {
         return;
     }
-    QFile compiled(job.filePath(QStringLiteral("note.pdf")));
-    if (process.error() == QProcess::FailedToStart || process.exitStatus() != QProcess::NormalExit
-        || process.exitCode() != 0 || !compiled.open(QIODevice::ReadOnly)) {
-        const auto log = QString::fromUtf8(process.readAllStandardError()).trimmed();
-        QMessageBox::warning(this, tr("无法导出 PDF"),
-                             log.isEmpty() ? process.errorString() : log.right(1800));
+    if (pdf.isEmpty()) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), error);
         return;
     }
-    const auto pdf = compiled.readAll();
     QSaveFile output(outputPath);
-    if (!pdf.startsWith("%PDF-") || compiled.error() != QFileDevice::NoError) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), tr("未能读取编译生成的 PDF。"));
-        return;
-    }
     if (!output.open(QIODevice::WriteOnly) || output.write(pdf) != pdf.size() || !output.commit()) {
         QMessageBox::warning(this, tr("无法导出 PDF"), output.errorString());
     }

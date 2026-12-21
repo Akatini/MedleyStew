@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(MedleyStew VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PdfWidgets)
 qt_standard_project_setup()
 
 qt_add_executable(MedleyStew WIN32
@@ -12,6 +12,8 @@ qt_add_executable(MedleyStew WIN32
     src/note_styles.h
     src/review_pane.cpp
     src/review_pane.h
+    src/latex_compiler.cpp
+    src/latex_compiler.h
 )
 qt_add_resources(MedleyStew example
     PREFIX "/"
@@ -25,7 +27,7 @@ qt_add_resources(MedleyStew latex_template
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)
-target_link_libraries(MedleyStew PRIVATE Qt6::Widgets)
+target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets)
 
 if(MSVC)
     target_compile_options(MedleyStew PRIVATE /utf-8)

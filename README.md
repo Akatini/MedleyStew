@@ -6,12 +6,16 @@
 
 - 点击顶部「样式」展开样式库。在段落中放置光标，或选中多段文字，再点击正文、标题、副标题、小标题、落款或编号清单。
 - 「编辑小标题样式」修改该笔记中所有小标题的中文字体和字号。笔记保存为可独立编译的 `.tex`，也可以从 UTF-8 `.txt` 开始编辑。
-- 「LaTeX 源码」可编辑正文命令和小标题的字体、字号参数。当前支持本版本生成的模板和命令。
+- 「编辑 → 编辑 LaTeX 源码」可修改正文命令和小标题参数。当前支持本版本生成的模板和命令。
 - 「文件 → 导出 PDF」用 Tectonic 编译当前的 LaTeX。Tectonic 可放在程序旁边，或通过 PATH 查找。排版使用本机的宋体、黑体、楷体和 Times New Roman。
+
+## 审阅
+
+点击顶部「审阅」，切换「LaTeX 源码」和「PDF 渲染」。勾选「并排对比」时，左侧可以继续编辑，右侧源码随输入更新，PDF 在输入停顿后重新排版。取消勾选时，预览占满正文区。点击「返回编辑」回到原来的正文和光标位置。
 
 ## 构建
 
-需要 CMake 3.21 及以上、支持 C++20 的编译器，以及与编译器匹配的 Qt 6.5 及以上版本。确保当前终端能找到 Qt 和编译器。Windows 上使用 MSYS2 的 UCRT64 环境时，所需的 Qt 软件包为 `mingw-w64-ucrt-x86_64-qt6-base`。
+需要 CMake 3.21 及以上、支持 C++20 的编译器，以及与编译器匹配的 Qt 6.5 及以上版本（Widgets 和 PDF Widgets）。Windows 上使用 MSYS2 的 UCRT64 环境时，Qt 软件包为 `mingw-w64-ucrt-x86_64-qt6-base` 和 `mingw-w64-ucrt-x86_64-qt6-pdf`。
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
