@@ -238,12 +238,6 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(17, 14, 17, 14);
     layout->setSpacing(12);
-    auto* heading = new QLabel(dialog.windowTitle(), &dialog);
-    auto headingFont = heading->font();
-    headingFont.setPointSize(14);
-    headingFont.setBold(true);
-    heading->setFont(headingFont);
-    layout->addWidget(heading);
     auto* identity = new QFormLayout;
     identity->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     layout->addLayout(identity);
