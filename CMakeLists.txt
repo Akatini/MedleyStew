@@ -63,10 +63,96 @@ if(WIN32)
             "${MEDLEYSTEW_MINGW_THREAD_RUNTIME}" DESTINATION ".")
     endif()
 
-    find_program(MEDLEYSTEW_TECTONIC_EXECUTABLE NAMES tectonic)
-    if(MEDLEYSTEW_TECTONIC_EXECUTABLE)
-        install(PROGRAMS "${MEDLEYSTEW_TECTONIC_EXECUTABLE}" DESTINATION "." RENAME tectonic.exe)
-    endif()
+    find_program(MEDLEYSTEW_TECTONIC_EXECUTABLE NAMES tectonic REQUIRED)
+    set(MEDLEYSTEW_TEX_BUNDLE "" CACHE FILEPATH
+        "Optional offline Tectonic ZIP bundle prepared for the supported templates")
+    set(tex_runtime "${PROJECT_BINARY_DIR}/tex-runtime")
+    set(tex_template "${PROJECT_SOURCE_DIR}/experiments/simple-word/sample-style.sty")
+    set(tex_sample "${PROJECT_SOURCE_DIR}/assets/example.tex")
+    set(prepare_tex "${PROJECT_BINARY_DIR}/PrepareTexRuntime.cmake")
+    file(GENERATE OUTPUT "${prepare_tex}" CONTENT [=[
+        cmake_minimum_required(VERSION 3.21)
+        file(MAKE_DIRECTORY "${RUNTIME}")
+        file(COPY_FILE "${TEMPLATE}" "${RUNTIME}/sample-style.sty" ONLY_IF_DIFFERENT)
+        file(READ "${SAMPLE}" sample)
+        file(WRITE "${RUNTIME}/verify.tex"
+            "\\documentclass{article}\n\\usepackage{sample-style}\n\\begin{document}\n${sample}\\end{document}\n")
+
+        function(compile_fixture result cache)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TECTONIC_CACHE_DIR=${cache}"
+                "${TECTONIC}" -X compile --untrusted --reruns 0 ${ARGN} verify.tex
+                WORKING_DIRECTORY "${RUNTIME}" TIMEOUT 180
+                RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+            set(${result} "${status}" PARENT_SCOPE)
+            set(compile_log "${log}\n${errors}" PARENT_SCOPE)
+        endfunction()
+
+        function(pack_cache source)
+            file(GLOB files LIST_DIRECTORIES false RELATIVE "${source}" "${source}/*")
+            list(REMOVE_ITEM files SHA256SUM)
+            file(MAKE_DIRECTORY "${RUNTIME}/bundle-input")
+            set(fingerprint "")
+            foreach(file IN LISTS files)
+                file(SHA256 "${source}/${file}" hash)
+                string(APPEND fingerprint "${file}:${hash}\n")
+                file(COPY_FILE "${source}/${file}" "${RUNTIME}/bundle-input/${file}" ONLY_IF_DIFFERENT)
+            endforeach()
+            string(SHA256 digest "${fingerprint}")
+            file(WRITE "${RUNTIME}/bundle-input/SHA256SUM" "${digest}\n")
+            list(APPEND files SHA256SUM)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${RUNTIME}/bundle.zip"
+                --format=zip -- ${files}
+                WORKING_DIRECTORY "${RUNTIME}/bundle-input" COMMAND_ERROR_IS_FATAL ANY)
+        endfunction()
+
+        if(USER_BUNDLE)
+            file(COPY_FILE "${USER_BUNDLE}" "${RUNTIME}/bundle.zip" ONLY_IF_DIFFERENT)
+        else()
+            # The current Tectonic release uses this TeX Live bundle revision.
+            set(origin "https://relay.fullyjustified.net/default_bundle_v33.tar")
+            set(fingerprint "6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c")
+            set(cache "$ENV{TECTONIC_CACHE_DIR}")
+            if(NOT cache)
+                set(cache "$ENV{LOCALAPPDATA}/TectonicProject/Tectonic/cache")
+            endif()
+            set(cached_files "${cache}/bundles/data/${fingerprint}")
+            if(EXISTS "${cached_files}/tectonic-format-latex.tex")
+                pack_cache("${cached_files}")
+                compile_fixture(offline "${RUNTIME}/cache" --only-cached --bundle bundle.zip)
+            endif()
+            if(NOT DEFINED offline OR NOT offline STREQUAL "0")
+                message(STATUS "Preparing the bundled TeX resources for this build")
+                set(bootstrap "${RUNTIME}/bootstrap-cache")
+                compile_fixture(online "${bootstrap}" --bundle "${origin}")
+                if(NOT online STREQUAL "0")
+                    message(FATAL_ERROR "Cannot prepare the TeX resources:\n${compile_log}")
+                endif()
+                pack_cache("${bootstrap}/bundles/data/${fingerprint}")
+                unset(offline)
+            endif()
+        endif()
+        if(NOT DEFINED offline)
+            compile_fixture(offline "${RUNTIME}/cache" --only-cached --bundle bundle.zip)
+        endif()
+        if(NOT offline STREQUAL "0")
+            message(FATAL_ERROR "The bundled TeX resources failed offline verification:\n${compile_log}")
+        endif()
+        file(TOUCH "${RUNTIME}/verified")
+    ]=])
+    add_custom_command(OUTPUT "${tex_runtime}/verified"
+        BYPRODUCTS "${tex_runtime}/bundle.zip"
+        COMMAND "${CMAKE_COMMAND}" "-DRUNTIME=${tex_runtime}" "-DTECTONIC=${MEDLEYSTEW_TECTONIC_EXECUTABLE}"
+            "-DTEMPLATE=${tex_template}" "-DSAMPLE=${tex_sample}" "-DUSER_BUNDLE=${MEDLEYSTEW_TEX_BUNDLE}"
+            -P "${prepare_tex}"
+        DEPENDS "${prepare_tex}" "${tex_template}" "${tex_sample}"
+            "${MEDLEYSTEW_TECTONIC_EXECUTABLE}" ${MEDLEYSTEW_TEX_BUNDLE}
+        COMMENT "Preparing and verifying the offline LaTeX resources"
+        VERBATIM
+    )
+    add_custom_target(MedleyStewTexRuntime DEPENDS "${tex_runtime}/verified")
+    install(PROGRAMS "${MEDLEYSTEW_TECTONIC_EXECUTABLE}" DESTINATION "." RENAME tectonic.exe)
+    install(FILES "${tex_runtime}/bundle.zip" DESTINATION "tex-runtime")
+    install(DIRECTORY "${tex_runtime}/cache/formats" DESTINATION "tex-runtime/cache")
 
     install(CODE [=[
         function(publish_medleystew)
@@ -106,7 +192,7 @@ if(WIN32)
     add_custom_target(MedleyStewDeploy ALL
         COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}"
             --config "$<CONFIG>" --prefix "${MEDLEYSTEW_RUN_DIR}"
-        DEPENDS MedleyStew
+        DEPENDS MedleyStew MedleyStewTexRuntime
         COMMENT "Deploying MedleyStew to ${MEDLEYSTEW_RUN_DIR}"
         VERBATIM
     )

@@ -21,7 +21,6 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     : QWidget(parent), document_(document), sourceView_(new QPlainTextEdit(this)),
       pdfDocument_(new QPdfDocument(this)), pdfView_(new QPdfView(this)),
       pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
-      prepare_(new QPushButton(tr("准备排版资源"), this)),
       pages_(new QStackedLayout(this)), compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
 {
     setObjectName("reviewPane");
@@ -61,49 +60,30 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     retry_->setObjectName("reviewRetry");
     retry_->hide();
     footer->addWidget(retry_);
-    prepare_->setObjectName("reviewRetry");
-    prepare_->setToolTip(tr("首次使用时下载 LaTeX 排版所需的资源"));
-    prepare_->hide();
-    footer->addWidget(prepare_);
     layout->addLayout(footer);
     pages_->addWidget(pdfPanel);
 
     debounce_->setSingleShot(true);
     connect(debounce_, &QTimer::timeout, this, &ReviewPane::startPdf);
     connect(retry_, &QPushButton::clicked, this, [this] { schedulePdf(0); });
-    connect(prepare_, &QPushButton::clicked, this, &ReviewPane::prepareResources);
     connect(compiler_, &LatexCompiler::ready, this, &ReviewPane::finishPdf);
     connect(compiler_, &LatexCompiler::failed, this, [this](LatexCompiler::Error error, const QString& details) {
-        const bool wasPreparing = preparing_;
         if (!acceptResult()) {
             return;
         }
         const bool missing = error == LatexCompiler::Error::MissingResources;
         const bool timedOut = error == LatexCompiler::Error::TimedOut;
-        if (wasPreparing) {
-            pdfStatus_->setText(timedOut ? tr("准备资源超时，请检查网络") : tr("无法准备排版资源"));
-        } else if (missing) {
-            pdfStatus_->setText(tr("本机缺少 LaTeX 排版资源"));
+        if (missing) {
+            pdfStatus_->setText(tr("缺少离线 TeX 资源，请重新部署程序"));
         } else {
             pdfStatus_->setText(timedOut ? tr("PDF 排版超时") : tr("PDF 编译失败"));
         }
         pdfStatus_->setToolTip(details);
         retry_->show();
-        prepare_->setVisible(missing || timedOut || wasPreparing);
     });
     connect(compiler_, &LatexCompiler::cancelled, this, [this] {
-        const bool cancelledPreparation = preparationCancelled_;
-        preparationCancelled_ = false;
-        preparing_ = false;
-        prepare_->setText(tr("准备排版资源"));
         if (active_ && view_ == View::Pdf) {
-            if (cancelledPreparation) {
-                pdfStatus_->setText(tr("已取消准备资源"));
-                retry_->show();
-                prepare_->show();
-            } else {
-                schedulePdf(0);
-            }
+            schedulePdf(0);
         }
     });
 }
@@ -166,9 +146,7 @@ void ReviewPane::refresh(bool immediate)
         const auto source = NoteStyles::toLatex(document_).toUtf8();
         if (source != desiredSource_ || immediate) {
             desiredSource_ = source;
-            if (!preparing_) {
-                schedulePdf(immediate ? 0 : 250);
-            }
+            schedulePdf(immediate ? 0 : 250);
         }
     }
 }
@@ -195,7 +173,6 @@ void ReviewPane::updateSource()
 void ReviewPane::schedulePdf(int delay)
 {
     retry_->hide();
-    prepare_->hide();
     pdfStatus_->setToolTip({});
     if (desiredSource_ == displayedSource_) {
         debounce_->stop();
@@ -212,7 +189,7 @@ void ReviewPane::startPdf()
         return;
     }
     if (compiler_->isRunning()) {
-        if (!preparing_ && compilingSource_ != desiredSource_) {
+        if (compilingSource_ != desiredSource_) {
             compiler_->cancel();
         }
         return;
@@ -221,30 +198,8 @@ void ReviewPane::startPdf()
     compiler_->compile(compilingSource_, LatexCompiler::Job::Preview);
 }
 
-void ReviewPane::prepareResources()
-{
-    if (preparing_) {
-        preparationCancelled_ = true;
-        compiler_->cancel();
-        return;
-    }
-    if (compiler_->isRunning()) {
-        return;
-    }
-    debounce_->stop();
-    preparing_ = true;
-    retry_->hide();
-    prepare_->setText(tr("取消准备"));
-    pdfStatus_->setText(tr("正在下载 LaTeX 排版资源…"));
-    pdfStatus_->setToolTip({});
-    compilingSource_ = desiredSource_;
-    compiler_->compile(compilingSource_, LatexCompiler::Job::PrepareResources);
-}
-
 bool ReviewPane::acceptResult()
 {
-    preparing_ = false;
-    prepare_->setText(tr("准备排版资源"));
     if (!active_ || view_ != View::Pdf) {
         return false;
     }

@@ -3,8 +3,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QUrl>
 
 LatexCompiler::LatexCompiler(QObject* parent) : QObject(parent)
 {
@@ -41,12 +44,15 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
         return;
     }
     const auto appFolder = QCoreApplication::applicationDirPath();
-    QString program = QStandardPaths::findExecutable(QStringLiteral("tectonic"), {appFolder});
+    const auto program = QStandardPaths::findExecutable(QStringLiteral("tectonic"), {appFolder});
     if (program.isEmpty()) {
-        program = QStandardPaths::findExecutable(QStringLiteral("tectonic"));
+        fail(Error::MissingResources, tr("程序目录缺少 Tectonic。请重新部署完整的 MedleyStew。"));
+        return;
     }
-    if (program.isEmpty()) {
-        fail(Error::Compile, tr("请将 Tectonic 放到 MedleyStew 旁边或加入 PATH。"));
+    const QDir runtime(QDir(appFolder).filePath(QStringLiteral("tex-runtime")));
+    const auto bundle = runtime.filePath(QStringLiteral("bundle.zip"));
+    if (!QFileInfo(bundle).isReadable()) {
+        fail(Error::MissingResources, tr("程序目录缺少离线 TeX 资源包。请重新部署完整的 MedleyStew。"));
         return;
     }
     job_ = std::make_unique<QTemporaryDir>(QDir(appFolder).filePath(QStringLiteral(".latex-XXXXXX")));
@@ -66,10 +72,10 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
         return;
     }
 
-    QStringList arguments{QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted")};
-    if (job != Job::PrepareResources) {
-        arguments.append(QStringLiteral("--only-cached"));
-    }
+    QStringList arguments{
+        QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted"), QStringLiteral("--only-cached"),
+        QStringLiteral("--bundle"), QUrl::fromLocalFile(bundle).toString(QUrl::FullyEncoded)
+    };
     if (job != Job::Export) {
         arguments.append({QStringLiteral("--reruns"), QStringLiteral("0")});
     }
@@ -77,8 +83,11 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
 
     cancelling_ = false;
     timedOut_ = false;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("TECTONIC_CACHE_DIR"), runtime.filePath(QStringLiteral("cache")));
+    process_.setProcessEnvironment(environment);
     process_.setWorkingDirectory(job_->path());
-    deadline_.start(job == Job::Preview ? 8000 : job == Job::Export ? 30000 : 120000);
+    deadline_.start(job == Job::Preview ? 8000 : 30000);
     process_.start(program, arguments);
 }
 

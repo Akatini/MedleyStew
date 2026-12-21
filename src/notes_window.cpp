@@ -503,9 +503,8 @@ void NotesWindow::exportPdf()
         pdf = rendered;
         progress.accept();
     });
-    connect(&compiler, &LatexCompiler::failed, &progress, [&](LatexCompiler::Error result, const QString& details) {
-        error = result == LatexCompiler::Error::MissingResources
-            ? tr("请在「审阅 → PDF 渲染」中先准备 LaTeX 排版资源。") : details;
+    connect(&compiler, &LatexCompiler::failed, &progress, [&](LatexCompiler::Error, const QString& details) {
+        error = details;
         progress.accept();
     });
     QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export); });

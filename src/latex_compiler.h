@@ -12,7 +12,7 @@ class LatexCompiler final : public QObject
     Q_OBJECT
 
 public:
-    enum class Job { Preview, Export, PrepareResources };
+    enum class Job { Preview, Export };
     enum class Error { Compile, MissingResources, TimedOut };
 
     explicit LatexCompiler(QObject* parent = nullptr);
