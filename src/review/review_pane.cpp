@@ -323,6 +323,11 @@ void ReviewPane::noteSaved()
     refresh(true);
 }
 
+void ReviewPane::addResource(const QString& path, const QByteArray& data)
+{
+    resources_.insert(path, data);
+}
+
 void ReviewPane::refresh(bool immediate)
 {
     if (!active_) {

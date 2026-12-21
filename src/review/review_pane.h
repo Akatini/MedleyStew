@@ -36,6 +36,7 @@ public:
     void changeZoom(int steps);
     void noteChanged();
     void noteSaved();
+    void addResource(const QString& path, const QByteArray& data);
     void reset(const MedleyResources& resources);
 
 signals:

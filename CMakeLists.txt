@@ -10,6 +10,8 @@ qt_add_executable(MedleyStew WIN32
     src/app/main.cpp
     src/document/document_break.cpp
     src/document/document_break.h
+    src/document/document_image.cpp
+    src/document/document_image.h
     src/document/medley_file.cpp
     src/document/medley_file.h
     src/document/note_styles.cpp
@@ -100,7 +102,7 @@ if(WIN32)
         file(COPY_FILE "${TEMPLATE}" "${RUNTIME}/sample-style.sty" ONLY_IF_DIFFERENT)
         file(READ "${SAMPLE}" sample)
         file(WRITE "${RUNTIME}/verify.tex"
-            "\\documentclass{article}\n\\usepackage{sample-style}\n\\usepackage{xeCJKfntef}\n\\begin{document}\n${sample}\\CJKunderline{中文 Latin}\n\\end{document}\n")
+            "\\documentclass{article}\n\\usepackage{sample-style}\n\\usepackage{xeCJKfntef}\n\\usepackage{graphicx}\n\\begin{document}\n${sample}\\CJKunderline{中文 Latin}\n\\end{document}\n")
 
         function(compile_fixture result cache)
             execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TECTONIC_CACHE_DIR=${cache}"

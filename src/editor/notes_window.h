@@ -40,6 +40,8 @@ private:
     void createNote();
     void openNote();
     bool saveNote(bool choosePath = false);
+    void insertImage();
+    void editImage();
     void exportWord();
     void exportPdf();
     bool confirmClose();

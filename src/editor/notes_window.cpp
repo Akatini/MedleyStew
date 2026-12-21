@@ -3,6 +3,7 @@
 #include "latex_source_editor.h"
 #include "paged_editor.h"
 #include "document/document_break.h"
+#include "document/document_image.h"
 #include "document/note_styles.h"
 #include "document/word_note.h"
 #include "style_dialog.h"
@@ -25,6 +26,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -81,6 +83,40 @@ bool isFileHeldOpen(const QString& path)
 #endif
 }
 
+bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting)
+{
+    const auto translate = [](const char* text) { return QCoreApplication::translate("NotesWindow", text); };
+    QDialog dialog(parent);
+    dialog.setWindowTitle(translate(inserting ? "插入图片" : "图片设置"));
+    QFormLayout form(&dialog);
+    auto* width = new QSpinBox(&dialog);
+    width->setObjectName("imageWidth");
+    width->setRange(1, 100);
+    width->setSuffix(QStringLiteral("%"));
+    width->setValue(image.width);
+    width->setToolTip(translate("占页面正文区宽度的比例。图片始终保持原始比例。"));
+    form.addRow(translate("宽度"), width);
+    auto* alignment = new QComboBox(&dialog);
+    alignment->setObjectName("imageAlignment");
+    alignment->addItem(translate("左对齐"), int(Qt::AlignLeft));
+    alignment->addItem(translate("居中"), int(Qt::AlignHCenter));
+    alignment->addItem(translate("右对齐"), int(Qt::AlignRight));
+    alignment->setCurrentIndex(alignment->findData(int(image.alignment)));
+    form.addRow(translate("对齐"), alignment);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(translate(inserting ? "插入" : "确定"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(translate("取消"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form.addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return false;
+    }
+    image.width = width->value();
+    image.alignment = Qt::Alignment(alignment->currentData().toInt());
+    return true;
+}
+
 }
 
 NotesWindow::NotesWindow(QWidget* parent)
@@ -110,6 +146,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* fileMenu = menus->addMenu(tr("文件"));
     auto* editMenu = menus->addMenu(tr("编辑"));
 
+    auto* insertTab = new QPushButton(tr("插入"), header);
+    insertTab->setObjectName("insertTab");
+    insertTab->setCheckable(true);
     auto* layoutTab = new QPushButton(tr("布局"), header);
     layoutTab->setObjectName("layoutTab");
     layoutTab->setCheckable(true);
@@ -121,6 +160,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewTab->setCheckable(true);
     auto* toolTabs = new QButtonGroup(header);
     toolTabs->setExclusive(false);
+    toolTabs->addButton(insertTab);
     toolTabs->addButton(layoutTab);
     toolTabs->addButton(stylesTab);
     toolTabs->addButton(reviewTab);
@@ -149,6 +189,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     }
     pageModeButton_->setChecked(true);
     headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    headerLayout->addWidget(insertTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(layoutTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(reviewTab, 0, Qt::AlignVCenter);
@@ -195,6 +236,23 @@ NotesWindow::NotesWindow(QWidget* parent)
         editor_->setFocus();
     });
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+
+    auto* insertTools = new QWidget(frame);
+    insertTools->setObjectName("insertTools");
+    auto* insertRow = new QHBoxLayout(insertTools);
+    insertRow->setContentsMargins(24, 12, 24, 12);
+    auto* picture = new QPushButton(tr("图片"), insertTools);
+    picture->setObjectName("insertImage");
+    auto* imageSettings = new QPushButton(tr("图片设置"), insertTools);
+    imageSettings->setObjectName("editImage");
+    insertRow->addWidget(picture);
+    insertRow->addWidget(imageSettings);
+    insertRow->addStretch();
+    layout->addWidget(insertTools);
+    insertTools->hide();
+    connect(insertTab, &QPushButton::toggled, insertTools, &QWidget::setVisible);
+    connect(picture, &QPushButton::clicked, this, &NotesWindow::insertImage);
+    connect(imageSettings, &QPushButton::clicked, this, &NotesWindow::editImage);
 
     auto* layoutTools = new QWidget(frame);
     layoutTools->setObjectName("layoutTools");
@@ -441,7 +499,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewPane_->hide();
     reviewTools->hide();
 
-    const auto updateCommands = [this, editorStack, undo, redo, breaksButton, insertBreaks, removeBreak] {
+    const auto updateCommands = [this, editorStack, undo, redo, breaksButton, insertBreaks, removeBreak, imageSettings] {
         const bool canEdit = !editorStack->isHidden();
         const bool canEditPage = canEdit && !sourceMode_;
         const auto* document = sourceMode_ ? sourceEditor_->document() : editor_->document();
@@ -450,6 +508,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         breaksButton->setEnabled(canEditPage);
         insertBreaks->setEnabled(canEditPage);
         removeBreak->setEnabled(canEditPage && PageBreak::instance().isBefore(editor_->textCursor().block()));
+        imageSettings->setEnabled(canEditPage && DocumentImage::standalone(editor_->textCursor().block()).has_value());
     };
     connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);
@@ -464,9 +523,11 @@ NotesWindow::NotesWindow(QWidget* parent)
         editorStack->setVisible(showEditor);
         pagePosition_->setVisible(showEditor && !sourceMode_);
         editModes->setEnabled(showEditor);
+        insertTab->setEnabled(showEditor && !sourceMode_);
         layoutTab->setEnabled(showEditor && !sourceMode_);
         stylesTab->setEnabled(showEditor && !sourceMode_);
         if (sourceMode_) {
+            insertTab->setChecked(false);
             layoutTab->setChecked(false);
             stylesTab->setChecked(false);
         }
@@ -540,33 +601,34 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QWidget#editModes QPushButton, QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab,
+        QWidget#editModes QPushButton, QPushButton#insertTab, QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab,
         QPushButton#createStyle, QPushButton#clearStyle {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QWidget#editModes QPushButton:enabled:hover, QPushButton#layoutTab:enabled:hover,
+        QWidget#editModes QPushButton:enabled:hover, QPushButton#insertTab:enabled:hover, QPushButton#layoutTab:enabled:hover,
         QPushButton#stylesTab:enabled:hover, QPushButton#reviewTab:hover,
         QPushButton#createStyle:hover, QPushButton#clearStyle:hover {
             background: #eaf1ec;
         }
-        QWidget#editModes QPushButton:checked, QPushButton#layoutTab:checked,
+        QWidget#editModes QPushButton:checked, QPushButton#insertTab:checked, QPushButton#layoutTab:checked,
         QPushButton#stylesTab:checked, QPushButton#reviewTab:checked {
             background: #deece4; color: #244b3f;
         }
-        QWidget#editModes QPushButton:disabled, QPushButton#layoutTab:disabled,
+        QWidget#editModes QPushButton:disabled, QPushButton#insertTab:disabled, QPushButton#layoutTab:disabled,
         QPushButton#stylesTab:disabled { color: #77847e; }
-        QWidget#editModes QPushButton:focus, QPushButton#layoutTab:focus,
+        QWidget#editModes QPushButton:focus, QPushButton#insertTab:focus, QPushButton#layoutTab:focus,
         QPushButton#stylesTab:focus, QPushButton#reviewTab:focus, QPushButton#createStyle:focus, QPushButton#clearStyle:focus {
             border-color: #528475;
         }
         QWidget#layoutTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
-        QPushButton#layoutBreaks {
+        QPushButton#layoutBreaks, QWidget#insertTools QPushButton {
             background: #fffefa; border: 1px solid #dbe4de;
             border-radius: 6px; padding: 6px 24px 6px 10px; font-size: 13px;
         }
-        QPushButton#layoutBreaks:hover { background: #eaf1ec; }
-        QPushButton#layoutBreaks:focus { border-color: #528475; }
+        QPushButton#layoutBreaks:hover, QWidget#insertTools QPushButton:enabled:hover { background: #eaf1ec; }
+        QPushButton#layoutBreaks:focus, QWidget#insertTools QPushButton:focus { border-color: #528475; }
+        QWidget#insertTools QPushButton:disabled { color: #77847e; }
         QPushButton#layoutBreaks::menu-indicator {
             subcontrol-origin: padding; subcontrol-position: right center; right: 7px;
         }
@@ -739,7 +801,7 @@ void NotesWindow::openNote()
         return;
     }
     QString upgradedSource;
-    if (!NoteStyles::fromLatex(*editor_->document(), text, false, &upgradedSource)) {
+    if (!NoteStyles::fromLatex(*editor_->document(), text, false, &upgradedSource, resources_)) {
         NoteStyles::loadPlainText(*editor_->document(), {});
         finishLoad(path, info.completeBaseName(), &text);
         return;
@@ -755,8 +817,10 @@ bool NotesWindow::saveNote(bool choosePath)
     auto extension = QFileInfo(path).suffix().toLower();
     const bool hasResources = !resources_.isEmpty();
     const bool canSaveWord = wordNote_ && !hasResources;
-    if (choosePath || (extension != QStringLiteral("medley")
-        && (hasResources || (extension != QStringLiteral("tex") && !(canSaveWord && extension == QStringLiteral("docx")))))) {
+    const bool canSaveInPlace = extension == QStringLiteral("medley")
+        || (!hasResources && extension == QStringLiteral("tex"))
+        || (canSaveWord && extension == QStringLiteral("docx"));
+    if (choosePath || !canSaveInPlace) {
         const QString folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
         const QString medleyFilter = tr("MedleyStew 文档 (*.medley)");
         const QString latexFilter = tr("LaTeX 笔记 (*.tex)");
@@ -825,6 +889,117 @@ bool NotesWindow::saveNote(bool choosePath)
     return true;
 }
 
+void NotesWindow::insertImage()
+{
+    if (wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::information(this, tr("暂时无法插入图片"),
+            tr("该 Word 原稿含有尚未映射的内容，当前版本需以 DOCX 原格式保留原稿。"));
+        return;
+    }
+    const auto path = QFileDialog::getOpenFileName(this, tr("插入图片"), QFileInfo(path_).absolutePath(),
+        tr("图片 (*.png *.jpg *.jpeg)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("无法读取图片"), file.errorString());
+        return;
+    }
+    const auto bytes = file.read(MedleyFile::MaxResourceSize + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > MedleyFile::MaxResourceSize) {
+        QMessageBox::warning(this, tr("无法读取图片"), file.error() == QFileDevice::NoError
+            ? tr("单张图片最大为 32 MB。") : file.errorString());
+        return;
+    }
+    QByteArray extension;
+    const auto preview = DocumentImage::decode(bytes, &extension);
+    if (preview.isNull()) {
+        QMessageBox::warning(this, tr("无法读取图片"), tr("请选择有效的 PNG 或 JPEG 图片，最多 4000 万像素。"));
+        return;
+    }
+
+    DocumentImage image;
+    for (auto it = resources_.cbegin(); it != resources_.cend(); ++it) {
+        if (it.key().startsWith(u"images/") && it.value() == bytes) {
+            image.path = it.key();
+            break;
+        }
+    }
+    const bool newResource = image.path.isEmpty();
+    auto updated = resources_;
+    if (newResource) {
+        for (int index = 1; ; ++index) {
+            image.path = QStringLiteral("images/figure-%1.%2").arg(index).arg(QString::fromLatin1(extension));
+            const auto collision = std::any_of(resources_.keyBegin(), resources_.keyEnd(), [&](const QString& key) {
+                return key.compare(image.path, Qt::CaseInsensitive) == 0
+                    || key.startsWith(image.path + u'/', Qt::CaseInsensitive);
+            });
+            if (!collision) {
+                break;
+            }
+        }
+        updated.insert(image.path, bytes);
+        if (!MedleyFile::canStoreResources(updated)) {
+            QMessageBox::warning(this, tr("无法插入图片"), tr("加入此图片会超出文档资源的大小或数量限制。"));
+            return;
+        }
+    }
+    if (!editImageSettings(this, image, true)) {
+        return;
+    }
+    if (newResource) {
+        resources_ = std::move(updated);
+        reviewPane_->addResource(image.path, bytes);
+    }
+
+    auto cursor = editor_->textCursor();
+    cursor.clearSelection();
+    const auto followingFormat = cursor.blockFormat();
+    const auto followingText = cursor.blockCharFormat();
+    const bool atEnd = cursor.atBlockEnd();
+    auto& pageBreak = PageBreak::instance();
+    cursor.beginEditBlock();
+    if (!cursor.atBlockStart()) {
+        cursor.insertBlock(followingFormat, followingText);
+        pageBreak.setBefore(cursor, false);
+    }
+    const auto imageStart = cursor.position();
+    image.insert(cursor, preview);
+    cursor.insertBlock(followingFormat, followingText);
+    pageBreak.setBefore(cursor, false);
+    image.alignBlock(QTextCursor(editor_->document()->findBlock(imageStart)));
+    if (atEnd && !cursor.currentList()) {
+        const auto body = NoteStyles::styleSettings(*editor_->document(), int(Style::Body));
+        NoteStyles::applyStyle(cursor, body.base, {}, int(Style::Body));
+    }
+    cursor.endEditBlock();
+    editor_->setTextCursor(cursor);
+    editor_->setFocus();
+    editor_->ensureCursorVisible();
+}
+
+void NotesWindow::editImage()
+{
+    auto cursor = editor_->textCursor();
+    auto image = DocumentImage::standalone(cursor.block());
+    if (!image || !editImageSettings(this, *image, false)) {
+        return;
+    }
+    const auto preview = DocumentImage::decode(resources_.value(image->path));
+    if (preview.isNull()) {
+        return;
+    }
+    cursor.movePosition(QTextCursor::StartOfBlock);
+    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    cursor.beginEditBlock();
+    image->insert(cursor, preview);
+    image->alignBlock(cursor);
+    cursor.endEditBlock();
+    editor_->setTextCursor(cursor);
+    editor_->setFocus();
+}
+
 void NotesWindow::exportWord()
 {
     if (wordNote_ && wordNote_->hasUnmappedContent()) {
@@ -832,6 +1007,10 @@ void NotesWindow::exportWord()
         return;
     }
     if (!applySourceToPage()) {
+        return;
+    }
+    if (NoteStyles::hasImages(*editor_->document())) {
+        QMessageBox::warning(this, tr("无法导出 Word 文档"), tr("当前版本仅支持将带图片的文档保存为 .medley 或导出 PDF。"));
         return;
     }
     const auto suggested = QFileInfo(path_).dir().filePath(name_ + QStringLiteral("-Word.docx"));
@@ -1094,7 +1273,7 @@ bool NotesWindow::applySourceToPage()
     QTextDocument candidate;
     QList<int> paragraphLines;
     QString upgradedSource;
-    if (!NoteStyles::fromLatex(candidate, source, false, &upgradedSource)
+    if (!NoteStyles::fromLatex(candidate, source, false, &upgradedSource, resources_)
         || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != upgradedSource.trimmed()) {
         QMessageBox::information(this, tr("保留 LaTeX 源码"),
             tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .medley。"));
@@ -1103,10 +1282,10 @@ bool NotesWindow::applySourceToPage()
 
     const bool modified = isNoteModified();
     auto& document = *editor_->document();
-    if (wordNote_) {
+    if (wordNote_ && resources_.isEmpty()) {
         wordNote_->applyLatex(document, source);
     } else {
-        NoteStyles::fromLatex(document, source, true);
+        NoteStyles::fromLatex(document, source, true, nullptr, resources_);
     }
     sourceBase_ = source;
     document.setModified(modified);

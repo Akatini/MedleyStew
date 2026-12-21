@@ -324,11 +324,18 @@ void setParagraphTopMargin(QTextBlockFormat& format, qreal before, qreal leading
 void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
               int id = -1, const StyleSettings* settings = nullptr)
 {
+    if (const auto image = DocumentImage::standalone(block)) {
+        image->alignBlock(QTextCursor(block));
+        return;
+    }
     struct RunFormat { int position; int length; bool bold; bool italic; bool highlight; };
     QList<RunFormat> runs;
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         const auto f = fragment.charFormat();
+        if (f.isImageFormat()) {
+            continue;
+        }
         runs.append({fragment.position(), fragment.length(),
             f.hasProperty(InlineBold) ? f.boolProperty(InlineBold) : f.fontWeight() >= QFont::Bold,
             f.hasProperty(InlineItalic) ? f.boolProperty(InlineItalic) : f.fontItalic(), f.boolProperty(Highlight)});
@@ -398,7 +405,7 @@ void setHeadingOptions(QTextDocument& document, const HeadingStyle& style)
 }
 
 void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const HeadingStyle& heading,
-              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {})
+              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {})
 {
     if (!keepHistory) {
         document.clear();
@@ -418,6 +425,10 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
         }
         auto baseFormat = regularFormat(paragraph.style, heading);
         for (const auto& run : paragraph.runs) {
+            if (run.image) {
+                run.image->insert(cursor, images.value(run.image->path));
+                continue;
+            }
             auto format = baseFormat;
             format.setFontWeight(run.bold ? QFont::Bold : QFont::Normal);
             format.setFontItalic(run.italic);
@@ -469,6 +480,10 @@ QString blockContent(const QTextBlock& block)
 {
     QString result;
     for (const auto& run : runsOf(block)) {
+        if (run.image) {
+            result += run.image->latex(false);
+            continue;
+        }
         QString text = escapedText(run.text);
         if (run.bold) {
             text = QStringLiteral("\\textbf{") + text + u'}';
@@ -520,6 +535,14 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
             return false;
         }
         flush();
+        if (input.startsWith(u"\\MedleyPicture{")) {
+            auto image = DocumentImage::readLatex(input, false);
+            if (!image) {
+                return false;
+            }
+            runs.append(Run{{}, false, false, false, std::move(image)});
+            continue;
+        }
         Run nested = format;
         if (input.startsWith(u"\\textbf{")) {
             nested.bold = true;
@@ -566,6 +589,15 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
         }
         if (line == u"\\ArchiveBlank{}" && !inList) {
             paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
+            continue;
+        }
+        if (line.startsWith(u"\\MedleyImage{") && !inList) {
+            auto image = DocumentImage::readLatex(line, true);
+            if (!image || !line.isEmpty()) {
+                return std::nullopt;
+            }
+            paragraphs.append(Paragraph{Style::Body, {Run{{}, false, false, false, std::move(image)}},
+                std::exchange(pendingBreak, false)});
             continue;
         }
         if (line.startsWith(u"\\MedleyStyled{")) {
@@ -878,6 +910,12 @@ QList<Run> runsOf(const QTextBlock& block)
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         const auto format = fragment.charFormat();
+        if (auto image = DocumentImage::fromFormat(format)) {
+            for (int index = 0; index < fragment.length(); ++index) {
+                result.append(Run{{}, false, false, false, image});
+            }
+            continue;
+        }
         result.append({fragment.text(),
             format.hasProperty(InlineBold) ? format.boolProperty(InlineBold) : format.fontWeight() >= QFont::Bold,
             format.hasProperty(InlineItalic) ? format.boolProperty(InlineItalic) : format.fontItalic(), format.boolProperty(Highlight)});
@@ -923,6 +961,10 @@ PageLayout pageLayout()
 
 void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
 {
+    if (DocumentImage::standalone(block)) {
+        format.setTopMargin(0);
+        return;
+    }
     const auto style = styleOf(block);
     const auto styles = documentStyles(*block.document());
     const auto settings = styles.constFind(styleIdOf(block));
@@ -994,10 +1036,19 @@ void clearStyle(QTextCursor cursor, const QString& wordStyleId)
     for (auto block = cursor.document()->findBlock(cursor.selectionStart());
          block.isValid() && block.position() <= end; block = block.next()) {
         QTextCursor reset(block);
-        reset.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-        if (reset.hasSelection()) {
+        QList<QPair<int, int>> text;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (!fragment.charFormat().isImageFormat()) {
+                text.append({fragment.position(), fragment.length()});
+            }
+        }
+        for (const auto& [position, length] : text) {
+            reset.setPosition(position);
+            reset.setPosition(position + length, QTextCursor::KeepAnchor);
             reset.setCharFormat(QTextCharFormat{});
         }
+        reset.setPosition(block.position());
         const auto body = styleSettings(*reset.document(), int(Style::Body));
         applyStyle(reset, body.base, wordStyleId, int(Style::Body));
     }
@@ -1020,12 +1071,30 @@ bool loadExample(QTextDocument& document)
     return true;
 }
 
+bool hasImages(const QTextDocument& document)
+{
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().charFormat().isImageFormat()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
 {
     const auto heading = headingStyle(document);
     const auto styles = documentStyles(document);
     QString result = latexPreamble();
+    if (hasImages(document)) {
+        result += DocumentImage::latexDefinitions();
+    }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        if (DocumentImage::standalone(block)) {
+            continue;
+        }
         const auto style = styleOf(block);
         const auto setting = styles.constFind(styleIdOf(block));
         if ((setting == styles.cend() || setting->sourceWordId.isEmpty())
@@ -1049,7 +1118,8 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     }
     bool inList = false;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        const auto style = styleOf(block);
+        const auto image = DocumentImage::standalone(block);
+        const auto style = image ? Style::Body : styleOf(block);
         if (style != Style::Checklist && inList) {
             result += listBoundary(QLatin1StringView("\\end")) + u'\n';
             inList = false;
@@ -1070,7 +1140,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         if (paragraphLines) {
             paragraphLines->append(line);
         }
-        if (styles.contains(styleIdOf(block))) {
+        if (image) {
+            result += image->latex(true) + u'\n';
+        } else if (styles.contains(styleIdOf(block))) {
             result += QStringLiteral("\\MedleyStyled{%1}{").arg(styleIdOf(block)) + blockContent(block) + QStringLiteral("}\n");
         } else if (style == Style::Body && block.text().isEmpty()) {
             result += QStringLiteral("\\ArchiveBlank{}\n");
@@ -1093,7 +1165,8 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     return result + QStringLiteral("\\end{document}\n");
 }
 
-bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QString* upgradedSource)
+bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QString* upgradedSource,
+               const MedleyResources& resources)
 {
     source.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     if (!source.startsWith(latexPreamble())) {
@@ -1104,6 +1177,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         R"(\\renewcommand\\ArchiveHeadingFont\{\\ArchiveCustomHeadingFont\}\n)"
         R"(\\renewcommand\\ArchiveHeadingSize\{([0-9]{2})bp\}\s*\\begin\{document\}\n)"));
     qsizetype preambleEnd = latexPreamble().size();
+    if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::latexDefinitions())) {
+        preambleEnd += DocumentImage::latexDefinitions().size();
+    }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();
     }
@@ -1152,7 +1228,19 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     if (!paragraphs) {
         return false;
     }
-    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles);
+    QMap<QString, QImage> images;
+    for (const auto& paragraph : *paragraphs) {
+        for (const auto& run : paragraph.runs) {
+            if (run.image && !images.contains(run.image->path)) {
+                auto image = DocumentImage::decode(resources.value(run.image->path));
+                if (image.isNull()) {
+                    return false;
+                }
+                images.insert(run.image->path, std::move(image));
+            }
+        }
+    }
+    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images);
     if (upgradedSource) {
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);
