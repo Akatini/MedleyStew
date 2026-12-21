@@ -196,18 +196,16 @@ void PagedEditor::paintEvent(QPaintEvent* event)
 
 void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
 {
-    constexpr int MarkerOffset = 24;
+    constexpr int MarkerGap = 5;
     auto font = painter.font();
     font.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI")});
-    font.setPixelSize(20);
+    font.setPixelSize(17);
     painter.setFont(font);
     const QFontMetricsF metrics(font, painter.device());
-    const qreal height = metrics.height();
-    const qreal left = margin_;
-    const qreal right = paperWidth_ - margin_;
-    const qreal center = paperWidth_ / 2.0;
+    const qreal height = metrics.height() + 2;
+    const int rightEdge = qMin(viewport()->width(), paperWidth_);
     auto* layout = document()->documentLayout();
-    const int firstPosition = layout->hitTest(QPointF(left, scrollOffset), Qt::FuzzyHit);
+    const int firstPosition = layout->hitTest(QPointF(margin_, scrollOffset), Qt::FuzzyHit);
     auto block = document()->findBlock(firstPosition);
     if (!block.isValid()) {
         block = document()->begin();
@@ -215,32 +213,50 @@ void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
         block = block.previous();
     }
 
-    for (; block.isValid(); block = block.next()) {
-        const qreal y = layout->blockBoundingRect(block).top() - scrollOffset - MarkerOffset;
-        if (y - height / 2.0 >= viewport()->height()) {
-            break;
-        }
-        if (y + height / 2.0 < 0) {
-            continue;
-        }
+    const auto paintMarker = [&](const QTextBlock& following, const QTextBlock& anchor, bool atStart) {
         QStringList labels;
         for (const auto* type : DocumentBreak::available()) {
-            if (type->isBefore(block)) {
+            if (type->isBefore(following)) {
                 labels.append(type->label());
             }
         }
         if (labels.isEmpty()) {
-            continue;
+            return;
         }
-        // Paint into the margin so visibility neither moves text nor changes the document.
-        const auto label = labels.join(QStringLiteral(" · "));
-        const qreal labelWidth = metrics.horizontalAdvance(label) + 24;
-        const QRectF labelRect(center - labelWidth / 2.0, y - height / 2.0, labelWidth, height);
-        painter.setPen(QPen(QColor("#98aba0"), 1, Qt::DashLine));
-        painter.drawLine(QPointF(left, y), QPointF(labelRect.left(), y));
-        painter.drawLine(QPointF(labelRect.right(), y), QPointF(right, y));
+        QTextCursor cursor(anchor);
+        if (!atStart) {
+            cursor.movePosition(QTextCursor::EndOfBlock);
+        }
+        const auto caret = cursorRect(cursor);
+        const bool placeLeft = (anchor.textDirection() == Qt::RightToLeft) != atStart;
+        const int edge = placeLeft ? caret.left() - MarkerGap : caret.right() + MarkerGap;
+        const int space = placeLeft ? edge : rightEdge - edge;
+        auto label = labels.join(QStringLiteral(" · "));
+        qreal width = metrics.horizontalAdvance(label) + 12;
+        if (width > space) {
+            label = QStringLiteral("↧");
+            width = metrics.horizontalAdvance(label) + 6;
+        }
+        if (width > space) {
+            return;
+        }
+
+        // Draw next to the laid-out text without reserving space for the marker.
+        const QRectF labelRect(placeLeft ? edge - width : edge, caret.center().y() - height / 2.0, width, height);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#e5efe8"));
+        painter.drawRoundedRect(labelRect, 3, 3);
         painter.setPen(QColor("#526b60"));
         painter.drawText(labelRect, Qt::AlignCenter, label);
+    };
+    if (block == document()->begin()) {
+        paintMarker(block, block, true);
+    }
+    for (; block.isValid(); block = block.next()) {
+        if (layout->blockBoundingRect(block).top() - scrollOffset >= viewport()->height()) {
+            break;
+        }
+        paintMarker(block.next(), block, false);
     }
 }
 
