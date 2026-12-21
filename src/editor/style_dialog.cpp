@@ -23,6 +23,8 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QTimer>
@@ -88,18 +90,26 @@ protected:
     }
 };
 
-class StyleSample final : public QLabel
+class StyleSample final : public QScrollArea
 {
 public:
-    StyleSample(QPdfDocument* pdf, QWidget* parent) : QLabel(parent), pdf_(pdf)
+    StyleSample(QPdfDocument* pdf, QWidget* parent) : QScrollArea(parent), pdf_(pdf), sample_(new QLabel)
     {
         setObjectName("styleSamplePreview");
-        setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        setContentsMargins(12, 0, 12, 0);
+        setFrameShape(QFrame::NoFrame);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        verticalScrollBar()->setSingleStep(20);
         setMinimumWidth(0);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-        setStyleSheet(QStringLiteral("background: #fffefa; color: #536960;"));
-        setText(tr("正在排版示例…"));
+        sample_->setObjectName("styleSampleContent");
+        sample_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        sample_->setContentsMargins(12, 6, 12, 6);
+        sample_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        sample_->setStyleSheet(QStringLiteral("background: #fffefa; color: #536960;"));
+        sample_->setText(tr("正在排版示例…"));
+        setWidget(sample_);
     }
 
     void updateSample()
@@ -110,7 +120,8 @@ public:
         const auto page = pdf_->pagePointSize(0);
         const auto pixels = devicePixelRatioF();
         const auto margin = NoteStyles::pageLayout().margin;
-        const qreal scale = pixels * qMin(logicalDpiX() / 72.0, contentsRect().width() / (page.width() - 2 * margin));
+        const int width = viewport()->width() - sample_->contentsMargins().left() - sample_->contentsMargins().right();
+        const qreal scale = pixels * qMin(logicalDpiX() / 72.0, width / (page.width() - 2 * margin));
         if (scale <= 0) {
             return;
         }
@@ -120,18 +131,23 @@ public:
         auto image = pdf_->render(0, (page * scale).toSize()).copy(qRound(margin * scale), top,
             qRound((page.width() - 2 * margin) * scale), qMax(1, bottom - top));
         image.setDevicePixelRatio(pixels);
-        setPixmap(QPixmap::fromImage(image));
+        sample_->setMinimumHeight(qCeil(image.deviceIndependentSize().height())
+            + sample_->contentsMargins().top() + sample_->contentsMargins().bottom());
+        sample_->setPixmap(QPixmap::fromImage(image));
     }
 
 protected:
     void resizeEvent(QResizeEvent* event) override
     {
-        QLabel::resizeEvent(event);
-        updateSample();
+        QScrollArea::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width()) {
+            updateSample();
+        }
     }
 
 private:
     QPdfDocument* pdf_;
+    QLabel* sample_;
 };
 
 }
@@ -233,11 +249,13 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     };
     auto addField = [&dialog](QGridLayout* fields, const QString& label, QWidget* control, int row, int column,
                               const QString& help = QString{}) -> QToolButton* {
+        auto* field = new QVBoxLayout;
+        field->setSpacing(4);
         auto* caption = new QLabel(label, &dialog);
         caption->setBuddy(control);
         QToolButton* hint = nullptr;
         if (help.isEmpty()) {
-            fields->addWidget(caption, row, column);
+            field->addWidget(caption);
         } else {
             auto* heading = new QHBoxLayout;
             heading->setSpacing(5);
@@ -253,9 +271,10 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             });
             heading->addWidget(hint);
             heading->addStretch();
-            fields->addLayout(heading, row, column);
+            field->addLayout(heading);
         }
-        fields->addWidget(control, row + 1, column);
+        field->addWidget(control);
+        fields->addLayout(field, row, column, Qt::AlignTop);
         fields->setColumnStretch(column, 1);
         return hint;
     };
@@ -285,7 +304,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     alignment->addItem(tr("两端对齐"), int(Qt::AlignJustify));
     paragraphForm->addRow(tr("对齐"), alignment);
     auto* paragraphFields = new QGridLayout;
-    paragraphFields->setVerticalSpacing(5);
+    paragraphFields->setVerticalSpacing(14);
     enum LineChoice { Single, OneAndHalf, Double, Minimum, Fixed, Multiple };
     auto* lineMode = new StyleComboBox(&dialog);
     lineMode->setObjectName("styleLineMode");
@@ -315,13 +334,13 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         tr("按单倍行高乘以输入的倍数。")};
     auto* lineHint = addField(paragraphFields, tr("行距"), lineMode, 0, 0, lineHelp.constFirst());
     addField(paragraphFields, tr("设置值"), leading, 0, 1);
-    addField(paragraphFields, tr("左侧缩进"), left, 2, 0, tr("从左边距向内缩进，可输入 2 字符、0.5 厘米或 12 pt。"));
-    addField(paragraphFields, tr("右侧缩进"), right, 2, 1, tr("从右边距向内缩进，可输入字符、厘米或磅。"));
-    addField(paragraphFields, tr("特殊缩进"), indentMode, 4, 0,
+    addField(paragraphFields, tr("左侧缩进"), left, 1, 0, tr("从左边距向内缩进，可输入 2 字符、0.5 厘米或 12 pt。"));
+    addField(paragraphFields, tr("右侧缩进"), right, 1, 1, tr("从右边距向内缩进，可输入字符、厘米或磅。"));
+    addField(paragraphFields, tr("特殊缩进"), indentMode, 2, 0,
         tr("首行只缩进第一行。悬挂缩进第一行之后的各行。"));
-    addField(paragraphFields, tr("缩进量"), indent, 4, 1);
-    addField(paragraphFields, tr("段前"), before, 6, 0, tr("段落上方的留白，可输入 0.5 行或 5 pt。"));
-    addField(paragraphFields, tr("段后"), after, 6, 1, tr("段落下方的留白，可输入 0.5 行或 5 pt。"));
+    addField(paragraphFields, tr("缩进量"), indent, 2, 1);
+    addField(paragraphFields, tr("段前"), before, 3, 0, tr("段落上方的留白，可输入 0.5 行或 5 pt。"));
+    addField(paragraphFields, tr("段后"), after, 3, 1, tr("段落下方的留白，可输入 0.5 行或 5 pt。"));
     paragraphForm->addRow(paragraphFields);
 
     auto* tabs = new QTabWidget(&dialog);
@@ -382,6 +401,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         buffer->open(QIODevice::ReadOnly);
         pdf->load(buffer);
         view->updateSample();
+        view->verticalScrollBar()->setValue(0);
         renderStatus.hide();
     });
     QObject::connect(&compiler, &LatexCompiler::failed, &dialog, [&](LatexCompiler::Error, const QString& message) {
