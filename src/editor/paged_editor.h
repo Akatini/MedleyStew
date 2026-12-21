@@ -11,7 +11,8 @@ public:
     PagedEditor();
 
     int paperWidth() const;
-    int currentPage() const;
+    int pageStride() const;
+    int visiblePage() const;
     void resetPageLayout();
 
 protected:
@@ -22,6 +23,7 @@ protected:
 
 private:
     void applyPageSize();
+    void extendPageScrollRange();
     int paperWidth_;
     int paperHeight_;
     qreal margin_;

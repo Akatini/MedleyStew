@@ -29,6 +29,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStringDecoder>
@@ -329,6 +330,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::selectionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
+    connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &NotesWindow::updatePagePosition);
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
 
@@ -697,7 +699,7 @@ void NotesWindow::updateCount()
 
 void NotesWindow::updatePagePosition()
 {
-    const int page = editor_->currentPage();
+    const int page = editor_->visiblePage();
     pagePosition_->setText(tr("第 %1 页，共 %2 页")
         .arg(page).arg(qMax(1, editor_->document()->pageCount())));
     if (editor_->hasFocus()) {

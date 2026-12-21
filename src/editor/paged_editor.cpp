@@ -2,6 +2,7 @@
 
 #include "document/note_styles.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsScene>
@@ -45,6 +46,9 @@ PagedEditor::PagedEditor()
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
     )css"));
+    connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, &PagedEditor::extendPageScrollRange);
+    connect(document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
+            this, &PagedEditor::extendPageScrollRange, Qt::QueuedConnection);
     resetPageLayout();
 }
 
@@ -53,10 +57,15 @@ int PagedEditor::paperWidth() const
     return paperWidth_;
 }
 
-int PagedEditor::currentPage() const
+int PagedEditor::pageStride() const
 {
-    const int y = cursorRect().top() + verticalScrollBar()->value();
-    return qBound(1, y / (paperHeight_ + PaperGap) + 1, qMax(1, document()->pageCount()));
+    return paperHeight_ + PaperGap;
+}
+
+int PagedEditor::visiblePage() const
+{
+    const int y = verticalScrollBar()->value() + viewport()->height() * 2 / 5;
+    return qBound(1, y / pageStride() + 1, qMax(1, document()->pageCount()));
 }
 
 void PagedEditor::resetPageLayout()
@@ -80,16 +89,25 @@ void PagedEditor::resetPageLayout()
 
 void PagedEditor::applyPageSize()
 {
-    const QSizeF size(paperWidth_, paperHeight_ + PaperGap);
+    const QSizeF size(paperWidth_, pageStride());
     if (document()->pageSize() != size) {
         document()->setPageSize(size);
     }
+}
+
+void PagedEditor::extendPageScrollRange()
+{
+    // The text layout can end at the last paragraph. Keep the blank paper below it scrollable.
+    const auto end = qMax(1, document()->pageCount()) * pageStride();
+    auto* scroll = verticalScrollBar();
+    scroll->setMaximum(qMax(0, end - viewport()->height()));
 }
 
 void PagedEditor::resizeEvent(QResizeEvent* event)
 {
     QTextEdit::resizeEvent(event);
     applyPageSize();
+    extendPageScrollRange();
 }
 
 void PagedEditor::paintEvent(QPaintEvent* event)
@@ -97,7 +115,7 @@ void PagedEditor::paintEvent(QPaintEvent* event)
     QTextEdit::paintEvent(event);
     QPainter painter(viewport());
     const int offset = verticalScrollBar()->value();
-    const int stride = paperHeight_ + PaperGap;
+    const int stride = pageStride();
     const int count = qMax(1, document()->pageCount());
     const int first = offset / stride;
     const int last = qMin(count - 1, (offset + viewport()->height()) / stride);
@@ -188,8 +206,10 @@ void PaperView::resizeEvent(QResizeEvent* event)
 {
     QGraphicsView::resizeEvent(event);
     const int width = editor_->paperWidth() + editor_->verticalScrollBar()->sizeHint().width();
-    const qreal scale = qBound(0.1, (viewport()->width() - 32.0) / width, 1.0);
-    editor_->resize(width, qMax(1, qFloor(viewport()->height() / scale)));
+    const int height = editor_->pageStride();
+    const qreal scale = qBound(0.1, qMin((viewport()->width() - 32.0) / width,
+                                       qreal(viewport()->height()) / height), 1.0);
+    editor_->resize(width, height);
     setSceneRect(proxy_->boundingRect());
     setTransform(QTransform::fromScale(scale, scale));
 }
