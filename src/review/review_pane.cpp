@@ -1,6 +1,7 @@
 #include "review_pane.h"
-#include "latex_compiler.h"
-#include "note_styles.h"
+
+#include "document/note_styles.h"
+#include "latex/latex_compiler.h"
 
 #include <QBuffer>
 #include <QFontDatabase>

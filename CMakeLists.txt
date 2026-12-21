@@ -6,15 +6,15 @@ find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
 
 qt_add_executable(MedleyStew WIN32
-    src/main.cpp
-    src/notes_window.cpp
-    src/notes_window.h
-    src/note_styles.cpp
-    src/note_styles.h
-    src/review_pane.cpp
-    src/review_pane.h
-    src/latex_compiler.cpp
-    src/latex_compiler.h
+    src/app/main.cpp
+    src/document/note_styles.cpp
+    src/document/note_styles.h
+    src/editor/notes_window.cpp
+    src/editor/notes_window.h
+    src/latex/latex_compiler.cpp
+    src/latex/latex_compiler.h
+    src/review/review_pane.cpp
+    src/review/review_pane.h
 )
 qt_add_resources(MedleyStew example
     PREFIX "/"
@@ -28,6 +28,7 @@ qt_add_resources(MedleyStew latex_template
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)
+target_include_directories(MedleyStew PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets ZLIB::ZLIB)
 
 if(MSVC)

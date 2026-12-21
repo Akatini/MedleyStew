@@ -1,4 +1,4 @@
-#include "notes_window.h"
+#include "editor/notes_window.h"
 
 #include <QApplication>
 #include <QCoreApplication>
