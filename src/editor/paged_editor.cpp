@@ -16,9 +16,10 @@
 namespace {
 
 constexpr qreal PixelsPerPoint = 4.0 / 3.0;
-constexpr int PaperGap = 18;
+constexpr int PaperGap = 34;
 constexpr int HalfGap = PaperGap / 2;
-const QColor PaperSurround("#e8eeea");
+const QColor PaperSurround("#e4ebe6");
+const QColor PaperEdge("#cdd9d1");
 
 }
 
@@ -39,7 +40,7 @@ PagedEditor::PagedEditor()
             background: #fffefa; color: #202a27;
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
-        QScrollBar:vertical { background: #e8eeea; width: 12px; }
+        QScrollBar:vertical { background: #e4ebe6; width: 12px; }
         QScrollBar::handle:vertical { background: #c1cec6; border-radius: 3px; min-height: 28px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
@@ -104,6 +105,8 @@ void PagedEditor::paintEvent(QPaintEvent* event)
         const int y = page * stride - offset;
         painter.fillRect(0, y, viewport()->width(), HalfGap, PaperSurround);
         painter.fillRect(0, y + HalfGap + paperHeight_, viewport()->width(), HalfGap, PaperSurround);
+        painter.setPen(PaperEdge);
+        painter.drawRect(0, y + HalfGap, viewport()->width() - 1, paperHeight_ - 1);
     }
     const int end = count * stride - offset;
     if (end < viewport()->height()) {

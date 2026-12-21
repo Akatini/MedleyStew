@@ -5,6 +5,7 @@
 
 #include <QBuffer>
 #include <QFontDatabase>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPalette>
@@ -13,6 +14,7 @@
 #include <QPdfView>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -20,6 +22,7 @@
 #include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <utility>
 
@@ -33,7 +36,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     : QWidget(parent), document_(document), sourceView_(new QPlainTextEdit(this)),
       pdfView_(new QPdfView(this)), pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
       previousPage_(new QPushButton(tr("上一页"), this)), pageNumber_(new QSpinBox(this)),
-      nextPage_(new QPushButton(tr("下一页"), this)),
+      nextPage_(new QPushButton(tr("下一页"), this)), pageIndicator_(new QLabel(this)),
       pages_(new QStackedLayout(this)), compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
 {
     setObjectName("reviewPane");
@@ -62,7 +65,17 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     pdfPalette.setColor(QPalette::Dark, QColor("#eaf0ec"));
     pdfView_->setPalette(pdfPalette);
     pdfView_->setPageMode(QPdfView::PageMode::SinglePage);
-    pdfView_->setDocumentMargins(QMargins(18, 18, 18, 18));
+    updateZoomMode();
+    pdfView_->viewport()->installEventFilter(this);
+    pdfView_->verticalScrollBar()->installEventFilter(this);
+    connect(pdfView_->verticalScrollBar(), &QScrollBar::actionTriggered, this, [this] {
+        editedParagraph_ = -1;
+    });
+    connect(pdfView_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        if (pageMode_ == PageMode::Continuous) {
+            updatePageControls();
+        }
+    });
     layout->addWidget(pdfView_, 1);
     auto* footer = new QHBoxLayout();
     footer->setContentsMargins(14, 4, 14, 4);
@@ -83,6 +96,8 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     footer->addWidget(previousPage_);
     footer->addWidget(pageNumber_);
     footer->addWidget(nextPage_);
+    pageIndicator_->setObjectName("reviewPageIndicator");
+    footer->addWidget(pageIndicator_);
     connect(previousPage_, &QPushButton::clicked, this,
             [this] { showPage(pdfView_->pageNavigator()->currentPage() - 1); });
     connect(nextPage_, &QPushButton::clicked, this,
@@ -154,9 +169,48 @@ void ReviewPane::setView(View view)
     refresh(true);
 }
 
+void ReviewPane::setPageMode(PageMode mode)
+{
+    if (pageMode_ == mode) {
+        return;
+    }
+    const int page = currentPage();
+    pageMode_ = mode;
+    wheelTurnDelta_ = 0;
+    pdfView_->setUpdatesEnabled(false);
+    pdfView_->setPageMode(mode == PageMode::Continuous ? QPdfView::PageMode::MultiPage
+                                                       : QPdfView::PageMode::SinglePage);
+    updateZoomMode();
+    if (shownPdf_ && page >= 0) {
+        if (page > 0 && mode == PageMode::Continuous) {
+            // Switching layout can leave the navigator on the same page at the old scroll offset.
+            pdfView_->pageNavigator()->jump(0, {});
+        }
+        pdfView_->pageNavigator()->jump(page, {});
+        if (mode == PageMode::SinglePage) {
+            auto* scroll = pdfView_->verticalScrollBar();
+            scroll->setValue(scroll->minimum());
+        }
+    }
+    pdfView_->setUpdatesEnabled(true);
+    updatePageControls();
+}
+
 void ReviewPane::setComparing(bool comparing)
 {
-    pdfView_->setZoomMode(comparing ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
+    comparing_ = comparing;
+    updateZoomMode();
+}
+
+void ReviewPane::updateZoomMode()
+{
+    const bool continuous = pageMode_ == PageMode::Continuous;
+    const bool fitWidth = comparing_ || continuous;
+    // Qt includes the vertical margins beyond the available height in FitInView.
+    const int verticalMargin = fitWidth ? 18 : 0;
+    pdfView_->setDocumentMargins(QMargins(18, verticalMargin, 18, verticalMargin));
+    pdfView_->setPageSpacing(continuous ? 27 : (fitWidth ? 0 : 12));
+    pdfView_->setZoomMode(fitWidth ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
 }
 
 void ReviewPane::followEditorPage(int page)
@@ -266,7 +320,7 @@ void ReviewPane::finishPdf(const QByteArray& pdf, const QList<int>& sourcePages)
     }
 
     auto* navigator = pdfView_->pageNavigator();
-    const int current = shownPdf_ ? qMax(0, navigator->currentPage()) : editorPage_ - 1;
+    const int current = shownPdf_ ? qMax(0, currentPage()) : editorPage_ - 1;
     const QPointF location = navigator->currentLocation();
     auto snapshot = std::make_unique<PdfSnapshot>();
     snapshot->buffer.setData(pdf);
@@ -303,19 +357,98 @@ void ReviewPane::finishPdf(const QByteArray& pdf, const QList<int>& sourcePages)
     schedulePdf();
 }
 
-void ReviewPane::showPage(int page)
+int ReviewPane::currentPage() const
+{
+    const int page = pdfView_->pageNavigator()->currentPage();
+    const auto* pdf = pdfView_->document();
+    if (!pdf || pageMode_ == PageMode::SinglePage || page != 0) {
+        return page;
+    }
+
+    // Qt can report the first page when its position marker falls in a gap.
+    const auto margins = pdfView_->documentMargins();
+    const auto size = pdfView_->viewport()->size();
+    const int width = size.width() - margins.left() - margins.right();
+    const int marker = pdfView_->verticalScrollBar()->value() + int(size.height() * 0.4);
+    const auto pixelsPerPoint = QGuiApplication::primaryScreen()->logicalDotsPerInch() / 72.0;
+    int nextPageTop = margins.top();
+    for (int index = 0; index < pdf->pageCount() - 1; ++index) {
+        const auto paper = (pdf->pagePointSize(index) * pixelsPerPoint).toSize();
+        nextPageTop += qRound(paper.height() * qreal(width) / qMax(1, paper.width())) + pdfView_->pageSpacing();
+        if (marker < nextPageTop) {
+            return index;
+        }
+    }
+    return qMax(0, pdf->pageCount() - 1);
+}
+
+void ReviewPane::showPage(int page, bool startAtBottom)
 {
     if (!shownPdf_ || page < 0 || page >= shownPdf_->document.pageCount()) {
         return;
     }
     editedParagraph_ = -1;
+    wheelTurnDelta_ = 0;
     pdfView_->pageNavigator()->jump(page, {});
+    if (pageMode_ == PageMode::SinglePage) {
+        auto* scroll = pdfView_->verticalScrollBar();
+        scroll->setValue(startAtBottom ? scroll->maximum() : scroll->minimum());
+    }
+}
+
+bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
+{
+    if (!shownPdf_ || event->type() != QEvent::Wheel
+        || (watched != pdfView_->viewport() && watched != pdfView_->verticalScrollBar())) {
+        return QWidget::eventFilter(watched, event);
+    }
+
+    const auto* wheel = static_cast<QWheelEvent*>(event);
+    const auto movement = wheel->pixelDelta().isNull() ? wheel->angleDelta() : wheel->pixelDelta();
+    if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd) {
+        wheelTurnDelta_ = 0;
+    }
+    if (wheel->modifiers() != Qt::NoModifier || movement.y() == 0 || qAbs(movement.x()) > qAbs(movement.y())) {
+        return QWidget::eventFilter(watched, event);
+    }
+    editedParagraph_ = -1;
+    if (pageMode_ == PageMode::Continuous) {
+        return QWidget::eventFilter(watched, event);
+    }
+
+    auto* scroll = pdfView_->verticalScrollBar();
+    const bool forward = movement.y() < 0;
+    const bool atEdge = scroll->value() == (forward ? scroll->maximum() : scroll->minimum());
+    if (!atEdge) {
+        wheelTurnDelta_ = 0;
+        return QWidget::eventFilter(watched, event);
+    }
+    if (wheel->phase() == Qt::ScrollMomentum) {
+        return true;
+    }
+
+    if ((wheelTurnDelta_ > 0 && forward) || (wheelTurnDelta_ < 0 && !forward)) {
+        wheelTurnDelta_ = 0;
+    }
+    wheelTurnDelta_ += movement.y();
+    const int threshold = wheel->pixelDelta().isNull() ? 120 : 50;
+    if (qAbs(wheelTurnDelta_) >= threshold) {
+        wheelTurnDelta_ = 0;
+        showPage(pdfView_->pageNavigator()->currentPage() + (forward ? 1 : -1), !forward);
+    }
+    return true;
 }
 
 void ReviewPane::updatePageControls()
 {
     const int count = shownPdf_ ? shownPdf_->document.pageCount() : 0;
-    const int current = qBound(0, pdfView_->pageNavigator()->currentPage(), qMax(0, count - 1));
+    const int current = qBound(0, currentPage(), qMax(0, count - 1));
+    const bool single = pageMode_ == PageMode::SinglePage;
+    previousPage_->setVisible(single);
+    pageNumber_->setVisible(single);
+    nextPage_->setVisible(single);
+    pageIndicator_->setVisible(!single && count > 0);
+    pageIndicator_->setText(tr("第 %1 / %2 页").arg(current + 1).arg(count));
     const QSignalBlocker blockSignals(pageNumber_);
     pageNumber_->setRange(count > 0 ? 1 : 0, count);
     pageNumber_->setValue(count > 0 ? current + 1 : 0);
@@ -332,6 +465,7 @@ void ReviewPane::reset()
     displayedSource_.clear();
     editedParagraph_ = -1;
     editorPage_ = 1;
+    wheelTurnDelta_ = 0;
     pdfView_->setDocument(nullptr);
     shownPdf_.reset();
     updatePageControls();

@@ -193,28 +193,57 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* reviewTools = new QWidget(frame);
     reviewTools->setObjectName("reviewTools");
     auto* reviewLayout = new QHBoxLayout(reviewTools);
-    reviewLayout->setContentsMargins(24, 6, 24, 6);
+    reviewLayout->setContentsMargins(18, 7, 18, 8);
+    reviewLayout->setSpacing(9);
+    auto addReviewGroup = [reviewLayout, reviewTools](const QString& title) {
+        auto* panel = new QWidget(reviewTools);
+        auto* group = new QVBoxLayout(panel);
+        group->setContentsMargins(0, 0, 0, 0);
+        group->setSpacing(3);
+        auto* label = new QLabel(title, panel);
+        label->setObjectName("reviewGroupLabel");
+        group->addWidget(label);
+        auto* row = new QHBoxLayout();
+        row->setSpacing(4);
+        group->addLayout(row);
+        reviewLayout->addWidget(panel);
+        return row;
+    };
+    auto addReviewChoice = [reviewTools](QHBoxLayout* row, QButtonGroup* group, const QString& text,
+                                         const char* name, bool selected = false) {
+        auto* button = new QPushButton(text, reviewTools);
+        button->setObjectName(name);
+        button->setCheckable(true);
+        button->setChecked(selected);
+        group->addButton(button);
+        row->addWidget(button);
+        return button;
+    };
+
+    auto* previewOptions = addReviewGroup(tr("预览"));
     auto* reviewChoices = new QButtonGroup(reviewTools);
-    auto* sourceReview = new QPushButton(tr("LaTeX 源码"), reviewTools);
-    sourceReview->setObjectName("reviewShowSource");
-    sourceReview->setCheckable(true);
-    sourceReview->setChecked(true);
-    auto* pdfReview = new QPushButton(tr("PDF 渲染"), reviewTools);
-    pdfReview->setObjectName("reviewShowPdf");
-    pdfReview->setCheckable(true);
-    reviewChoices->addButton(sourceReview);
-    reviewChoices->addButton(pdfReview);
-    reviewLayout->addWidget(sourceReview);
-    reviewLayout->addWidget(pdfReview);
-    reviewLayout->addSpacing(10);
+    auto* sourceReview = addReviewChoice(previewOptions, reviewChoices, tr("LaTeX 源码"), "reviewShowSource", true);
+    addReviewChoice(previewOptions, reviewChoices, tr("PDF 渲染"), "reviewShowPdf");
+    previewOptions->addSpacing(5);
     auto* compare = new QCheckBox(tr("并排对比"), reviewTools);
     compare->setObjectName("reviewCompare");
     compare->setChecked(true);
-    reviewLayout->addWidget(compare);
+    previewOptions->addWidget(compare);
+
+    auto* divider = new QFrame(reviewTools);
+    divider->setObjectName("reviewDivider");
+    divider->setFixedWidth(1);
+    reviewLayout->addWidget(divider);
+    auto* pageOptions = addReviewGroup(tr("PDF 翻页"));
+    auto* pageModes = new QButtonGroup(reviewTools);
+    auto* scrolledPages = addReviewChoice(pageOptions, pageModes, tr("连续滚动"), "reviewContinuous");
+    addReviewChoice(pageOptions, pageModes, tr("单页翻页"), "reviewSinglePage", true);
+    auto* pageModePanel = pageOptions->parentWidget();
+    pageModePanel->setEnabled(false);
     reviewLayout->addStretch();
     auto* returnToEditor = new QPushButton(tr("返回编辑"), reviewTools);
     returnToEditor->setObjectName("returnToEditor");
-    reviewLayout->addWidget(returnToEditor);
+    reviewLayout->addWidget(returnToEditor, 0, Qt::AlignBottom);
     layout->addWidget(reviewTools);
 
     auto* workspace = new QSplitter(Qt::Horizontal, frame);
@@ -223,8 +252,14 @@ NotesWindow::NotesWindow(QWidget* parent)
     workspace->setHandleWidth(5);
     workspace->addWidget(paperView_);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
-    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview] {
-        reviewPane_->setView(sourceReview->isChecked() ? ReviewPane::View::Source : ReviewPane::View::Pdf);
+    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
+        const bool source = sourceReview->isChecked();
+        reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
+        pageModePanel->setEnabled(!source);
+    });
+    connect(pageModes, &QButtonGroup::buttonClicked, reviewPane_, [this, scrolledPages] {
+        reviewPane_->setPageMode(scrolledPages->isChecked() ? ReviewPane::PageMode::Continuous
+                                                           : ReviewPane::PageMode::SinglePage);
     });
     workspace->addWidget(reviewPane_);
     layout->addWidget(workspace, 1);
@@ -335,6 +370,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPushButton#styleCard:focus { border: 2px solid #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QLabel#reviewGroupLabel, QLabel#reviewPageIndicator { color: #506962; font-size: 12px; }
+        QLabel#reviewGroupLabel:disabled { color: #77847e; }
+        QFrame#reviewDivider { background: #dbe4de; }
         QWidget#reviewTools QPushButton, QPushButton#reviewRetry,
         QPushButton#reviewPreviousPage, QPushButton#reviewNextPage {
             background: transparent; border: 1px solid transparent;
@@ -348,6 +386,7 @@ NotesWindow::NotesWindow(QWidget* parent)
             border-radius: 4px; padding: 3px 5px; min-width: 54px;
         }
         QWidget#reviewTools QPushButton:checked { background: #deece4; color: #244b3f; }
+        QWidget#reviewTools QPushButton:disabled { color: #84918a; background: transparent; }
         QWidget#reviewTools QPushButton:focus, QPushButton#reviewRetry:focus { border-color: #528475; }
         QWidget#reviewPdfPanel { background: #f4f7f4; }
         QPdfView#reviewPdf { background: #eaf0ec; }
