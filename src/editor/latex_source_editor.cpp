@@ -106,11 +106,6 @@ void LatexSourceEditor::changeZoom(int steps)
     emit zoomChanged(zoomSteps_);
 }
 
-int LatexSourceEditor::zoomSteps() const
-{
-    return zoomSteps_;
-}
-
 int LatexSourceEditor::visibleLine() const
 {
     return firstVisibleBlock().blockNumber() + 1;

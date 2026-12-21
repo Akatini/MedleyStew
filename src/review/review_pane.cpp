@@ -1,9 +1,7 @@
 #include "review_pane.h"
 
 #include "document/note_styles.h"
-#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -11,16 +9,12 @@
 #include <QPdfDocument>
 #include <QPdfPageNavigator>
 #include <QPdfView>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QStackedLayout>
-#include <QTextBlock>
 #include <QTextDocument>
-#include <QTextFrame>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -30,7 +24,6 @@
 namespace {
 
 constexpr qreal ScrollAnchorFraction = 0.4;
-constexpr int SourceFontPixels = 14;
 
 }
 
@@ -38,36 +31,19 @@ struct ReviewPane::PdfSnapshot
 {
     QBuffer buffer;
     QPdfDocument document;
+    QMap<int, int> sourcePages;
 };
 
-ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
-    : QWidget(parent), document_(document), sourceView_(new QPlainTextEdit(this)),
+ReviewPane::ReviewPane(const QTextDocument& document, const QTextDocument& sourceDocument, QWidget* parent)
+    : QWidget(parent), document_(document), sourceDocument_(sourceDocument),
       pdfView_(new QPdfView(this)), pdfControls_(new QWidget(this)),
       pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
       previousPage_(new QPushButton(tr("上一页"), this)), pageNumber_(new QSpinBox(this)),
       nextPage_(new QPushButton(tr("下一页"), this)), pageIndicator_(new QLabel(this)),
-      pages_(new QStackedLayout(this)), compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
+      compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
 {
     setObjectName("reviewPane");
-    pages_->setContentsMargins(0, 0, 0, 0);
-    sourceView_->setObjectName("reviewSource");
-    sourceView_->setAccessibleName(tr("LaTeX 源码预览"));
-    sourceView_->setReadOnly(true);
-    sourceView_->setFrameShape(QFrame::NoFrame);
-    auto sourceFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    sourceFont.setFamilies({QStringLiteral("Consolas"), QStringLiteral("Monospace")});
-    sourceFont.setPixelSize(SourceFontPixels);
-    sourceView_->setFont(sourceFont);
-    sourceView_->setLineWrapMode(QPlainTextEdit::NoWrap);
-    sourceView_->viewport()->installEventFilter(this);
-    sourceView_->horizontalScrollBar()->installEventFilter(this);
-    sourceView_->verticalScrollBar()->installEventFilter(this);
-    sourceView_->document()->setDocumentMargin(20);
-    pages_->addWidget(sourceView_);
-
-    auto* pdfPanel = new QWidget(this);
-    pdfPanel->setObjectName("reviewPdfPanel");
-    auto* layout = new QVBoxLayout(pdfPanel);
+    auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     pdfView_->setObjectName("reviewPdf");
@@ -114,8 +90,6 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
             [this] { showPage(navigationPage() + 1); });
     connect(pageNumber_, &QSpinBox::valueChanged, this, [this](int page) { showPage(page - 1); });
     connect(pdfView_->pageNavigator(), &QPdfPageNavigator::currentPageChanged, this, &ReviewPane::updatePageControls);
-    pages_->addWidget(pdfPanel);
-    pages_->setCurrentWidget(pdfPanel);
     updatePageControls();
 
     debounce_->setSingleShot(true);
@@ -137,7 +111,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
         retry_->show();
     });
     connect(compiler_, &LatexCompiler::cancelled, this, [this] {
-        if (active_ && view_ == View::Pdf) {
+        if (active_) {
             schedulePdf(0);
         }
     });
@@ -173,22 +147,31 @@ void ReviewPane::setActive(bool active)
     }
 }
 
-void ReviewPane::setView(View view)
+void ReviewPane::setSourceEditing(bool enabled)
 {
-    if (view_ == view) {
+    if (sourceEditing_ == enabled) {
         return;
     }
-    view_ = view;
-    pages_->setCurrentIndex(view == View::Source ? 0 : 1);
+    sourceEditing_ = enabled;
+    updateZoomMode();
     updatePageControls();
-    if (view == View::Source) {
-        debounce_->stop();
-        compiler_->cancel();
-    } else {
-        desiredSource_.clear();
-    }
     refresh(true);
     syncPreviewPosition();
+}
+
+void ReviewPane::setSourceLine(int line)
+{
+    sourceLine_ = line;
+    syncPreviewPosition();
+}
+
+void ReviewPane::setSourceZoom(int steps)
+{
+    sourceZoomSteps_ = steps;
+    if (sourceEditing_ && comparing_ && scrollSync_) {
+        updateZoomMode();
+        syncPreviewPosition();
+    }
 }
 
 void ReviewPane::setPageMode(PageMode mode)
@@ -221,8 +204,10 @@ void ReviewPane::setPageMode(PageMode mode)
 
 void ReviewPane::setComparing(bool comparing)
 {
+    if (comparing_ == comparing) {
+        return;
+    }
     comparing_ = comparing;
-    updateSourceZoom();
     updateZoomMode();
     syncPreviewPosition();
     updatePageControls();
@@ -237,53 +222,31 @@ void ReviewPane::setEditorPageInfo(int page, int count)
     }
 }
 
-void ReviewPane::setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps)
+void ReviewPane::setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int)
 {
     const bool changedScale = !qFuzzyCompare(editorPaperScale_, scale) || !qFuzzyCompare(editorFitScale_, fitScale);
     editorFitScale_ = fitScale;
     editorPaperScale_ = scale;
     editorOffset_ = offset;
     editorVisibleHeight_ = visibleHeight;
-    editorZoomSteps_ = zoomSteps;
-    if (changedScale && comparing_) {
+    if (changedScale && comparing_ && !sourceEditing_) {
         updateZoomMode();
-        updateSourceZoom();
     }
-    syncPreviewPosition();
+    if (!sourceEditing_) {
+        syncPreviewPosition();
+    }
 }
 
 void ReviewPane::setScrollSync(bool enabled)
 {
     scrollSync_ = enabled;
     updateZoomMode();
-    updateSourceZoom();
     syncPreviewPosition();
     updatePageControls();
 }
 
-void ReviewPane::updateSourceZoom()
-{
-    const int target = comparing_ && scrollSync_ ? editorZoomSteps_ : sourceZoomSteps_;
-    if (target != appliedSourceZoom_) {
-        const auto cursor = sourceView_->cursorForPosition(QPoint(0, sourceView_->viewport()->height() * ScrollAnchorFraction));
-        auto font = sourceView_->font();
-        font.setPixelSize(qRound(SourceFontPixels * ViewZoom::factor(target)));
-        sourceView_->setFont(font);
-        appliedSourceZoom_ = target;
-        if (active_ && view_ == View::Source) {
-            sourceView_->setTextCursor(cursor);
-            sourceView_->centerCursor();
-        }
-    }
-}
-
 void ReviewPane::changeZoom(int steps)
 {
-    if (view_ == View::Source) {
-        sourceZoomSteps_ = ViewZoom::boundedSteps(sourceZoomSteps_ + steps);
-        updateSourceZoom();
-        return;
-    }
     const int next = ViewZoom::boundedSteps(pdfZoomSteps_ + steps);
     if (next == pdfZoomSteps_) {
         return;
@@ -314,7 +277,7 @@ void ReviewPane::updateZoomMode()
 {
     const bool continuous = pageMode_ == PageMode::Continuous;
     const qreal screenScale = QGuiApplication::primaryScreen()->logicalDotsPerInch() / 72.0;
-    if (comparing_ && document_.pageSize().width() > 0) {
+    if (comparing_ && !sourceEditing_ && document_.pageSize().width() > 0) {
         const auto paper = NoteStyles::pageLayout();
         const auto size = document_.pageSize();
         const qreal pointsToPixels = size.width() / paper.width;
@@ -334,7 +297,8 @@ void ReviewPane::updateZoomMode()
     const int verticalMargin = continuous ? 18 : 0;
     pdfView_->setDocumentMargins(QMargins(18, verticalMargin, 18, verticalMargin));
     pdfView_->setPageSpacing(continuous ? 27 : 12);
-    if (pdfZoomSteps_ == 0) {
+    const int zoom = sourceEditing_ && comparing_ && scrollSync_ ? sourceZoomSteps_ : pdfZoomSteps_;
+    if (zoom == 0) {
         pdfView_->setZoomMode(continuous ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
         return;
     }
@@ -344,7 +308,7 @@ void ReviewPane::updateZoomMode()
     if (!continuous) {
         fit = qMin(fit, qMax(1, available.height() - 12) / paper.height);
     }
-    pdfView_->setZoomFactor(fit * ViewZoom::factor(pdfZoomSteps_) / screenScale);
+    pdfView_->setZoomFactor(fit * ViewZoom::factor(zoom) / screenScale);
     pdfView_->setZoomMode(QPdfView::ZoomMode::Custom);
 }
 
@@ -363,42 +327,20 @@ void ReviewPane::refresh(bool immediate)
     if (!active_) {
         return;
     }
-    if (view_ == View::Source) {
-        updateSource();
-    } else {
-        const auto source = NoteStyles::toLatex(document_, &paragraphLines_).toUtf8();
-        if (source != desiredSource_ || immediate) {
-            desiredSource_ = source;
-            schedulePdf(immediate ? 0 : 250);
-        }
+    const auto source = sourceEditing_
+        ? sourceDocument_.toRawText().replace(QChar::ParagraphSeparator, u'\n').toUtf8()
+        : NoteStyles::toLatex(document_).toUtf8();
+    if (source != desiredSource_ || immediate) {
+        desiredSource_ = source;
+        schedulePdf(immediate ? 0 : 250);
     }
-}
-
-void ReviewPane::updateSource()
-{
-    const QString source = NoteStyles::toLatex(document_, &paragraphLines_);
-    const QString previous = sourceView_->toPlainText();
-    if (source == previous) {
-        return;
-    }
-    const int scroll = sourceView_->verticalScrollBar()->value();
-    sourceView_->setPlainText(source);
-    if (previous.isEmpty()) {
-        auto body = sourceView_->document()->find(QStringLiteral("\\begin{document}"));
-        body.clearSelection();
-        sourceView_->setTextCursor(body);
-        sourceView_->centerCursor();
-    } else {
-        sourceView_->verticalScrollBar()->setValue(scroll);
-    }
-    syncPreviewPosition();
 }
 
 void ReviewPane::schedulePdf(int delay)
 {
     retry_->hide();
     pdfStatus_->setToolTip({});
-    if (desiredSource_ == displayedSource_) {
+    if (shownPdf_ && desiredSource_ == displayedSource_) {
         debounce_->stop();
         pdfStatus_->clear();
         return;
@@ -409,7 +351,7 @@ void ReviewPane::schedulePdf(int delay)
 
 void ReviewPane::startPdf()
 {
-    if (desiredSource_ == displayedSource_) {
+    if (shownPdf_ && desiredSource_ == displayedSource_) {
         return;
     }
     if (compiler_->isRunning()) {
@@ -424,7 +366,7 @@ void ReviewPane::startPdf()
 
 bool ReviewPane::acceptResult()
 {
-    if (!active_ || view_ != View::Pdf) {
+    if (!active_) {
         return false;
     }
     // An older compilation may finish while a newer edit is waiting.
@@ -437,7 +379,7 @@ bool ReviewPane::acceptResult()
     return true;
 }
 
-void ReviewPane::finishPdf(const QByteArray& pdf)
+void ReviewPane::finishPdf(const QByteArray& pdf, const QMap<int, int>& sourcePages)
 {
     if (!acceptResult()) {
         return;
@@ -445,11 +387,12 @@ void ReviewPane::finishPdf(const QByteArray& pdf)
 
     auto* navigator = pdfView_->pageNavigator();
     const auto stride = qMax(1.0, document_.pageSize().height());
-    const int current = shownPdf_ ? qMax(0, currentPage())
+    const int current = shownPdf_ ? qMax(0, currentPage()) : sourceEditing_ ? 0
         : int((editorOffset_.y() + editorVisibleHeight_ * ScrollAnchorFraction) / stride);
     auto* scroll = pdfView_->verticalScrollBar();
     const int pageOffset = shownPdf_ ? scroll->value() - pdfPageTop(current) : 0;
     auto snapshot = std::make_unique<PdfSnapshot>();
+    snapshot->sourcePages = sourcePages;
     snapshot->buffer.setData(pdf);
     snapshot->buffer.open(QIODevice::ReadOnly);
     snapshot->document.load(&snapshot->buffer);
@@ -479,32 +422,33 @@ void ReviewPane::finishPdf(const QByteArray& pdf)
 
 void ReviewPane::syncPreviewPosition()
 {
-    if (!active_ || !comparing_ || !scrollSync_) {
+    if (!active_ || !comparing_ || !scrollSync_ || !shownPdf_) {
+        return;
+    }
+    if (sourceEditing_) {
+        const auto& pages = shownPdf_->sourcePages;
+        if (pages.isEmpty() || displayedSource_ != desiredSource_) {
+            return;
+        }
+        auto line = pages.upperBound(sourceLine_);
+        if (line != pages.cbegin()) {
+            --line;
+        }
+        const int page = line.value();
+        if (page != currentPage()) {
+            pdfView_->pageNavigator()->jump(page, {});
+            if (pageMode_ == PageMode::Continuous) {
+                pdfView_->verticalScrollBar()->setValue(pdfPageTop(page) - pdfView_->documentMargins().top());
+            }
+        }
         return;
     }
     const auto size = document_.pageSize();
     if (size.height() <= 0) {
         return;
     }
-    const qreal editorY = editorOffset_.y() + ScrollAnchorFraction * editorVisibleHeight_;
-    if (view_ == View::Source) {
-        const qreal top = document_.rootFrame()->frameFormat().topMargin();
-        const qreal anchor = pageMode_ == PageMode::SinglePage
-            ? qMax(editorOffset_.y() + 2.0, int(editorOffset_.y() / size.height()) * size.height() + top + 2.0)
-            : editorY;
-        const int position = document_.documentLayout()->hitTest(QPointF(size.width() / 2, anchor), Qt::FuzzyHit);
-        const int sourceLine = paragraphLines_.value(document_.findBlock(position).blockNumber());
-        const auto block = sourceView_->document()->findBlockByNumber(sourceLine - 1);
-        if (block.isValid() && sourceView_->textCursor().block() != block) {
-            sourceView_->setTextCursor(QTextCursor(block));
-            sourceView_->centerCursor();
-        }
-        return;
-    }
-    if (!shownPdf_) {
-        return;
-    }
 
+    const qreal editorY = editorOffset_.y() + ScrollAnchorFraction * editorVisibleHeight_;
     const int page = qMin(int(editorY / size.height()), shownPdf_->document.pageCount() - 1);
     const qreal offset = editorOffset_.y() - page * size.height();
     auto* scroll = pdfView_->verticalScrollBar();
@@ -607,10 +551,10 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
         return true;
     }
     if (motion.kind == ViewZoom::WheelMotion::Kind::Pan) {
-        if (linked && view_ == View::Pdf) {
+        if (linked && !sourceEditing_) {
             emit editorPanRequested(motion.amount);
         } else {
-            auto* scroll = view_ == View::Source ? sourceView_->horizontalScrollBar() : pdfView_->horizontalScrollBar();
+            auto* scroll = pdfView_->horizontalScrollBar();
             scroll->setValue(scroll->value() + motion.amount);
         }
         return true;
@@ -633,8 +577,7 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
 
 bool ReviewPane::controlsEditorPage() const
 {
-    return pageMode_ == PageMode::SinglePage
-        && (!active_ || (comparing_ && (view_ == View::Source || scrollSync_)));
+    return !sourceEditing_ && pageMode_ == PageMode::SinglePage && (!active_ || (comparing_ && scrollSync_));
 }
 
 int ReviewPane::navigationPage() const
@@ -644,7 +587,7 @@ int ReviewPane::navigationPage() const
 
 void ReviewPane::updatePageControls()
 {
-    const bool pdf = active_ && view_ == View::Pdf;
+    const bool pdf = active_;
     const bool editor = controlsEditorPage();
     pdfControls_->setVisible(pdf || editor);
     pdfStatus_->setVisible(pdf);
@@ -670,7 +613,6 @@ void ReviewPane::updatePageControls()
 
 void ReviewPane::reset()
 {
-    sourceView_->clear();
     desiredSource_.clear();
     displayedSource_.clear();
     wheelTurnDelta_ = 0;

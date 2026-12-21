@@ -274,7 +274,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             return;
         }
         activeSource = pendingSource;
-        compiler.compile(activeSource, LatexCompiler::Job::Preview);
+        compiler.compile(activeSource, LatexCompiler::Job::StyleSample);
     });
     QObject::connect(&compiler, &LatexCompiler::ready, &dialog, [&](const QByteArray& bytes) {
         if (activeSource != pendingSource) {

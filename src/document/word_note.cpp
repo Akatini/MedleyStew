@@ -654,6 +654,27 @@ QString WordNote::styleForApplication(Style style) const
     return available;
 }
 
+bool WordNote::applyLatex(QTextDocument& document, const QString& source) const
+{
+    QList<int> links;
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        links.append(block.blockFormat().intProperty(SourceParagraph));
+    }
+    QTextCursor edit(&document);
+    edit.beginEditBlock();
+    const bool applied = NoteStyles::fromLatex(document, source, true);
+    if (applied && links.size() == document.blockCount()) {
+        // Preserve original paragraph links for the DOCX save checks.
+        for (auto block = document.begin(); block.isValid(); block = block.next()) {
+            auto format = block.blockFormat();
+            format.setProperty(SourceParagraph, links.at(block.blockNumber()));
+            QTextCursor(block).setBlockFormat(format);
+        }
+    }
+    edit.endEditBlock();
+    return applied;
+}
+
 QByteArray WordNote::save(const QTextDocument& document, QString& error) const
 {
     const auto heading = NoteStyles::headingStyle(document);

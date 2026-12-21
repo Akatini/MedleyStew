@@ -1,5 +1,6 @@
 #include "notes_window.h"
 
+#include "latex_source_editor.h"
 #include "paged_editor.h"
 #include "document/note_styles.h"
 #include "document/word_note.h"
@@ -16,13 +17,10 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -36,6 +34,7 @@
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStringDecoder>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -45,6 +44,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidgetAction>
+
+#include <algorithm>
 
 using NoteStyles::Style;
 
@@ -99,15 +100,26 @@ NotesWindow::NotesWindow(QWidget* parent)
             }
         }
     });
-    editStatus_ = new QLabel(header);
-    editStatus_->setObjectName("editStatus");
-    editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto* editModes = new QWidget(header);
+    editModes->setObjectName("editModes");
+    auto* modeRow = new QHBoxLayout(editModes);
+    modeRow->setContentsMargins(2, 2, 2, 2);
+    modeRow->setSpacing(2);
+    auto* editModeChoices = new QButtonGroup(editModes);
+    pageModeButton_ = new QPushButton(tr("页面编辑"), editModes);
+    sourceModeButton_ = new QPushButton(tr("LaTeX 编辑"), editModes);
+    for (auto* button : {pageModeButton_, sourceModeButton_}) {
+        button->setCheckable(true);
+        editModeChoices->addButton(button);
+        modeRow->addWidget(button);
+    }
+    pageModeButton_->setChecked(true);
     headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
     headerLayout->addWidget(layoutTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(reviewTab, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
-    headerLayout->addWidget(editStatus_);
+    headerLayout->addWidget(editModes, 0, Qt::AlignVCenter);
     layout->addWidget(header);
 
     auto addCommand = [this](QMenu* menu, const QString& label, QKeySequence::StandardKey shortcut,
@@ -127,12 +139,23 @@ NotesWindow::NotesWindow(QWidget* parent)
     fileMenu->addSeparator();
     fileMenu->addAction(tr("按模板导出 DOCX…"), this, &NotesWindow::exportWord);
     fileMenu->addAction(tr("导出 PDF…"), this, &NotesWindow::exportPdf);
-    auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] { editor_->undo(); });
-    auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
+    auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] {
+        if (sourceMode_) {
+            sourceEditor_->undo();
+        } else {
+            editor_->undo();
+        }
+    });
+    auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] {
+        if (sourceMode_) {
+            sourceEditor_->redo();
+        } else {
+            editor_->redo();
+        }
+    });
     undo->setEnabled(false);
     redo->setEnabled(false);
     editMenu->addSeparator();
-    auto* editSource = editMenu->addAction(tr("编辑 LaTeX 源码…"), this, &NotesWindow::editLatex);
     auto* removeBreak = editMenu->addAction(tr("移除段前分页符"), this, [this] {
         NoteStyles::setPageBreak(editor_->textCursor(), false);
         editor_->setFocus();
@@ -291,13 +314,9 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* previewOptions = addReviewGroup(tr("预览"));
     auto* reviewChoices = new QButtonGroup(reviewTools);
-    auto* sourceReview = addReviewChoice(previewOptions, reviewChoices, tr("LaTeX 源码"), "reviewShowSource");
-    addReviewChoice(previewOptions, reviewChoices, tr("PDF 渲染"), "reviewShowPdf", true);
+    auto* compare = addReviewChoice(previewOptions, reviewChoices, tr("并排预览"), "reviewCompare", true);
+    addReviewChoice(previewOptions, reviewChoices, tr("仅看 PDF"), "reviewPdfOnly");
     previewOptions->addSpacing(5);
-    auto* compare = new QCheckBox(tr("并排对比"), reviewTools);
-    compare->setObjectName("reviewCompare");
-    compare->setChecked(true);
-    previewOptions->addWidget(compare);
     auto* followEditor = new QCheckBox(tr("跟随编辑"), reviewTools);
     followEditor->setObjectName("reviewScrollSync");
     followEditor->setChecked(true);
@@ -313,9 +332,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* scrolledPages = addReviewChoice(pageOptions, pageModes, tr("连续滚动"), "reviewContinuous", true);
     addReviewChoice(pageOptions, pageModes, tr("单页翻页"), "reviewSinglePage");
     reviewLayout->addStretch();
-    auto* returnToEditor = new QPushButton(tr("返回编辑"), reviewTools);
-    returnToEditor->setObjectName("returnToEditor");
-    reviewLayout->addWidget(returnToEditor, 0, Qt::AlignBottom);
     layout->addWidget(reviewTools);
 
     auto* workspace = new QWidget(frame);
@@ -323,16 +339,32 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* columns = new QHBoxLayout(workspace);
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(5);
-    paperView_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    columns->addWidget(paperView_, 1);
-    reviewPane_ = new ReviewPane(*editor_->document(), workspace);
+    auto* editorStack = new QStackedWidget(workspace);
+    editorStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    editorStack->addWidget(paperView_);
+    sourceEditor_ = new LatexSourceEditor(editorStack);
+    sourceEditor_->setObjectName("latexEditor");
+    sourceEditor_->setTabChangesFocus(false);
+    editorStack->addWidget(sourceEditor_);
+    columns->addWidget(editorStack, 1);
+    reviewPane_ = new ReviewPane(*editor_->document(), *sourceEditor_->document(), workspace);
     reviewPane_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     connect(paperView_, &PaperView::paperViewportChanged, reviewPane_, &ReviewPane::setEditorViewport);
-    connect(reviewPane_, &ReviewPane::editorZoomRequested, paperView_, &PaperView::changeZoom);
+    const auto zoomEditor = [this](int steps) {
+        if (sourceMode_) {
+            sourceEditor_->changeZoom(steps);
+        } else {
+            paperView_->changeZoom(steps);
+        }
+    };
+    connect(reviewPane_, &ReviewPane::editorZoomRequested, this, zoomEditor);
     connect(reviewPane_, &ReviewPane::editorPanRequested, paperView_, &PaperView::panHorizontally);
-    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview] {
-        const bool source = sourceReview->isChecked();
-        reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
+    connect(sourceEditor_, &LatexSourceEditor::zoomChanged, reviewPane_, &ReviewPane::setSourceZoom);
+    connect(sourceEditor_->verticalScrollBar(), &QScrollBar::valueChanged, reviewPane_, [this] {
+        reviewPane_->setSourceLine(sourceEditor_->visibleLine());
+    });
+    connect(sourceEditor_, &QPlainTextEdit::cursorPositionChanged, reviewPane_, [this] {
+        reviewPane_->setSourceLine(sourceEditor_->textCursor().blockNumber() + 1);
     });
     connect(pageModes, &QButtonGroup::buttonClicked, reviewPane_, [this, scrolledPages] {
         const auto mode = scrolledPages->isChecked() ? PageMode::Continuous : PageMode::SinglePage;
@@ -342,12 +374,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     });
     connect(reviewPane_, &ReviewPane::editorPageRequested, paperView_, &PaperView::showPage);
     connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
-    const auto zoom = [this, compare, followEditor, reviewTab](int steps) {
-        if (reviewTab->isChecked()) {
-            if (compare->isChecked() && followEditor->isChecked()) {
-                paperView_->changeZoom(steps);
-                return;
-            }
+    const auto zoom = [this, compare, followEditor, zoomEditor](int steps) {
+        if (previewOpen_ && (!compare->isChecked() || !followEditor->isChecked())) {
             const auto* focus = QApplication::focusWidget();
             if (!compare->isChecked() || focus == reviewPane_ || reviewPane_->isAncestorOf(focus)
                 || reviewPane_->pdfControls()->isAncestorOf(focus)) {
@@ -355,7 +383,7 @@ NotesWindow::NotesWindow(QWidget* parent)
                 return;
             }
         }
-        paperView_->changeZoom(steps);
+        zoomEditor(steps);
     };
     auto* zoomIn = new QAction(tr("放大"), this);
     auto* zoomOut = new QAction(tr("缩小"), this);
@@ -371,38 +399,66 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewPane_->hide();
     reviewTools->hide();
 
-    const auto updateCommands = [this, reviewTab, compare, undo, redo, editSource, insertBreak, removeBreak] {
-        const bool canEdit = !reviewTab->isChecked() || compare->isChecked();
-        undo->setEnabled(canEdit && editor_->document()->isUndoAvailable());
-        redo->setEnabled(canEdit && editor_->document()->isRedoAvailable());
-        editSource->setEnabled(canEdit);
-        insertBreak->setEnabled(canEdit);
-        removeBreak->setEnabled(canEdit && NoteStyles::hasPageBreak(editor_->textCursor().block()));
+    const auto updateCommands = [this, editorStack, undo, redo, breaksButton, insertBreak, removeBreak] {
+        const bool canEdit = !editorStack->isHidden();
+        const bool canEditPage = canEdit && !sourceMode_;
+        const auto* document = sourceMode_ ? sourceEditor_->document() : editor_->document();
+        undo->setEnabled(canEdit && document->isUndoAvailable());
+        redo->setEnabled(canEdit && document->isRedoAvailable());
+        breaksButton->setEnabled(canEditPage);
+        insertBreak->setEnabled(canEditPage);
+        removeBreak->setEnabled(canEditPage && NoteStyles::hasPageBreak(editor_->textCursor().block()));
     };
     connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, updateCommands);
     connect(editor_, &QTextEdit::textChanged, this, updateCommands);
+    connect(sourceEditor_, &QPlainTextEdit::undoAvailable, this, updateCommands);
+    connect(sourceEditor_, &QPlainTextEdit::redoAvailable, this, updateCommands);
     const auto updateWorkspace = [=, this] {
-        const bool reviewing = reviewTab->isChecked();
-        const bool comparing = reviewing && compare->isChecked();
-        reviewTools->setVisible(reviewing);
-        paperView_->setVisible(!reviewing || comparing);
-        pagePosition_->setVisible(!reviewing || comparing);
+        const bool comparing = previewOpen_ && compare->isChecked();
+        const bool showEditor = !previewOpen_ || comparing;
+        reviewTools->setVisible(reviewTab->isChecked());
+        editorStack->setCurrentWidget(sourceMode_ ? static_cast<QWidget*>(sourceEditor_) : paperView_);
+        editorStack->setVisible(showEditor);
+        pagePosition_->setVisible(showEditor && !sourceMode_);
+        editModes->setEnabled(showEditor);
+        layoutTab->setEnabled(showEditor && !sourceMode_);
+        stylesTab->setEnabled(showEditor && !sourceMode_);
+        if (sourceMode_) {
+            layoutTab->setChecked(false);
+            stylesTab->setChecked(false);
+        }
         followEditor->setEnabled(comparing);
+        reviewPane_->setSourceEditing(sourceMode_);
         reviewPane_->setComparing(comparing);
-        reviewPane_->setActive(reviewing);
+        reviewPane_->setActive(previewOpen_);
         updateCommands();
     };
-    connect(reviewTab, &QPushButton::toggled, this, [this, updateWorkspace](bool reviewing) {
+    connect(reviewTab, &QPushButton::toggled, reviewTools, &QWidget::setVisible);
+    connect(reviewTab, &QPushButton::clicked, this, [this, updateWorkspace](bool reviewing) {
+        previewOpen_ = reviewing;
         updateWorkspace();
         if (!reviewing) {
-            editor_->setFocus();
+            focusEditor();
         }
     });
-    connect(compare, &QCheckBox::toggled, this, updateWorkspace);
-    connect(returnToEditor, &QPushButton::clicked, this, [reviewTab] { reviewTab->setChecked(false); });
-    connect(editor_, &QTextEdit::textChanged, reviewPane_, &ReviewPane::noteChanged);
+    connect(compare, &QPushButton::toggled, this, updateWorkspace);
+    connect(this, &NotesWindow::editorModeChanged, this, updateWorkspace);
+    connect(pageModeButton_, &QPushButton::clicked, this, [this] { switchEditor(false); });
+    connect(sourceModeButton_, &QPushButton::clicked, this, [this] { switchEditor(true); });
+    connect(editor_, &QTextEdit::textChanged, this, [this] {
+        if (!sourceMode_) {
+            reviewPane_->noteChanged();
+        }
+    });
+    connect(sourceEditor_, &QPlainTextEdit::textChanged, this, [this] {
+        if (sourceMode_) {
+            reviewPane_->noteChanged();
+            updateCount();
+        }
+    });
+    connect(sourceEditor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
 
     auto* footer = new QWidget(frame);
     footer->setObjectName("footer");
@@ -430,7 +486,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     setStyleSheet(QStringLiteral(R"css(
         QWidget { color: #253431; }
         QWidget#header { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
-        QLabel#editStatus { color: #506962; font-size: 12px; }
+        QWidget#editModes { background: #eef3ef; border: 1px solid #dbe4de; border-radius: 7px; }
         QMenuBar#noteMenus { background: transparent; font-size: 13px; spacing: 4px; }
         QMenuBar#noteMenus::item {
             background: transparent; border-radius: 6px; padding: 6px 10px;
@@ -445,20 +501,24 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab, QPushButton#returnToEditor,
+        QWidget#editModes QPushButton, QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab,
         QPushButton#createStyle, QPushButton#clearStyle {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QPushButton#layoutTab:hover, QPushButton#stylesTab:hover, QPushButton#reviewTab:hover,
-        QPushButton#returnToEditor:hover, QPushButton#createStyle:hover, QPushButton#clearStyle:hover {
+        QWidget#editModes QPushButton:enabled:hover, QPushButton#layoutTab:enabled:hover,
+        QPushButton#stylesTab:enabled:hover, QPushButton#reviewTab:hover,
+        QPushButton#createStyle:hover, QPushButton#clearStyle:hover {
             background: #eaf1ec;
         }
-        QPushButton#layoutTab:checked, QPushButton#stylesTab:checked, QPushButton#reviewTab:checked {
+        QWidget#editModes QPushButton:checked, QPushButton#layoutTab:checked,
+        QPushButton#stylesTab:checked, QPushButton#reviewTab:checked {
             background: #deece4; color: #244b3f;
         }
-        QPushButton#layoutTab:focus, QPushButton#stylesTab:focus, QPushButton#reviewTab:focus,
-        QPushButton#returnToEditor:focus, QPushButton#createStyle:focus, QPushButton#clearStyle:focus {
+        QWidget#editModes QPushButton:disabled, QPushButton#layoutTab:disabled,
+        QPushButton#stylesTab:disabled { color: #77847e; }
+        QWidget#editModes QPushButton:focus, QPushButton#layoutTab:focus,
+        QPushButton#stylesTab:focus, QPushButton#reviewTab:focus, QPushButton#createStyle:focus, QPushButton#clearStyle:focus {
             border-color: #528475;
         }
         QWidget#layoutTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
@@ -507,26 +567,29 @@ NotesWindow::NotesWindow(QWidget* parent)
         QWidget#reviewTools QPushButton:checked { background: #deece4; color: #244b3f; }
         QWidget#reviewTools QPushButton:disabled { color: #84918a; background: transparent; }
         QWidget#reviewTools QPushButton:focus, QPushButton#reviewRetry:focus { border-color: #528475; }
-        QWidget#reviewPdfPanel { background: #f4f7f4; }
+        QWidget#reviewPane { background: #f4f7f4; }
         QPdfView#reviewPdf { background: #eaf0ec; }
         QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
         QWidget#reviewWorkspace { background: #e3e9e4; }
-        QPlainTextEdit#reviewSource {
-            background: #f4f7f4; color: #22342e;
+        QPlainTextEdit#latexEditor {
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QScrollBar:vertical { background: #fffefa; width: 11px; margin: 0 2px; }
         QScrollBar::handle:vertical { background: #cbd8d0; border-radius: 3px; min-height: 24px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        QPlainTextEdit#latexEditor QScrollBar:horizontal,
         QGraphicsView#writingArea QScrollBar:horizontal, QPdfView#reviewPdf QScrollBar:horizontal {
             background: #f4f7f4; height: 10px;
         }
+        QPlainTextEdit#latexEditor QScrollBar::handle:horizontal,
         QGraphicsView#writingArea QScrollBar::handle:horizontal, QPdfView#reviewPdf QScrollBar::handle:horizontal {
             background: #cbd8d0; border-radius: 3px; min-width: 24px;
         }
+        QPlainTextEdit#latexEditor QScrollBar::add-line:horizontal, QPlainTextEdit#latexEditor QScrollBar::sub-line:horizontal,
         QGraphicsView#writingArea QScrollBar::add-line:horizontal, QGraphicsView#writingArea QScrollBar::sub-line:horizontal,
         QPdfView#reviewPdf QScrollBar::add-line:horizontal, QPdfView#reviewPdf QScrollBar::sub-line:horizontal { width: 0; }
+        QPlainTextEdit#latexEditor QScrollBar::add-page:horizontal, QPlainTextEdit#latexEditor QScrollBar::sub-page:horizontal,
         QGraphicsView#writingArea QScrollBar::add-page:horizontal, QGraphicsView#writingArea QScrollBar::sub-page:horizontal,
         QPdfView#reviewPdf QScrollBar::add-page:horizontal, QPdfView#reviewPdf QScrollBar::sub-page:horizontal { background: transparent; }
         QDialog { background: #f8faf8; }
@@ -610,16 +673,19 @@ void NotesWindow::openNote()
         return;
     }
 
-    if (info.suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) == 0) {
-        if (!NoteStyles::fromLatex(*editor_->document(), text)) {
-            QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择该版本 MedleyStew 保存的 LaTeX 笔记。"));
-            return;
-        }
-    } else {
-        NoteStyles::loadPlainText(*editor_->document(), text);
-    }
     wordNote_.reset();
-    finishLoad(path, info.completeBaseName());
+    if (info.suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+        NoteStyles::loadPlainText(*editor_->document(), text);
+        finishLoad(path, info.completeBaseName());
+        return;
+    }
+    if (!NoteStyles::fromLatex(*editor_->document(), text)) {
+        NoteStyles::loadPlainText(*editor_->document(), {});
+        finishLoad(path, info.completeBaseName(), &text);
+        return;
+    }
+    const bool canShowPage = NoteStyles::toLatex(*editor_->document()).trimmed() == text.trimmed();
+    finishLoad(path, info.completeBaseName(), canShowPage ? nullptr : &text);
 }
 
 bool NotesWindow::saveNote(bool choosePath)
@@ -652,9 +718,11 @@ bool NotesWindow::saveNote(bool choosePath)
         QMessageBox::warning(this, tr("无法另存为 LaTeX"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
         return false;
     }
-    const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error)
-                                      : NoteStyles::toLatex(*editor_->document()).toUtf8();
-    if (bytes.isEmpty()) {
+    if (saveWord && !applySourceToPage()) {
+        return false;
+    }
+    const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error) : latexForOutput().toUtf8();
+    if (saveWord && bytes.isEmpty()) {
         QMessageBox::warning(this, tr("无法保存笔记"), error);
         return false;
     }
@@ -670,6 +738,7 @@ bool NotesWindow::saveNote(bool choosePath)
     }
     name_ = QFileInfo(path).completeBaseName();
     editor_->document()->setModified(false);
+    sourceEditor_->document()->setModified(false);
     updateTitle();
     reviewPane_->noteSaved();
     return true;
@@ -679,6 +748,9 @@ void NotesWindow::exportWord()
 {
     if (wordNote_ && wordNote_->hasUnmappedContent()) {
         QMessageBox::warning(this, tr("无法按模板导出"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+        return;
+    }
+    if (!applySourceToPage()) {
         return;
     }
     const auto suggested = QFileInfo(path_).dir().filePath(name_ + QStringLiteral("-Word.docx"));
@@ -720,7 +792,7 @@ void NotesWindow::exportPdf()
         return;
     }
 
-    const auto source = NoteStyles::toLatex(*editor_->document()).toUtf8();
+    const auto source = latexForOutput().toUtf8();
     QByteArray pdf;
     QString error;
     LatexCompiler compiler;
@@ -751,7 +823,7 @@ void NotesWindow::exportPdf()
 
 bool NotesWindow::confirmClose()
 {
-    if (!editor_->document()->isModified()) {
+    if (!isNoteModified()) {
         return true;
     }
     QMessageBox prompt(QMessageBox::Question, tr("保存更改"), {},
@@ -767,7 +839,7 @@ bool NotesWindow::confirmClose()
     return choice == QMessageBox::Discard || (choice == QMessageBox::Save && saveNote());
 }
 
-void NotesWindow::finishLoad(const QString& path, const QString& name)
+void NotesWindow::finishLoad(const QString& path, const QString& name, const QString* rawSource)
 {
     path_ = path;
     name_ = name;
@@ -775,14 +847,15 @@ void NotesWindow::finishLoad(const QString& path, const QString& name)
     editor_->resetPageLayout();
     editor_->document()->clearUndoRedoStacks();
     editor_->document()->setModified(false);
+    sourceBase_.clear();
+    sourceEditor_->setPlainText(rawSource ? *rawSource : QString{});
+    setEditorMode(rawSource != nullptr);
     updateTitle();
     updateCount();
     updateStyleGallery();
     updatePagePosition();
     reviewPane_->reset();
-    if (paperView_->isVisibleTo(this)) {
-        editor_->setFocus();
-    }
+    focusEditor();
 }
 
 QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label, bool numbered)
@@ -839,34 +912,102 @@ void NotesWindow::editStyle(int id)
     editor_->setFocus();
 }
 
-void NotesWindow::editLatex()
+void NotesWindow::switchEditor(bool source)
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("LaTeX 源码"));
-    dialog.resize(760, 570);
-    auto* layout = new QVBoxLayout(&dialog);
-    auto* source = new QPlainTextEdit(&dialog);
-    const auto original = NoteStyles::toLatex(*editor_->document());
-    source->setPlainText(original);
-    source->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    layout->addWidget(source);
-    auto cursor = source->document()->find(QStringLiteral("\\begin{document}"));
-    cursor.movePosition(QTextCursor::NextBlock);
-    source->setTextCursor(cursor);
-    auto* buttons = new QDialogButtonBox(&dialog);
-    auto* apply = buttons->addButton(tr("应用到笔记"), QDialogButtonBox::AcceptRole);
-    buttons->addButton(tr("关闭"), QDialogButtonBox::RejectRole);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(apply, &QPushButton::clicked, &dialog, [&] {
-        const auto revised = source->toPlainText();
-        if (revised != original && !NoteStyles::fromLatex(*editor_->document(), revised, true)) {
-            QMessageBox::warning(&dialog, tr("无法应用源码"), tr("请保留模板定义，并使用笔记支持的段落命令。"));
-            return;
+    if (source == sourceMode_) {
+        focusEditor();
+        return;
+    }
+    if (!source && !applySourceToPage()) {
+        sourceModeButton_->setChecked(true);
+        focusEditor();
+        return;
+    }
+    if (source) {
+        QList<int> paragraphLines;
+        const auto generated = NoteStyles::toLatex(*editor_->document(), &paragraphLines);
+        if (sourceBase_.isNull() || generated.trimmed() != sourceBase_.trimmed()) {
+            sourceBase_ = generated;
+            sourceEditor_->setPlainText(generated);
         }
-        dialog.accept();
-    });
-    layout->addWidget(buttons);
-    dialog.exec();
+        const int line = paragraphLines.value(editor_->textCursor().blockNumber(), 1);
+        auto cursor = QTextCursor(sourceEditor_->document()->findBlockByNumber(line - 1));
+        sourceEditor_->setTextCursor(cursor);
+        sourceEditor_->centerCursor();
+        reviewPane_->setSourceLine(line);
+    }
+    setEditorMode(source);
+    focusEditor();
+}
+
+void NotesWindow::setEditorMode(bool source)
+{
+    sourceMode_ = source;
+    (source ? sourceModeButton_ : pageModeButton_)->setChecked(true);
+    emit editorModeChanged();
+    updateTitle();
+    updateCount();
+}
+
+bool NotesWindow::applySourceToPage()
+{
+    if (!sourceMode_) {
+        return true;
+    }
+    const auto source = sourceText();
+    if (!sourceBase_.isNull() && source == sourceBase_) {
+        return true;
+    }
+
+    QTextDocument candidate;
+    QList<int> paragraphLines;
+    if (!NoteStyles::fromLatex(candidate, source)
+        || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != source.trimmed()) {
+        QMessageBox::information(this, tr("保留 LaTeX 源码"),
+            tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .tex。"));
+        return false;
+    }
+
+    const bool modified = isNoteModified();
+    auto& document = *editor_->document();
+    if (wordNote_) {
+        wordNote_->applyLatex(document, source);
+    } else {
+        NoteStyles::fromLatex(document, source, true);
+    }
+    sourceBase_ = source;
+    document.setModified(modified);
+
+    const int sourceLine = sourceEditor_->textCursor().blockNumber() + 1;
+    const auto next = std::upper_bound(paragraphLines.cbegin(), paragraphLines.cend(), sourceLine);
+    const int paragraph = qMax(0, int(next - paragraphLines.cbegin()) - 1);
+    editor_->setTextCursor(QTextCursor(document.findBlockByNumber(paragraph)));
+    editor_->ensureCursorVisible();
+    return true;
+}
+
+bool NotesWindow::isNoteModified() const
+{
+    return editor_->document()->isModified() || (sourceMode_ && sourceEditor_->document()->isModified());
+}
+
+QString NotesWindow::sourceText() const
+{
+    return sourceEditor_->document()->toRawText().replace(QChar::ParagraphSeparator, u'\n');
+}
+
+QString NotesWindow::latexForOutput() const
+{
+    return sourceMode_ ? sourceText() : NoteStyles::toLatex(*editor_->document());
+}
+
+void NotesWindow::focusEditor()
+{
+    if (sourceMode_ && sourceEditor_->isVisibleTo(this)) {
+        sourceEditor_->setFocus();
+    } else if (!sourceMode_ && paperView_->isVisibleTo(this)) {
+        editor_->setFocus();
+    }
 }
 
 void NotesWindow::applySelectedStyle(int id)
@@ -994,14 +1135,12 @@ void NotesWindow::updateTitle()
     const auto productName = QCoreApplication::applicationName();
     setWindowTitle(path_.isEmpty() ? productName + "[*]"
                                   : tr("%1[*] · %2").arg(name_, productName));
-    const bool modified = editor_->document()->isModified();
-    setWindowModified(modified);
-    editStatus_->setText(modified ? tr("有未保存更改") : path_.isEmpty() ? QString{} : tr("已保存"));
+    setWindowModified(isNoteModified());
 }
 
 void NotesWindow::updateCount()
 {
-    const auto characters = editor_->toPlainText().toUcs4();
+    const auto characters = (sourceMode_ ? sourceText() : editor_->toPlainText()).toUcs4();
     qsizetype count = 0;
     for (const auto character : characters) {
         count += !QChar::isSpace(character);

@@ -4,16 +4,13 @@
 #include "editor/view_zoom.h"
 #include "latex/latex_compiler.h"
 
-#include <QList>
 #include <QWidget>
 
 #include <memory>
 
 class QLabel;
 class QPdfView;
-class QPlainTextEdit;
 class QPushButton;
-class QStackedLayout;
 class QSpinBox;
 class QTextDocument;
 class QTimer;
@@ -23,14 +20,14 @@ class ReviewPane final : public QWidget
     Q_OBJECT
 
 public:
-    enum class View { Source, Pdf };
-
-    explicit ReviewPane(const QTextDocument& document, QWidget* parent = nullptr);
+    ReviewPane(const QTextDocument& document, const QTextDocument& sourceDocument, QWidget* parent = nullptr);
     ~ReviewPane() override;
     QWidget* pdfControls() const;
 
     void setActive(bool active);
-    void setView(View view);
+    void setSourceEditing(bool enabled);
+    void setSourceLine(int line);
+    void setSourceZoom(int steps);
     void setPageMode(PageMode mode);
     void setComparing(bool comparing);
     void setEditorPageInfo(int page, int count);
@@ -52,12 +49,11 @@ protected:
 private:
     struct PdfSnapshot;
 
-    void updateSource();
     void refresh(bool immediate);
     void schedulePdf(int delay = 250);
     void startPdf();
     bool acceptResult();
-    void finishPdf(const QByteArray& pdf);
+    void finishPdf(const QByteArray& pdf, const QMap<int, int>& sourcePages);
     void syncPreviewPosition();
     QSize pdfPageSize(int page) const;
     int pdfPageTop(int page) const;
@@ -66,11 +62,10 @@ private:
     int navigationPage() const;
     void showPage(int page, bool startAtBottom = false);
     void updateZoomMode();
-    void updateSourceZoom();
     void updatePageControls();
 
     const QTextDocument& document_;
-    QPlainTextEdit* sourceView_;
+    const QTextDocument& sourceDocument_;
     QPdfView* pdfView_;
     QWidget* pdfControls_;
     QLabel* pdfStatus_;
@@ -79,26 +74,23 @@ private:
     QSpinBox* pageNumber_;
     QPushButton* nextPage_;
     QLabel* pageIndicator_;
-    QStackedLayout* pages_;
     LatexCompiler* compiler_;
     QTimer* debounce_;
     std::unique_ptr<PdfSnapshot> shownPdf_;
-    QList<int> paragraphLines_;
     QByteArray desiredSource_;
     QByteArray compilingSource_;
     QByteArray displayedSource_;
-    View view_ = View::Pdf;
     PageMode pageMode_ = PageMode::Continuous;
     bool active_ = false;
     bool comparing_ = false;
     bool scrollSync_ = true;
+    bool sourceEditing_ = false;
+    int sourceLine_ = 1;
     qreal editorFitScale_ = 1.0;
     qreal editorPaperScale_ = 1.0;
     int editorVisibleHeight_ = 0;
-    int editorZoomSteps_ = 0;
     int pdfZoomSteps_ = 0;
     int sourceZoomSteps_ = 0;
-    int appliedSourceZoom_ = 0;
     int wheelTurnDelta_ = 0;
     int editorPage_ = 0;
     int editorPageCount_ = 1;

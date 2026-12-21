@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QObject>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -12,7 +13,7 @@ class LatexCompiler final : public QObject
     Q_OBJECT
 
 public:
-    enum class Job { Preview, Export };
+    enum class Job { Preview, StyleSample, Export };
     enum class Error { Compile, MissingResources, TimedOut };
 
     explicit LatexCompiler(QObject* parent = nullptr);
@@ -23,7 +24,7 @@ public:
     void cancel();
 
 signals:
-    void ready(const QByteArray& pdf);
+    void ready(const QByteArray& pdf, const QMap<int, int>& sourcePages);
     void failed(LatexCompiler::Error error, const QString& message);
     void cancelled();
 
@@ -34,6 +35,7 @@ private:
     std::unique_ptr<QTemporaryDir> job_;
     QProcess process_;
     QTimer deadline_;
+    bool trackSourcePages_ = false;
     bool cancelling_ = false;
     bool timedOut_ = false;
 };

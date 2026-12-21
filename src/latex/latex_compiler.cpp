@@ -8,6 +8,61 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
+#include <zlib.h>
+
+namespace {
+
+QMap<int, int> readSourcePages(const QString& path)
+{
+#ifdef Q_OS_WIN
+    auto* input = gzopen_w(path.toStdWString().c_str(), "rb");
+#else
+    auto* input = gzopen(QFile::encodeName(path).constData(), "rb");
+#endif
+    QMap<int, int> pages;
+    if (!input) {
+        return pages;
+    }
+
+    int inputTag = 0;
+    int page = 0;
+    char buffer[2048];
+    while (gzgets(input, buffer, sizeof(buffer))) {
+        const QByteArrayView record(buffer);
+        if (inputTag == 0 && record.startsWith("Input:")) {
+            const auto separator = record.indexOf(':', 6);
+            if (separator > 6) {
+                const auto filename = record.sliced(separator + 1).trimmed();
+                if (filename == "note.tex" || filename.endsWith("/note.tex") || filename.endsWith("\\note.tex")) {
+                    inputTag = record.sliced(6, separator - 6).toInt();
+                }
+            }
+        } else if (record.startsWith('{')) {
+            page = record.sliced(1).trimmed().toInt();
+        } else if (record.startsWith('}')) {
+            page = 0;
+        } else if (inputTag > 0 && page > 0 && !record.isEmpty()
+                   && QByteArrayView("hgkvxr$").contains(record.front())) {
+            const auto comma = record.indexOf(',');
+            const auto colon = record.indexOf(':');
+            if (comma > 1 && colon > comma && record.sliced(1, comma - 1).toInt() == inputTag) {
+                auto lineField = record.sliced(comma + 1, colon - comma - 1);
+                const auto column = lineField.indexOf(',');
+                if (column >= 0) {
+                    lineField = lineField.first(column);
+                }
+                const int line = lineField.toInt();
+                if (line > 0 && !pages.contains(line)) {
+                    pages.insert(line, page - 1);
+                }
+            }
+        }
+    }
+    gzclose(input);
+    return pages;
+}
+
+}
 
 LatexCompiler::LatexCompiler(QObject* parent) : QObject(parent)
 {
@@ -76,8 +131,12 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
         QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted"), QStringLiteral("--only-cached"),
         QStringLiteral("--bundle"), QUrl::fromLocalFile(bundle).toString(QUrl::FullyEncoded)
     };
+    trackSourcePages_ = job == Job::Preview;
     if (job != Job::Export) {
         arguments.append({QStringLiteral("--reruns"), QStringLiteral("0")});
+    }
+    if (trackSourcePages_) {
+        arguments.append(QStringLiteral("--synctex"));
     }
     arguments.append(QStringLiteral("note.tex"));
 
@@ -87,7 +146,7 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
     environment.insert(QStringLiteral("TECTONIC_CACHE_DIR"), runtime.filePath(QStringLiteral("cache")));
     process_.setProcessEnvironment(environment);
     process_.setWorkingDirectory(job_->path());
-    deadline_.start(job == Job::Preview ? 8000 : 30000);
+    deadline_.start(job == Job::Export ? 30000 : 8000);
     process_.start(program, arguments);
 }
 
@@ -138,8 +197,10 @@ void LatexCompiler::finish(int exitCode, QProcess::ExitStatus exitStatus)
         fail(Error::Compile, tr("未能读取编译生成的 PDF。"));
         return;
     }
+    const auto sourcePages = trackSourcePages_
+        ? readSourcePages(job_->filePath(QStringLiteral("note.synctex.gz"))) : QMap<int, int>{};
     job_.reset();
-    emit ready(pdf);
+    emit ready(pdf, sourcePages);
 }
 
 void LatexCompiler::fail(Error error, const QString& message)

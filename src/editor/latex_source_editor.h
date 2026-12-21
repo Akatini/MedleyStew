@@ -11,7 +11,6 @@ class LatexSourceEditor final : public QPlainTextEdit
 public:
     explicit LatexSourceEditor(QWidget* parent = nullptr);
     void changeZoom(int steps);
-    int zoomSteps() const;
     int visibleLine() const;
 
 signals:
