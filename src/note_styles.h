@@ -1,0 +1,29 @@
+#pragma once
+
+#include <QString>
+#include <QTextCursor>
+
+#include <optional>
+
+class QTextBlock;
+class QTextDocument;
+
+namespace NoteStyles {
+
+enum class Style { Body, Title, Subtitle, Heading, Note, Checklist };
+
+struct HeadingStyle {
+    QString font = QStringLiteral("SimHei");
+    int size = 14;
+};
+
+Style styleOf(const QTextBlock& block);
+HeadingStyle headingStyle(const QTextDocument& document);
+void applyStyle(QTextCursor cursor, Style style);
+void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
+void loadPlainText(QTextDocument& document, const QString& text);
+bool loadExample(QTextDocument& document);
+QString toLatex(const QTextDocument& document);
+bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false);
+
+}

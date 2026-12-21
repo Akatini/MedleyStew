@@ -1,12 +1,19 @@
 #include "notes_window.h"
+#include "note_styles.h"
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFormLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
@@ -15,13 +22,49 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStringDecoder>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextEdit>
 #include <QVBoxLayout>
 
+namespace {
+
+using NoteStyles::Style;
+
+class NoteEditor final : public QTextEdit
+{
+public:
+    using QTextEdit::QTextEdit;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        auto cursor = textCursor();
+        const auto previousStyle = NoteStyles::styleOf(cursor.block());
+        const bool paragraphBreak = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+                                    && !event->modifiers().testFlag(Qt::ShiftModifier);
+        if (!paragraphBreak || previousStyle == Style::Body || previousStyle == Style::Checklist) {
+            QTextEdit::keyPressEvent(event);
+            return;
+        }
+        cursor.beginEditBlock();
+        QTextEdit::keyPressEvent(event);
+        if (textCursor().atBlockStart()) {
+            NoteStyles::applyStyle(textCursor(), Style::Body);
+            setTextCursor(textCursor());
+        }
+        cursor.endEditBlock();
+    }
+};
+
+}
+
 NotesWindow::NotesWindow(QWidget* parent)
-    : QMainWindow(parent), editor_(new QPlainTextEdit(this))
+    : QMainWindow(parent), editor_(new NoteEditor(this))
 {
     resize(1120, 760);
     setMinimumSize(560, 420);
@@ -70,15 +113,52 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
     undo->setEnabled(false);
     redo->setEnabled(false);
-    connect(editor_, &QPlainTextEdit::undoAvailable, undo, &QAction::setEnabled);
-    connect(editor_, &QPlainTextEdit::redoAvailable, redo, &QAction::setEnabled);
+    connect(editor_, &QTextEdit::undoAvailable, undo, &QAction::setEnabled);
+    connect(editor_, &QTextEdit::redoAvailable, redo, &QAction::setEnabled);
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+
+    auto* formatting = new QWidget(frame);
+    formatting->setObjectName("formatting");
+    auto* tools = new QHBoxLayout(formatting);
+    tools->setContentsMargins(26, 7, 26, 7);
+    tools->setSpacing(8);
+    auto* styleLabel = new QLabel(tr("段落样式"), formatting);
+    styleSelector_ = new QComboBox(formatting);
+    styleSelector_->setObjectName("paragraphStyle");
+    styleLabel->setBuddy(styleSelector_);
+    styleSelector_->addItem(tr("正文"), static_cast<int>(Style::Body));
+    styleSelector_->addItem(tr("标题"), static_cast<int>(Style::Title));
+    styleSelector_->addItem(tr("副标题"), static_cast<int>(Style::Subtitle));
+    styleSelector_->addItem(tr("小标题"), static_cast<int>(Style::Heading));
+    styleSelector_->addItem(tr("落款"), static_cast<int>(Style::Note));
+    styleSelector_->addItem(tr("编号清单"), static_cast<int>(Style::Checklist));
+    styleSelector_->setMinimumWidth(112);
+    tools->addWidget(styleLabel);
+    tools->addWidget(styleSelector_);
+    auto* headingSettings = new QPushButton(tr("编辑小标题样式"), formatting);
+    connect(headingSettings, &QPushButton::clicked, this, &NotesWindow::editHeadingStyle);
+    tools->addWidget(headingSettings);
+    tools->addStretch();
+    auto* sourceButton = new QPushButton(tr("LaTeX 源码"), formatting);
+    connect(sourceButton, &QPushButton::clicked, this, &NotesWindow::editLatex);
+    tools->addWidget(sourceButton);
+    layout->addWidget(formatting);
+    connect(styleSelector_, &QComboBox::activated, this, [this](int index) {
+        auto cursor = editor_->textCursor();
+        const auto style = static_cast<Style>(styleSelector_->itemData(index).toInt());
+        NoteStyles::applyStyle(cursor, style);
+        editor_->setTextCursor(cursor);
+        editor_->setFocus();
+        updateStyleSelector();
+    });
 
     editor_->setObjectName("noteEditor");
     editor_->setAccessibleName(tr("笔记正文"));
     editor_->setPlaceholderText(tr("开始写作…"));
     editor_->setTabChangesFocus(false);
-    editor_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    editor_->setAcceptRichText(false);
+    editor_->setLineWrapMode(QTextEdit::WidgetWidth);
+    editor_->setTabStopDistance(32);
     editor_->setFrameShape(QFrame::NoFrame);
     editor_->setMaximumWidth(730);
     auto* writingArea = new QWidget(frame);
@@ -88,7 +168,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     writingLayout->addStretch();
     writingLayout->addWidget(editor_, 10);
     writingLayout->addStretch();
-    // Formatting tools can be inserted between the header and the editor.
     layout->addWidget(writingArea, 1);
 
     auto* footer = new QWidget(frame);
@@ -100,7 +179,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     footerLayout->addStretch();
     footerLayout->addWidget(characterCount_);
     layout->addWidget(footer);
-    connect(editor_, &QPlainTextEdit::textChanged, this, &NotesWindow::updateCount);
+    connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateCount);
+    connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateStyleSelector);
+    connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleSelector);
 
     setStyleSheet(QStringLiteral(R"css(
         QWidget { font-family: "Segoe UI", "Microsoft YaHei UI"; color: #253431; }
@@ -120,16 +201,30 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
+        QWidget#formatting { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QWidget#formatting QComboBox, QWidget#formatting QPushButton {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 5px; padding: 4px 9px; min-height: 20px;
+        }
+        QWidget#formatting QComboBox:hover, QWidget#formatting QPushButton:hover {
+            background: #eaf1ec; border-color: #819d8e;
+        }
+        QWidget#formatting QComboBox:focus, QWidget#formatting QPushButton:focus {
+            border-color: #528475;
+        }
         QWidget#writingArea { background: #fffefa; }
-        QPlainTextEdit#noteEditor {
+        QTextEdit#noteEditor {
             background: #fffefa; border: 0; color: #202a27;
-            font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 17px;
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QScrollBar:vertical { background: #fffefa; width: 11px; margin: 0 2px; }
         QScrollBar::handle:vertical { background: #cbd8d0; border-radius: 3px; min-height: 24px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        QDialog { background: #f8faf8; }
+        QDialog QPlainTextEdit, QDialog QComboBox, QDialog QSpinBox, QDialog QPushButton {
+            background: #fffefa; color: #253431;
+        }
         QWidget#footer { background: #f8faf8; border-top: 1px solid #e3e9e4; }
         QWidget#footer QLabel { color: #506962; font-size: 12px; }
         QMessageBox { background: #f8faf8; }
@@ -148,24 +243,25 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMessageBox QPushButton:default:focus { border-color: #528475; }
     )css"));
 
-    QFile example(":/example.txt");
-    if (example.open(QIODevice::ReadOnly)) {
-        loadNote(QString::fromUtf8(example.readAll()), {}, tr("文档归档记录"));
+    if (NoteStyles::loadExample(*editor_->document())) {
+        finishLoad({}, tr("文档归档记录"));
     } else {
-        loadNote({}, {}, tr("未命名笔记"));
+        createNote();
     }
 }
 
 void NotesWindow::createNote()
 {
     if (confirmClose()) {
-        loadNote({}, {}, tr("未命名笔记"));
+        NoteStyles::loadPlainText(*editor_->document(), {});
+        finishLoad({}, tr("未命名笔记"));
     }
 }
 
 void NotesWindow::openNote()
 {
-    const QString path = QFileDialog::getOpenFileName(this, tr("打开笔记"), path_, tr("文本笔记 (*.txt)"));
+    const QString path = QFileDialog::getOpenFileName(this, tr("打开笔记"), path_,
+                                                     tr("MedleyStew 笔记 (*.tex);;文本笔记 (*.txt)"));
     if (path.isEmpty() || !confirmClose()) {
         return;
     }
@@ -187,26 +283,39 @@ void NotesWindow::openNote()
         return;
     }
 
-    loadNote(text, path, QFileInfo(path).completeBaseName());
+    const QFileInfo info(path);
+    if (info.suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) == 0) {
+        if (!NoteStyles::fromLatex(*editor_->document(), text)) {
+            QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择该版本 MedleyStew 保存的 LaTeX 笔记。"));
+            return;
+        }
+    } else {
+        NoteStyles::loadPlainText(*editor_->document(), text);
+    }
+    finishLoad(path, info.completeBaseName());
 }
 
 bool NotesWindow::saveNote(bool choosePath)
 {
     QString path = path_;
-    if (choosePath || path.isEmpty()) {
-        path = QFileDialog::getSaveFileName(this, tr("保存笔记"),
-                                           path_.isEmpty() ? name_ + ".txt" : path_,
-                                           tr("文本笔记 (*.txt)"));
-        if (path.isEmpty()) {
+    if (choosePath || QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+        const QString folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
+        QFileDialog dialog(this, tr("保存笔记"), folder, tr("MedleyStew 笔记 (*.tex)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QStringLiteral("tex"));
+        dialog.selectFile(name_ + QStringLiteral(".tex"));
+        if (dialog.exec() != QDialog::Accepted) {
             return false;
         }
-        if (QFileInfo(path).suffix().isEmpty()) {
-            path += ".txt";
+        path = dialog.selectedFiles().first();
+        if (QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+            QMessageBox::warning(this, tr("无法保存笔记"), tr("笔记需要使用 .tex 文件扩展名。"));
+            return false;
         }
     }
 
     QSaveFile file(path);
-    const QByteArray bytes = editor_->toPlainText().toUtf8();
+    const QByteArray bytes = NoteStyles::toLatex(*editor_->document()).toUtf8();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         QMessageBox::warning(this, tr("无法保存笔记"), file.errorString());
         return false;
@@ -237,16 +346,86 @@ bool NotesWindow::confirmClose()
     return choice == QMessageBox::Discard || (choice == QMessageBox::Save && saveNote());
 }
 
-void NotesWindow::loadNote(const QString& text, const QString& path, const QString& name)
+void NotesWindow::finishLoad(const QString& path, const QString& name)
 {
     path_ = path;
     name_ = name;
-    editor_->setPlainText(text);
     editor_->moveCursor(QTextCursor::Start);
     editor_->document()->setModified(false);
     updateTitle();
     updateCount();
+    updateStyleSelector();
     editor_->setFocus();
+}
+
+void NotesWindow::editHeadingStyle()
+{
+    const auto current = NoteStyles::headingStyle(*editor_->document());
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("编辑小标题样式"));
+    auto* layout = new QFormLayout(&dialog);
+    auto* font = new QComboBox(&dialog);
+    font->addItem(tr("黑体"), QStringLiteral("SimHei"));
+    font->addItem(tr("宋体"), QStringLiteral("SimSun"));
+    font->addItem(tr("楷体"), QStringLiteral("KaiTi"));
+    font->setCurrentIndex(font->findData(current.font));
+    auto* size = new QSpinBox(&dialog);
+    size->setRange(10, 28);
+    size->setValue(current.size);
+    size->setSuffix(" pt");
+    layout->addRow(tr("中文字体"), font);
+    layout->addRow(tr("字号"), size);
+    auto* buttons = new QDialogButtonBox(&dialog);
+    buttons->addButton(tr("应用"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto family = font->currentData().toString();
+    if (family != current.font || size->value() != current.size) {
+        NoteStyles::updateHeadingStyle(*editor_->document(), {family, size->value()});
+        editor_->setFocus();
+    }
+}
+
+void NotesWindow::editLatex()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("LaTeX 源码"));
+    dialog.resize(760, 570);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* source = new QPlainTextEdit(&dialog);
+    const auto original = NoteStyles::toLatex(*editor_->document());
+    source->setPlainText(original);
+    source->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    layout->addWidget(source);
+    auto cursor = source->document()->find(QStringLiteral("\\begin{document}"));
+    cursor.movePosition(QTextCursor::NextBlock);
+    source->setTextCursor(cursor);
+    auto* buttons = new QDialogButtonBox(&dialog);
+    auto* apply = buttons->addButton(tr("应用到笔记"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(tr("关闭"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(apply, &QPushButton::clicked, &dialog, [&] {
+        const auto revised = source->toPlainText();
+        if (revised != original && !NoteStyles::fromLatex(*editor_->document(), revised, true)) {
+            QMessageBox::warning(&dialog, tr("无法应用源码"), tr("请保留模板定义，并使用笔记支持的段落命令。"));
+            return;
+        }
+        dialog.accept();
+    });
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
+void NotesWindow::updateStyleSelector()
+{
+    const QSignalBlocker blockSignals(styleSelector_);
+    styleSelector_->setCurrentIndex(styleSelector_->findData(
+        static_cast<int>(NoteStyles::styleOf(editor_->textCursor().block()))));
 }
 
 void NotesWindow::updateTitle()

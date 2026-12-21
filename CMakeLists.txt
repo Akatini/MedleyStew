@@ -8,11 +8,18 @@ qt_add_executable(MedleyStew WIN32
     src/main.cpp
     src/notes_window.cpp
     src/notes_window.h
+    src/note_styles.cpp
+    src/note_styles.h
 )
 qt_add_resources(MedleyStew example
     PREFIX "/"
     BASE assets
-    FILES assets/example.txt
+    FILES assets/example.tex
+)
+qt_add_resources(MedleyStew latex_template
+    PREFIX "/"
+    BASE experiments/simple-word
+    FILES experiments/simple-word/sample-style.sty
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)
