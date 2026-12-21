@@ -72,6 +72,5 @@ private:
     // Source text already represented by the page document.
     QString sourceBase_;
     bool sourceMode_ = false;
-    bool previewOpen_ = false;
     std::unique_ptr<WordNote> wordNote_;
 };

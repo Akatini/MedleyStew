@@ -324,8 +324,9 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* previewOptions = addReviewGroup(tr("预览"));
     auto* reviewChoices = new QButtonGroup(reviewTools);
-    auto* compare = addReviewChoice(previewOptions, reviewChoices, tr("并排预览"), "reviewCompare", true);
-    addReviewChoice(previewOptions, reviewChoices, tr("仅看 PDF"), "reviewPdfOnly");
+    auto* editorOnly = addReviewChoice(previewOptions, reviewChoices, tr("仅编辑"), "reviewEditorOnly", true);
+    auto* compare = addReviewChoice(previewOptions, reviewChoices, tr("并排预览"), "reviewCompare");
+    auto* pdfOnly = addReviewChoice(previewOptions, reviewChoices, tr("仅看 PDF"), "reviewPdfOnly");
     previewOptions->addSpacing(5);
     auto* followEditor = new QCheckBox(tr("跟随编辑"), reviewTools);
     followEditor->setObjectName("reviewScrollSync");
@@ -386,10 +387,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(followEditor, &QCheckBox::toggled, reviewPane_, [this](bool enabled) {
         reviewPane_->setScrollSync(enabled && !sourceMode_);
     });
-    const auto zoom = [this, compare, followEditor, zoomEditor](int steps) {
-        if (previewOpen_ && (!followEditor->isEnabled() || !followEditor->isChecked())) {
+    const auto zoom = [this, editorOnly, pdfOnly, followEditor, zoomEditor](int steps) {
+        if (!editorOnly->isChecked() && (!followEditor->isEnabled() || !followEditor->isChecked())) {
             const auto* focus = QApplication::focusWidget();
-            if (!compare->isChecked() || focus == reviewPane_ || reviewPane_->isAncestorOf(focus)
+            if (pdfOnly->isChecked() || focus == reviewPane_ || reviewPane_->isAncestorOf(focus)
                 || reviewPane_->pdfControls()->isAncestorOf(focus)) {
                 reviewPane_->changeZoom(steps);
                 return;
@@ -428,9 +429,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(sourceEditor_, &QPlainTextEdit::undoAvailable, this, updateCommands);
     connect(sourceEditor_, &QPlainTextEdit::redoAvailable, this, updateCommands);
     const auto updateWorkspace = [=, this] {
-        const bool comparing = previewOpen_ && compare->isChecked();
-        const bool showEditor = !previewOpen_ || comparing;
-        reviewTools->setVisible(reviewTab->isChecked());
+        const bool comparing = compare->isChecked();
+        const bool showEditor = !pdfOnly->isChecked();
         editorStack->setCurrentWidget(sourceMode_ ? static_cast<QWidget*>(sourceEditor_) : paperView_);
         editorStack->setVisible(showEditor);
         pagePosition_->setVisible(showEditor && !sourceMode_);
@@ -444,18 +444,16 @@ NotesWindow::NotesWindow(QWidget* parent)
         followEditor->setEnabled(comparing && !sourceMode_);
         reviewPane_->setSourceEditing(sourceMode_, !sourceMode_ && followEditor->isChecked());
         reviewPane_->setComparing(comparing);
-        reviewPane_->setActive(previewOpen_);
+        reviewPane_->setActive(!editorOnly->isChecked());
         updateCommands();
     };
     connect(reviewTab, &QPushButton::toggled, reviewTools, &QWidget::setVisible);
-    connect(reviewTab, &QPushButton::clicked, this, [this, updateWorkspace](bool reviewing) {
-        previewOpen_ = reviewing;
-        updateWorkspace();
+    connect(reviewTab, &QPushButton::clicked, this, [this](bool reviewing) {
         if (!reviewing) {
             focusEditor();
         }
     });
-    connect(compare, &QPushButton::toggled, this, updateWorkspace);
+    connect(reviewChoices, &QButtonGroup::buttonClicked, this, updateWorkspace);
     connect(this, &NotesWindow::editorModeChanged, this, updateWorkspace);
     connect(pageModeButton_, &QPushButton::clicked, this, [this] { switchEditor(false); });
     connect(sourceModeButton_, &QPushButton::clicked, this, [this] { switchEditor(true); });
