@@ -32,6 +32,7 @@ PagedEditor::PagedEditor()
     margin_ = templatePage.margin * PixelsPerPoint;
     firstBaseline_ = templatePage.firstBaseline * PixelsPerPoint;
     setFrameShape(QFrame::NoFrame);
+    // Reserve the scrollbar gutter so its appearance cannot reflow the paper.
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setLineWrapMode(QTextEdit::FixedPixelWidth);
@@ -44,6 +45,7 @@ PagedEditor::PagedEditor()
         }
         QScrollBar:vertical { background: #e4ebe6; width: 12px; }
         QScrollBar::handle:vertical { background: #c1cec6; border-radius: 3px; min-height: 28px; }
+        QScrollBar::handle:vertical:disabled { background: transparent; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
     )css"));
@@ -101,7 +103,9 @@ void PagedEditor::extendPageScrollRange()
     // The text layout can end at the last paragraph. Keep the blank paper below it scrollable.
     const auto end = qMax(1, document()->pageCount()) * pageStride();
     auto* scroll = verticalScrollBar();
-    scroll->setMaximum(qMax(0, end - viewport()->height()));
+    const int maximum = qMax(0, end - viewport()->height());
+    scroll->setMaximum(maximum);
+    scroll->setEnabled(maximum > 0);
 }
 
 void PagedEditor::resizeEvent(QResizeEvent* event)
