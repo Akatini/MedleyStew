@@ -14,6 +14,8 @@
 
 #include <zip.h>
 
+#include <utility>
+
 namespace {
 
 using NoteStyles::Paragraph;
@@ -245,7 +247,12 @@ struct SourceBlock {
     bool knownStyle = true;
 };
 
-void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block)
+struct ManualPageBreak {
+    qsizetype runOffset;
+    qsizetype textNodeOffset;
+};
+
+void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, QList<ManualPageBreak>& breaks)
 {
     Run format;
     while (xml.readNextStartElement()) {
@@ -274,6 +281,11 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block)
                 block.textNodes.append({run, start, close, preserve});
             }
             block.paragraph.runs.append(run);
+        } else if (element(xml, u"br") && xml.attributes().value(WordNs, u"type") == u"page") {
+            breaks.append({block.paragraph.runs.size(), block.textNodes.size()});
+            xml.skipCurrentElement();
+        } else if (element(xml, u"lastRenderedPageBreak")) {
+            xml.skipCurrentElement();
         } else {
             block.protectedContent = true;
             if (element(xml, u"tab") || element(xml, u"br")) {
@@ -286,7 +298,8 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block)
     }
 }
 
-SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QList<WordStyle>& styles)
+SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QList<WordStyle>& styles,
+                          QList<ManualPageBreak>& breaks)
 {
     SourceBlock block;
     block.stylePosition = xml.characterOffset();
@@ -325,7 +338,7 @@ SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QL
                 xml.skipCurrentElement();
             }
         } else if (element(xml, u"r")) {
-            readRun(xml, source, block);
+            readRun(xml, source, block, breaks);
         } else {
             block.protectedContent = true;
             xml.skipCurrentElement();
@@ -351,6 +364,42 @@ SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QL
     return block;
 }
 
+void appendParagraph(QList<SourceBlock>& blocks, SourceBlock block, const QList<ManualPageBreak>& breaks,
+                     bool& pendingBreak)
+{
+    if (breaks.isEmpty()) {
+        block.paragraph.pageBreak |= std::exchange(pendingBreak, false);
+        blocks.append(std::move(block));
+        return;
+    }
+
+    pendingBreak |= block.paragraph.pageBreak;
+    ManualPageBreak start{0, 0};
+    const auto appendSegment = [&](ManualPageBreak end) {
+        // A split segment can replace its own text nodes but shares the original Word paragraph style.
+        SourceBlock segment = block;
+        segment.knownStyle = false;
+        segment.paragraph.pageBreak = std::exchange(pendingBreak, false);
+        segment.paragraph.runs = block.paragraph.runs.sliced(start.runOffset, end.runOffset - start.runOffset);
+        segment.textNodes = block.textNodes.sliced(start.textNodeOffset, end.textNodeOffset - start.textNodeOffset);
+        if (segment.paragraph.runs.isEmpty()) {
+            segment.paragraph.style = Style::Body;
+            segment.paragraph.wordStyleId.clear();
+        }
+        blocks.append(std::move(segment));
+    };
+    for (const auto& next : breaks) {
+        if (next.runOffset > start.runOffset || pendingBreak || blocks.isEmpty()) {
+            appendSegment(next);
+        }
+        start = next;
+        pendingBreak = true;
+    }
+    if (start.runOffset < block.paragraph.runs.size()) {
+        appendSegment({block.paragraph.runs.size(), block.textNodes.size()});
+    }
+}
+
 bool readDocument(const QString& source, QList<SourceBlock>& blocks, bool& unmapped, const QList<WordStyle>& styles)
 {
     QXmlStreamReader xml(source);
@@ -362,10 +411,13 @@ bool readDocument(const QString& source, QList<SourceBlock>& blocks, bool& unmap
     if (!element(xml, u"document") || !xml.readNextStartElement() || !element(xml, u"body")) {
         return false;
     }
+    bool pendingBreak = false;
     while (xml.readNextStartElement()) {
         if (element(xml, u"p")) {
-            blocks.append(readParagraph(xml, source, styles));
-            unmapped |= blocks.last().unmappedFormat || blocks.last().protectedContent;
+            QList<ManualPageBreak> breaks;
+            auto block = readParagraph(xml, source, styles, breaks);
+            unmapped |= block.unmappedFormat || block.protectedContent;
+            appendParagraph(blocks, std::move(block), breaks, pendingBreak);
         } else {
             unmapped |= !element(xml, u"sectPr");
             xml.skipCurrentElement();
@@ -373,6 +425,12 @@ bool readDocument(const QString& source, QList<SourceBlock>& blocks, bool& unmap
     }
     while (!xml.atEnd()) {
         xml.readNext();
+    }
+    if (pendingBreak) {
+        SourceBlock tail;
+        tail.paragraph.pageBreak = true;
+        tail.knownStyle = false;
+        blocks.append(std::move(tail));
     }
     return !xml.hasError() && !blocks.isEmpty();
 }
