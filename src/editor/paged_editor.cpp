@@ -7,15 +7,17 @@
 #include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsScene>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScrollBar>
-#include <QStringList>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QToolTip>
 
 #include <algorithm>
 
@@ -24,6 +26,8 @@ namespace {
 constexpr qreal PixelsPerPoint = 4.0 / 3.0;
 constexpr int PaperGap = 34;
 constexpr int HalfGap = PaperGap / 2;
+constexpr int BreakMarkerSize = DocumentBreak::MarkerSize;
+constexpr int BreakMarkerGap = 5;
 const QColor PaperSurround("#e4ebe6");
 const QColor PaperEdge("#cdd9d1");
 
@@ -246,6 +250,19 @@ void PagedEditor::setBreakMarkersVisible(bool visible)
     viewport()->update();
 }
 
+QString PagedEditor::breakMarkerLabelAt(const QPointF& position, QRect& bounds) const
+{
+    if (showBreakMarkers_ && QRectF(viewport()->rect()).contains(position)) {
+        for (const auto& marker : visibleBreakMarkers(verticalScrollBar()->value())) {
+            if (marker.bounds.contains(position)) {
+                bounds = marker.bounds.toAlignedRect();
+                return marker.type->label();
+            }
+        }
+    }
+    return {};
+}
+
 void PagedEditor::paintEvent(QPaintEvent* event)
 {
     QTextEdit::paintEvent(event);
@@ -267,31 +284,28 @@ void PagedEditor::paintEvent(QPaintEvent* event)
         painter.fillRect(0, end, viewport()->width(), viewport()->height() - end, PaperSurround);
     }
     if (showBreakMarkers_) {
-        paintBreakMarkers(painter, offset);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#397666"), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        for (const auto& marker : visibleBreakMarkers(offset)) {
+            painter.save();
+            painter.translate(marker.bounds.topLeft());
+            painter.drawPath(marker.type->markerShape());
+            painter.restore();
+        }
     }
 }
 
-void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
+QList<PagedEditor::BreakMarker> PagedEditor::visibleBreakMarkers(int scrollOffset) const
 {
-    constexpr int MarkerGap = 5;
-    auto font = painter.font();
-    font.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI")});
-    font.setPixelSize(17);
-    painter.setFont(font);
-    const QFontMetricsF metrics(font, painter.device());
-    const qreal height = metrics.height() + 2;
+    QList<BreakMarker> markers;
     const int rightEdge = qMin(viewport()->width(), paperWidth_);
     auto* layout = document()->documentLayout();
     auto block = firstBlockNear(scrollOffset);
 
-    const auto paintMarker = [&](const QTextBlock& following, const QTextBlock& anchor, bool atStart) {
-        QStringList labels;
-        for (const auto* type : DocumentBreak::available()) {
-            if (type->isBefore(following)) {
-                labels.append(type->label());
-            }
-        }
-        if (labels.isEmpty()) {
+    const auto collectMarkers = [&](const QTextBlock& following, const QTextBlock& anchor, bool atStart) {
+        const auto breaks = DocumentBreak::available();
+        const auto isPresent = [&following](const DocumentBreak* type) { return type->isBefore(following); };
+        if (std::ranges::none_of(breaks, isPresent)) {
             return;
         }
         QTextCursor cursor(anchor);
@@ -300,35 +314,29 @@ void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
         }
         const auto caret = cursorRect(cursor);
         const bool placeLeft = (anchor.textDirection() == Qt::RightToLeft) != atStart;
-        const int edge = placeLeft ? caret.left() - MarkerGap : caret.right() + MarkerGap;
-        const int space = placeLeft ? edge : rightEdge - edge;
-        auto label = labels.join(QStringLiteral(" · "));
-        qreal width = metrics.horizontalAdvance(label) + 12;
-        if (width > space) {
-            label = QStringLiteral("↧");
-            width = metrics.horizontalAdvance(label) + 6;
+        int left = placeLeft ? caret.left() - BreakMarkerGap - BreakMarkerSize : caret.right() + BreakMarkerGap;
+        const int direction = placeLeft ? -1 : 1;
+        const int top = caret.center().y() - BreakMarkerSize / 2;
+        for (const auto* type : breaks) {
+            if (isPresent(type) && left >= 0 && left + BreakMarkerSize <= rightEdge) {
+                const QRect bounds(left, top, BreakMarkerSize, BreakMarkerSize);
+                if (viewport()->rect().intersects(bounds)) {
+                    markers.append({bounds, type});
+                }
+                left += direction * (BreakMarkerSize + BreakMarkerGap);
+            }
         }
-        if (width > space) {
-            return;
-        }
-
-        // Draw next to the laid-out text without reserving space for the marker.
-        const QRectF labelRect(placeLeft ? edge - width : edge, caret.center().y() - height / 2.0, width, height);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#e5efe8"));
-        painter.drawRoundedRect(labelRect, 3, 3);
-        painter.setPen(QColor("#526b60"));
-        painter.drawText(labelRect, Qt::AlignCenter, label);
     };
     if (block == document()->begin()) {
-        paintMarker(block, block, true);
+        collectMarkers(block, block, true);
     }
     for (; block.isValid(); block = block.next()) {
         if (layout->blockBoundingRect(block).top() - scrollOffset >= viewport()->height()) {
             break;
         }
-        paintMarker(block.next(), block, false);
+        collectMarkers(block.next(), block, false);
     }
+    return markers;
 }
 
 void PagedEditor::keyPressEvent(QKeyEvent* event)
@@ -413,6 +421,18 @@ PaperView::PaperView(PagedEditor* editor, QWidget* parent)
 
 bool PaperView::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == viewport() && event->type() == QEvent::ToolTip) {
+        const auto* help = static_cast<QHelpEvent*>(event);
+        const auto viewportOrigin = editor_->viewport()->geometry().topLeft();
+        const auto position = proxy_->mapFromScene(mapToScene(help->pos())) - viewportOrigin;
+        QRect bounds;
+        const auto label = editor_->breakMarkerLabelAt(position, bounds);
+        if (!label.isEmpty()) {
+            const auto area = mapFromScene(proxy_->mapToScene(QRectF(bounds.translated(viewportOrigin))));
+            QToolTip::showText(help->globalPos(), label, viewport(), area.boundingRect());
+            return true;
+        }
+    }
     if (event->type() == QEvent::Wheel) {
         const auto motion = wheelInput_.motion(*static_cast<QWheelEvent*>(event));
         if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {

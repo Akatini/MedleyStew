@@ -3,6 +3,7 @@
 #include "note_styles.h"
 
 #include <QCoreApplication>
+#include <QPainterPath>
 #include <QTextBlock>
 
 std::span<const DocumentBreak* const> DocumentBreak::available()
@@ -20,6 +21,27 @@ const PageBreak& PageBreak::instance()
 QString PageBreak::label() const
 {
     return QCoreApplication::translate("DocumentBreak", "分页符");
+}
+
+const QPainterPath& PageBreak::markerShape() const
+{
+    static const QPainterPath shape = [] {
+        QPainterPath path;
+        path.moveTo(4, 7);
+        path.lineTo(4, 3);
+        path.lineTo(15, 3);
+        path.lineTo(15, 7);
+        path.moveTo(4, 12);
+        path.lineTo(4, 16);
+        path.lineTo(15, 16);
+        path.lineTo(15, 12);
+        for (const qreal x : {2.5, 8.0, 13.5}) {
+            path.moveTo(x, 9.5);
+            path.lineTo(x + 3, 9.5);
+        }
+        return path;
+    }();
+    return shape;
 }
 
 QStringView PageBreak::latexCommand() const

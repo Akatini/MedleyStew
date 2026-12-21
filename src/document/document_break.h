@@ -8,15 +8,18 @@
 #include <span>
 
 class QTextBlock;
+class QPainterPath;
 
 class DocumentBreak
 {
 public:
+    static constexpr int MarkerSize = 20;
     virtual ~DocumentBreak() = default;
 
     static std::span<const DocumentBreak* const> available();
 
     virtual QString label() const = 0;
+    virtual const QPainterPath& markerShape() const = 0;
     virtual QStringView latexCommand() const = 0;
     virtual QList<QKeySequence> shortcuts() const = 0;
     virtual bool isBefore(const QTextBlock& block) const = 0;
@@ -30,6 +33,7 @@ public:
     static const PageBreak& instance();
 
     QString label() const override;
+    const QPainterPath& markerShape() const override;
     QStringView latexCommand() const override;
     QList<QKeySequence> shortcuts() const override;
     bool isBefore(const QTextBlock& block) const override;

@@ -7,7 +7,7 @@
 #include <QTextEdit>
 
 class QGraphicsProxyWidget;
-class QPainter;
+class DocumentBreak;
 
 class PagedEditor final : public QTextEdit
 {
@@ -21,6 +21,7 @@ public:
     void showPage(int page, bool startAtBottom = false);
     void resetPageLayout();
     void setBreakMarkersVisible(bool visible);
+    QString breakMarkerLabelAt(const QPointF& position, QRect& bounds) const;
 
 protected:
     bool viewportEvent(QEvent* event) override;
@@ -30,12 +31,17 @@ protected:
     void insertFromMimeData(const QMimeData* source) override;
 
 private:
+    struct BreakMarker {
+        QRectF bounds;
+        const DocumentBreak* type;
+    };
+
     void applyPageSize();
     void extendPageScrollRange();
     void revealCursorPage();
     QTextBlock firstBlockNear(int documentY) const;
     QPointF mousePositionOnPage(const QPointF& position) const;
-    void paintBreakMarkers(QPainter& painter, int scrollOffset) const;
+    QList<BreakMarker> visibleBreakMarkers(int scrollOffset) const;
     int paperWidth_;
     int paperHeight_;
     qreal margin_;
