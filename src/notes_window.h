@@ -7,6 +7,7 @@ class QButtonGroup;
 class QCloseEvent;
 class QLabel;
 class QTextEdit;
+class ReviewPane;
 
 class NotesWindow final : public QMainWindow
 {
@@ -30,6 +31,7 @@ private:
     void updateStyleGallery();
 
     QTextEdit* editor_;
+    ReviewPane* reviewPane_ = nullptr;
     QButtonGroup* styleCards_ = nullptr;
     QLabel* editStatus_ = nullptr;
     QLabel* characterCount_ = nullptr;

@@ -1,8 +1,10 @@
 #include "notes_window.h"
 #include "note_styles.h"
+#include "review_pane.h"
 
 #include <QAction>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -27,6 +29,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QTemporaryDir>
@@ -99,17 +102,17 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* stylesTab = new QPushButton(tr("样式"), header);
     stylesTab->setObjectName("stylesTab");
     stylesTab->setCheckable(true);
-    auto* sourceButton = new QPushButton(tr("LaTeX 源码"), header);
-    sourceButton->setObjectName("sourceButton");
-    connect(sourceButton, &QPushButton::clicked, this, &NotesWindow::editLatex);
+    auto* reviewTab = new QPushButton(tr("审阅"), header);
+    reviewTab->setObjectName("reviewTab");
+    reviewTab->setCheckable(true);
     editStatus_ = new QLabel(header);
     editStatus_->setObjectName("editStatus");
     editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
     headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(reviewTab, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
     headerLayout->addWidget(editStatus_);
-    headerLayout->addWidget(sourceButton, 0, Qt::AlignVCenter);
     layout->addWidget(header);
 
     auto addCommand = [this](QMenu* menu, const QString& label, QKeySequence::StandardKey shortcut,
@@ -132,8 +135,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
     undo->setEnabled(false);
     redo->setEnabled(false);
-    connect(editor_, &QTextEdit::undoAvailable, undo, &QAction::setEnabled);
-    connect(editor_, &QTextEdit::redoAvailable, redo, &QAction::setEnabled);
+    editMenu->addSeparator();
+    auto* editSource = editMenu->addAction(tr("编辑 LaTeX 源码…"), this, &NotesWindow::editLatex);
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
 
     auto* formatting = new QWidget(frame);
@@ -214,7 +217,69 @@ NotesWindow::NotesWindow(QWidget* parent)
     writingLayout->addStretch();
     writingLayout->addWidget(editor_, 10);
     writingLayout->addStretch();
-    layout->addWidget(writingArea, 1);
+    auto* reviewTools = new QWidget(frame);
+    reviewTools->setObjectName("reviewTools");
+    auto* reviewLayout = new QHBoxLayout(reviewTools);
+    reviewLayout->setContentsMargins(24, 6, 24, 6);
+    auto* sourceReview = new QLabel(tr("LaTeX 源码"), reviewTools);
+    reviewLayout->addWidget(sourceReview);
+    auto* compare = new QCheckBox(tr("并排对比"), reviewTools);
+    compare->setObjectName("reviewCompare");
+    compare->setChecked(true);
+    reviewLayout->addWidget(compare);
+    reviewLayout->addStretch();
+    auto* returnToEditor = new QPushButton(tr("返回编辑"), reviewTools);
+    returnToEditor->setObjectName("returnToEditor");
+    reviewLayout->addWidget(returnToEditor);
+    layout->addWidget(reviewTools);
+
+    auto* workspace = new QSplitter(Qt::Horizontal, frame);
+    workspace->setObjectName("reviewWorkspace");
+    workspace->setChildrenCollapsible(false);
+    workspace->setHandleWidth(5);
+    workspace->addWidget(writingArea);
+    reviewPane_ = new ReviewPane(*editor_->document(), workspace);
+    workspace->addWidget(reviewPane_);
+    layout->addWidget(workspace, 1);
+    reviewPane_->hide();
+    reviewTools->hide();
+
+    const auto updateCommands = [this, reviewTab, compare, undo, redo, editSource] {
+        const bool canEdit = !reviewTab->isChecked() || compare->isChecked();
+        undo->setEnabled(canEdit && editor_->document()->isUndoAvailable());
+        redo->setEnabled(canEdit && editor_->document()->isRedoAvailable());
+        editSource->setEnabled(canEdit);
+    };
+    connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
+    connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);
+    const auto updateWorkspace = [=, this] {
+        const bool reviewing = reviewTab->isChecked();
+        const bool comparing = reviewing && compare->isChecked();
+        reviewTools->setVisible(reviewing);
+        writingArea->setVisible(!reviewing || comparing);
+        reviewPane_->setActive(reviewing);
+        if (comparing) {
+            workspace->setSizes({1, 1});
+        }
+        updateCommands();
+    };
+    connect(reviewTab, &QPushButton::toggled, this, [=, this](bool reviewing) {
+        if (reviewing) {
+            stylesTab->setChecked(false);
+        }
+        updateWorkspace();
+        if (!reviewing) {
+            editor_->setFocus();
+        }
+    });
+    connect(stylesTab, &QPushButton::toggled, this, [reviewTab](bool expanded) {
+        if (expanded) {
+            reviewTab->setChecked(false);
+        }
+    });
+    connect(compare, &QCheckBox::toggled, this, updateWorkspace);
+    connect(returnToEditor, &QPushButton::clicked, this, [reviewTab] { reviewTab->setChecked(false); });
+    connect(editor_, &QTextEdit::textChanged, reviewPane_, &ReviewPane::noteChanged);
 
     auto* footer = new QWidget(frame);
     footer->setObjectName("footer");
@@ -248,15 +313,17 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QPushButton#stylesTab, QPushButton#sourceButton, QPushButton#headingSettings {
+        QPushButton#stylesTab, QPushButton#reviewTab, QPushButton#returnToEditor, QPushButton#headingSettings {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QPushButton#stylesTab:hover, QPushButton#sourceButton:hover, QPushButton#headingSettings:hover {
+        QPushButton#stylesTab:hover, QPushButton#reviewTab:hover,
+        QPushButton#returnToEditor:hover, QPushButton#headingSettings:hover {
             background: #eaf1ec;
         }
-        QPushButton#stylesTab:checked { background: #deece4; color: #244b3f; }
-        QPushButton#stylesTab:focus, QPushButton#sourceButton:focus, QPushButton#headingSettings:focus {
+        QPushButton#stylesTab:checked, QPushButton#reviewTab:checked { background: #deece4; color: #244b3f; }
+        QPushButton#stylesTab:focus, QPushButton#reviewTab:focus,
+        QPushButton#returnToEditor:focus, QPushButton#headingSettings:focus {
             border-color: #528475;
         }
         QWidget#styleGallery { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
@@ -265,6 +332,12 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPushButton#styleCard:checked { background: #e5f1e9; border-color: #528475; }
         QPushButton#styleCard:focus { border: 2px solid #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
+        QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QSplitter#reviewWorkspace::handle { background: #e3e9e4; }
+        QPlainTextEdit#reviewSource {
+            background: #f4f7f4; color: #22342e; font-size: 14px;
+            selection-background-color: #d8eae0; selection-color: #17352b;
+        }
         QWidget#writingArea { background: #fffefa; }
         QTextEdit#noteEditor {
             background: #fffefa; border: 0; color: #202a27;
@@ -482,7 +555,10 @@ void NotesWindow::finishLoad(const QString& path, const QString& name)
     updateTitle();
     updateCount();
     updateStyleGallery();
-    editor_->setFocus();
+    reviewPane_->reset();
+    if (editor_->isVisibleTo(this)) {
+        editor_->setFocus();
+    }
 }
 
 void NotesWindow::editHeadingStyle()

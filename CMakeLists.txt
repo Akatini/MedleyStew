@@ -10,6 +10,8 @@ qt_add_executable(MedleyStew WIN32
     src/notes_window.h
     src/note_styles.cpp
     src/note_styles.h
+    src/review_pane.cpp
+    src/review_pane.h
 )
 qt_add_resources(MedleyStew example
     PREFIX "/"
