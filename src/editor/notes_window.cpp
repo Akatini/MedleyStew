@@ -55,7 +55,33 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 using NoteStyles::Style;
+
+namespace {
+
+bool isFileHeldOpen(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const auto filename = QDir::toNativeSeparators(path).toStdWString();
+    const HANDLE handle = CreateFileW(filename.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+        CloseHandle(handle);
+        return false;
+    }
+    const auto error = GetLastError();
+    return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+}
 
 NotesWindow::NotesWindow(QWidget* parent)
     : QMainWindow(parent), editor_(new PagedEditor)
@@ -797,7 +823,7 @@ void NotesWindow::exportWord()
 
 void NotesWindow::exportPdf()
 {
-    const auto showError = [this](const QString& details) {
+    const auto showError = [this](const QString& details, bool canRetry = false) {
         QDialog dialog(this);
         dialog.setObjectName("pdfExportError");
         dialog.setWindowTitle(tr("无法导出 PDF"));
@@ -818,11 +844,16 @@ void NotesWindow::exportPdf()
         buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
         auto* copy = buttons->addButton(tr("复制错误信息"), QDialogButtonBox::ActionRole);
         connect(copy, &QPushButton::clicked, &dialog, [log] { QApplication::clipboard()->setText(log->toPlainText()); });
+        if (canRetry) {
+            auto* retry = buttons->addButton(tr("重试覆盖"), QDialogButtonBox::AcceptRole);
+            retry->setObjectName("retryPdfOverwrite");
+            connect(retry, &QPushButton::clicked, &dialog, &QDialog::accept);
+        }
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         layout->addWidget(buttons);
         dialog.resize(680, 360);
         QTimer::singleShot(0, log, &QPlainTextEdit::ensureCursorVisible);
-        dialog.exec();
+        return dialog.exec() == QDialog::Accepted;
     };
 
     QFileDialog destination(this, tr("导出 PDF"), QFileInfo(path_).absolutePath(), tr("PDF 文件 (*.pdf)"));
@@ -861,10 +892,26 @@ void NotesWindow::exportPdf()
         showError(error);
         return;
     }
-    QSaveFile output(outputPath);
-    if (!output.open(QIODevice::WriteOnly) || output.write(pdf) != pdf.size() || !output.commit()) {
-        showError(output.errorString());
-    }
+    const auto writePdf = [&]() -> QString {
+        QSaveFile output(outputPath);
+        if (!output.open(QIODevice::WriteOnly) || output.write(pdf) != pdf.size()) {
+            return output.errorString();
+        }
+        return output.commit() ? QString{} : output.errorString();
+    };
+    do {
+        const auto writeError = writePdf();
+        if (writeError.isEmpty()) {
+            return;
+        }
+        const bool heldOpen = isFileHeldOpen(outputPath);
+        const auto detail = heldOpen
+            ? tr("目标 PDF 正被其他程序占用。关闭打开此 PDF 的窗口后，可直接重试覆盖。")
+            : tr("无法写入目标 PDF。");
+        if (!showError(detail + QStringLiteral("\n\n") + outputPath + u'\n' + writeError, heldOpen)) {
+            return;
+        }
+    } while (true);
 }
 
 bool NotesWindow::confirmClose()
