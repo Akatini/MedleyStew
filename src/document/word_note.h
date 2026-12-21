@@ -1,5 +1,6 @@
 #pragma once
 
+#include "note_styles.h"
 #include <QByteArray>
 #include <QString>
 
@@ -13,6 +14,8 @@ public:
     ~WordNote();
     static std::unique_ptr<WordNote> open(const QByteArray& bytes, QTextDocument& document, QString& error);
     bool hasUnmappedContent() const;
+    bool containsStyle(NoteStyles::Style style) const;
+    QString styleForApplication(NoteStyles::Style style) const;
     QByteArray save(const QTextDocument& document, QString& error) const;
     static QByteArray exportWithTemplate(const QTextDocument& document, QString& error);
 

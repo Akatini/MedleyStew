@@ -23,6 +23,7 @@ constexpr int ParagraphStyle = QTextFormat::UserProperty;
 constexpr int Highlight = QTextFormat::UserProperty + 1;
 constexpr int HeadingFont = QTextFormat::UserProperty + 2;
 constexpr int HeadingSize = QTextFormat::UserProperty + 3;
+constexpr int WordStyle = QTextFormat::UserProperty + 4;
 
 struct Definition {
     Style style;
@@ -43,6 +44,18 @@ const std::array definitions{
     Definition{Style::Heading, "heading.level1", "SimHei", 14, 21, 11, 3, Qt::AlignLeft, "#245678"},
     Definition{Style::Note, "note", "SimSun", 10, 16, 10, 0, Qt::AlignRight, "#526476"},
     Definition{Style::Checklist, "list.numbered", "SimSun", 11, 17, 0, 2, Qt::AlignLeft, "#000000"},
+    Definition{Style::NoSpacing, "body.noSpacing", "SimSun", 11, 15, 0, 0, Qt::AlignLeft, "#000000"},
+    Definition{Style::Heading2, "heading.level2", "SimHei", 13, 18, 8, 3, Qt::AlignLeft, "#245678"},
+    Definition{Style::Heading3, "heading.level3", "SimHei", 12, 17, 7, 3, Qt::AlignLeft, "#245678"},
+    Definition{Style::Heading4, "heading.level4", "SimHei", 11, 16, 6, 2, Qt::AlignLeft, "#245678"},
+    Definition{Style::Heading5, "heading.level5", "SimHei", 11, 16, 6, 2, Qt::AlignLeft, "#245678"},
+    Definition{Style::Heading6, "heading.level6", "SimHei", 11, 16, 6, 2, Qt::AlignLeft, "#245678"},
+    Definition{Style::Heading7, "heading.level7", "SimHei", 11, 16, 5, 2, Qt::AlignLeft, "#526476"},
+    Definition{Style::Heading8, "heading.level8", "SimHei", 11, 16, 5, 2, Qt::AlignLeft, "#526476"},
+    Definition{Style::Heading9, "heading.level9", "SimHei", 11, 16, 5, 2, Qt::AlignLeft, "#526476"},
+    Definition{Style::Quote, "quote", "SimSun", 11, 17, 8, 6, Qt::AlignLeft, "#526476"},
+    Definition{Style::IntenseQuote, "quote.intense", "SimSun", 11, 17, 9, 8, Qt::AlignLeft, "#245678"},
+    Definition{Style::ListParagraph, "list.paragraph", "SimSun", 11, 17, 0, 5, Qt::AlignLeft, "#000000"},
 };
 
 struct Escape {
@@ -89,6 +102,31 @@ QString styleMapping(Style style, QLatin1StringView format)
 QString listBoundary(QLatin1StringView command)
 {
     return command + u'{' + profile().value(QLatin1StringView("latexList")).toString() + u'}';
+}
+
+const QString& builtInLatexStyles()
+{
+    static const auto text = [] {
+        QString result;
+        for (const auto& spec : definitions) {
+            if (spec.style <= Style::Checklist) {
+                const auto alias = styleMapping(spec.style, QLatin1StringView("builtInLatex"));
+                if (!alias.isEmpty()) {
+                    result += QStringLiteral("\\let%1%2\n").arg(alias, styleMapping(spec.style, QLatin1StringView("latex")));
+                }
+                continue;
+            }
+            const auto command = styleMapping(spec.style, QLatin1StringView("latex"));
+            const QString options = (spec.style == Style::ListParagraph ? QStringLiteral("\\leftskip=18bp") : QString{})
+                + (QLatin1StringView(spec.cjkFont) == QLatin1StringView("SimHei") ? QStringLiteral("\\SampleHei") : QString{})
+                + QStringLiteral("\\raggedright\\color[HTML]{%1}").arg(QString::fromLatin1(spec.color + 1).toUpper());
+            result += QStringLiteral("\\NewDocumentCommand%1{+m}{\\SampleBlock{%2bp}{%3bp}{%4bp}{%5}{\\strut #1}}\n")
+                .arg(command).arg(spec.lineHeight + spec.spaceBefore + spec.spaceAfter)
+                .arg(spec.lineHeight).arg(spec.size).arg(options);
+        }
+        return result;
+    }();
+    return text;
 }
 
 const QString& latexPreamble()
@@ -166,6 +204,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading)
     setParagraphTopMargin(format, style, charFormat);
     format.setBottomMargin(spec.spaceAfter * 4.0 / 3.0);
     format.setTextIndent(style == Style::Body ? 22 * 4.0 / 3.0 : 0);
+    format.setLeftMargin(style == Style::ListParagraph ? 24 : 0);
     format.setLineHeight(paragraphLineHeight(style, charFormat), QTextBlockFormat::MinimumHeight);
     cursor.setBlockFormat(format);
     cursor.setBlockCharFormat(charFormat);
@@ -230,6 +269,11 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
             cursor.insertText(run.text, format);
         }
         setStyle(cursor.block(), paragraph.style, heading);
+        if (!paragraph.wordStyleId.isEmpty()) {
+            auto format = cursor.blockFormat();
+            format.setProperty(WordStyle, paragraph.wordStyleId);
+            cursor.setBlockFormat(format);
+        }
         if (paragraph.pageBreak) {
             setPageBreak(cursor, true);
         }
@@ -362,15 +406,24 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
             paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
             continue;
         }
-        const auto spec = std::find_if(definitions.begin(), definitions.end(), [line](const Definition& item) {
+        const auto matches = [line](const QString& command) {
+            return !command.isEmpty() && line.startsWith(command) && line.size() > command.size() && line[command.size()] == u'{';
+        };
+        const auto spec = std::find_if(definitions.begin(), definitions.end(), [&](const Definition& item) {
             const auto command = styleMapping(item.style, QLatin1StringView("latex"));
-            return line.startsWith(command) && line.size() > command.size() && line[command.size()] == u'{';
+            return matches(command) || matches(styleMapping(item.style, QLatin1StringView("builtInLatex")));
         });
         if (spec == definitions.end() || inList != (spec->style == Style::Checklist)) {
             return std::nullopt;
         }
         Paragraph paragraph{spec->style, {}, std::exchange(pendingBreak, false)};
-        line = line.sliced(styleMapping(spec->style, QLatin1StringView("latex")).size() + 1);
+        const auto builtIn = styleMapping(spec->style, QLatin1StringView("builtInLatex"));
+        if (matches(builtIn)) {
+            paragraph.wordStyleId = styleMapping(spec->style, QLatin1StringView("builtIn"));
+            line = line.sliced(builtIn.size() + 1);
+        } else {
+            line = line.sliced(styleMapping(spec->style, QLatin1StringView("latex")).size() + 1);
+        }
         if (!readRuns(line, paragraph.runs) || (!line.isEmpty() && !(inList && line == u"\\par"))) {
             return std::nullopt;
         }
@@ -387,7 +440,7 @@ Style styleOf(const QTextBlock& block)
         return Style::Checklist;
     }
     const auto value = block.blockFormat().intProperty(ParagraphStyle);
-    return value >= 0 && value < static_cast<int>(Style::Checklist)
+    return value >= 0 && value < static_cast<int>(definitions.size())
         ? static_cast<Style>(value) : Style::Body;
 }
 
@@ -396,10 +449,23 @@ QString wordStyle(Style style)
     return styleMapping(style, QLatin1StringView("word"));
 }
 
+QString builtInWordStyle(Style style)
+{
+    const auto id = styleMapping(style, QLatin1StringView("builtIn"));
+    return id.isEmpty() && style != Style::Note && style != Style::Checklist ? wordStyle(style) : id;
+}
+
+QString wordStyleOf(const QTextBlock& block)
+{
+    const auto id = block.blockFormat().stringProperty(WordStyle);
+    const auto style = styleOf(block);
+    return !id.isEmpty() && fromWordStyle(id) == style ? id : wordStyle(style);
+}
+
 std::optional<Style> fromWordStyle(QStringView id)
 {
     for (const auto& spec : definitions) {
-        if (id == wordStyle(spec.style)) {
+        if (!id.isEmpty() && (id == wordStyle(spec.style) || id == styleMapping(spec.style, QLatin1StringView("builtIn")))) {
             return spec.style;
         }
     }
@@ -500,7 +566,7 @@ QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
     return regularFormat(style, heading);
 }
 
-void applyStyle(QTextCursor cursor, Style style)
+void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId)
 {
     const auto heading = headingStyle(*cursor.document());
     const int end = cursor.hasSelection() ? cursor.selectionEnd() - 1 : cursor.position();
@@ -508,6 +574,9 @@ void applyStyle(QTextCursor cursor, Style style)
     for (auto block = cursor.document()->findBlock(cursor.selectionStart());
          block.isValid() && block.position() <= end; block = block.next()) {
         setStyle(block, style, heading);
+        auto format = block.blockFormat();
+        format.setProperty(WordStyle, wordStyleId);
+        QTextCursor(block).setBlockFormat(format);
     }
     cursor.endEditBlock();
 }
@@ -552,7 +621,15 @@ bool loadExample(QTextDocument& document)
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
 {
     const auto heading = headingStyle(document);
-    QString result = latexPreamble() + QStringLiteral(
+    QString result = latexPreamble();
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        const auto style = styleOf(block);
+        if (style > Style::Checklist || wordStyleOf(block) != wordStyle(style)) {
+            result += builtInLatexStyles();
+            break;
+        }
+    }
+    result += QStringLiteral(
         "\\newCJKfontfamily\\ArchiveCustomHeadingFont{%1}\n"
         "\\renewcommand\\ArchiveHeadingFont{\\ArchiveCustomHeadingFont}\n"
         "\\renewcommand\\ArchiveHeadingSize{%2bp}\n\n"
@@ -585,7 +662,10 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         if (style == Style::Body && block.text().isEmpty()) {
             result += QStringLiteral("\\ArchiveBlank{}\n");
         } else {
-            result += styleMapping(style, QLatin1StringView("latex")) + u'{' + blockContent(block) + u'}';
+            const auto builtIn = styleMapping(style, QLatin1StringView("builtIn"));
+            const auto command = !builtIn.isEmpty() && wordStyleOf(block) == builtIn
+                ? styleMapping(style, QLatin1StringView("builtInLatex")) : styleMapping(style, QLatin1StringView("latex"));
+            result += command + u'{' + blockContent(block) + u'}';
             if (style == Style::Checklist) {
                 // End the paragraph on the item's source line for SyncTeX.
                 result += QStringLiteral("\\par");
@@ -610,7 +690,11 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory)
         R"(\\newCJKfontfamily\\ArchiveCustomHeadingFont\{(SimSun|SimHei|KaiTi)\}\n)"
         R"(\\renewcommand\\ArchiveHeadingFont\{\\ArchiveCustomHeadingFont\}\n)"
         R"(\\renewcommand\\ArchiveHeadingSize\{([0-9]{2})bp\}\s*\\begin\{document\}\n)"));
-    const auto match = header.match(source, latexPreamble().size(), QRegularExpression::NormalMatch,
+    qsizetype preambleEnd = latexPreamble().size();
+    if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
+        preambleEnd += builtInLatexStyles().size();
+    }
+    const auto match = header.match(source, preambleEnd, QRegularExpression::NormalMatch,
                                     QRegularExpression::AnchorAtOffsetMatchOption);
     const QString end = QStringLiteral("\\end{document}");
     const auto trimmed = QStringView(source).trimmed();

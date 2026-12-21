@@ -33,6 +33,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QStringDecoder>
 #include <QTextBlock>
@@ -129,9 +130,17 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* panel = new QVBoxLayout(formatting);
     panel->setContentsMargins(24, 10, 24, 8);
     panel->setSpacing(6);
-    auto* gallery = new QHBoxLayout();
+    auto* strip = new QScrollArea(formatting);
+    strip->setFrameShape(QFrame::NoFrame);
+    strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    strip->setWidgetResizable(true);
+    strip->setFixedHeight(81);
+    auto* cards = new QWidget(strip);
+    auto* gallery = new QHBoxLayout(cards);
+    gallery->setContentsMargins(0, 0, 0, 0);
     gallery->setSpacing(7);
-    panel->addLayout(gallery);
+    strip->setWidget(cards);
+    panel->addWidget(strip);
     styleCards_ = new QButtonGroup(formatting);
     styleCards_->setExclusive(false);
     auto addStyleCard = [&](Style style, const QString& label) {
@@ -167,6 +176,13 @@ NotesWindow::NotesWindow(QWidget* parent)
     addStyleCard(Style::Heading, tr("小标题"));
     addStyleCard(Style::Note, tr("落款"));
     addStyleCard(Style::Checklist, tr("编号清单"));
+    addStyleCard(Style::NoSpacing, tr("无间隔"));
+    for (int level = 2; level <= 9; ++level) {
+        addStyleCard(static_cast<Style>(int(Style::Heading2) + level - 2), tr("标题 %1").arg(level));
+    }
+    addStyleCard(Style::Quote, tr("引用"));
+    addStyleCard(Style::IntenseQuote, tr("明显引用"));
+    addStyleCard(Style::ListParagraph, tr("列表段落"));
     gallery->addStretch();
     auto* settings = new QHBoxLayout();
     auto* headingSettings = new QPushButton(tr("编辑小标题样式"), formatting);
@@ -180,7 +196,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(stylesTab, &QPushButton::toggled, formatting, &QWidget::setVisible);
     connect(styleCards_, &QButtonGroup::idClicked, this, [this](int id) {
         auto cursor = editor_->textCursor();
-        NoteStyles::applyStyle(cursor, static_cast<Style>(id));
+        const auto style = static_cast<Style>(id);
+        NoteStyles::applyStyle(cursor, style, wordNote_ ? wordNote_->styleForApplication(style) : QString{});
         editor_->setTextCursor(cursor);
         editor_->setFocus();
         updateStyleGallery();
@@ -782,9 +799,16 @@ void NotesWindow::updateStyleGallery()
         }
     }
     for (auto* card : styleCards_->buttons()) {
-        card->setChecked(!mixed && styleCards_->id(card) == static_cast<int>(style));
+        const auto cardStyle = static_cast<Style>(styleCards_->id(card));
+        const bool available = !wordNote_ || cardStyle == Style::Body || wordNote_->containsStyle(cardStyle) || cardStyle == style;
+        card->setVisible(available);
+        card->setChecked(!mixed && cardStyle == style);
     }
     auto* headingCard = styleCards_->button(static_cast<int>(Style::Heading));
+    const auto headingLabel = wordNote_ && wordNote_->styleForApplication(Style::Heading) == u"Heading1" ? tr("标题 1") : tr("小标题");
+    headingCard->setAccessibleName(headingLabel);
+    headingCard->findChild<QLabel*>("styleName")->setText(headingLabel);
+    findChild<QPushButton*>("headingSettings")->setVisible(!wordNote_);
     auto* sample = headingCard->findChild<QLabel*>("styleSample");
     auto font = NoteStyles::previewFormat(Style::Heading, NoteStyles::headingStyle(*editor_->document())).font();
     font.setPointSizeF(qMin(font.pointSizeF(), 22.0));

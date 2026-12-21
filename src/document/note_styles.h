@@ -12,7 +12,10 @@ class QTextDocument;
 
 namespace NoteStyles {
 
-enum class Style { Body, Title, Subtitle, Heading, Note, Checklist };
+enum class Style {
+    Body, Title, Subtitle, Heading, Note, Checklist, NoSpacing, Heading2, Heading3, Heading4, Heading5,
+    Heading6, Heading7, Heading8, Heading9, Quote, IntenseQuote, ListParagraph
+};
 
 struct Run {
     QString text;
@@ -26,6 +29,7 @@ struct Paragraph {
     Style style = Style::Body;
     QList<Run> runs;
     bool pageBreak = false;
+    QString wordStyleId;
 };
 
 struct HeadingStyle {
@@ -42,6 +46,8 @@ struct PageLayout {
 
 Style styleOf(const QTextBlock& block);
 QString wordStyle(Style style);
+QString builtInWordStyle(Style style);
+QString wordStyleOf(const QTextBlock& block);
 std::optional<Style> fromWordStyle(QStringView id);
 QString wordListNumbering();
 QList<Run> runsOf(const QTextBlock& block);
@@ -52,7 +58,7 @@ bool hasPageBreak(const QTextBlock& block);
 void setPageBreak(QTextCursor cursor, bool enabled);
 QTextCursor insertPageBreak(QTextCursor cursor);
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
-void applyStyle(QTextCursor cursor, Style style);
+void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {});
 void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
 void loadPlainText(QTextDocument& document, const QString& text);
 bool loadExample(QTextDocument& document);

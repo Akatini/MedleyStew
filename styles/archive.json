@@ -1,11 +1,23 @@
 {
   "styles": {
     "body": { "latex": "\\ArchiveText", "word": "Normal" },
-    "title": { "latex": "\\ArchiveTitle", "word": "ArchiveTitle" },
-    "subtitle": { "latex": "\\ArchiveSubtitle", "word": "ArchiveSubtitle" },
-    "heading.level1": { "latex": "\\ArchiveHeading", "word": "ArchiveHeading" },
+    "title": { "latex": "\\ArchiveTitle", "word": "ArchiveTitle", "builtIn": "Title", "builtInLatex": "\\MedleyTitle" },
+    "subtitle": { "latex": "\\ArchiveSubtitle", "word": "ArchiveSubtitle", "builtIn": "Subtitle", "builtInLatex": "\\MedleySubtitle" },
+    "heading.level1": { "latex": "\\ArchiveHeading", "word": "ArchiveHeading", "builtIn": "Heading1", "builtInLatex": "\\MedleyHeadingOne" },
     "note": { "latex": "\\ArchiveNote", "word": "ArchiveNote" },
-    "list.numbered": { "latex": "\\item", "word": "ArchiveChecklist" }
+    "list.numbered": { "latex": "\\item", "word": "ArchiveChecklist" },
+    "body.noSpacing": { "latex": "\\MedleyNoSpacing", "word": "NoSpacing" },
+    "heading.level2": { "latex": "\\MedleyHeadingTwo", "word": "Heading2" },
+    "heading.level3": { "latex": "\\MedleyHeadingThree", "word": "Heading3" },
+    "heading.level4": { "latex": "\\MedleyHeadingFour", "word": "Heading4" },
+    "heading.level5": { "latex": "\\MedleyHeadingFive", "word": "Heading5" },
+    "heading.level6": { "latex": "\\MedleyHeadingSix", "word": "Heading6" },
+    "heading.level7": { "latex": "\\MedleyHeadingSeven", "word": "Heading7" },
+    "heading.level8": { "latex": "\\MedleyHeadingEight", "word": "Heading8" },
+    "heading.level9": { "latex": "\\MedleyHeadingNine", "word": "Heading9" },
+    "quote": { "latex": "\\MedleyQuote", "word": "Quote" },
+    "quote.intense": { "latex": "\\MedleyIntenseQuote", "word": "IntenseQuote" },
+    "list.paragraph": { "latex": "\\MedleyListParagraph", "word": "ListParagraph" }
   },
   "latexList": "ArchiveChecklist",
   "wordListNumbering": "10"
