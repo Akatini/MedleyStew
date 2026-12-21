@@ -1,5 +1,7 @@
 #include "style_dialog.h"
 
+#include "latex_source_editor.h"
+
 #include "latex/latex_compiler.h"
 
 #include <QBuffer>
@@ -9,7 +11,6 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -19,13 +20,9 @@
 #include <QPainter>
 #include <QPdfDocument>
 #include <QPdfSelection>
-#include <QPlainTextEdit>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QResizeEvent>
-#include <QSyntaxHighlighter>
 #include <QTabWidget>
-#include <QTextBlock>
 #include <QTextDocument>
 #include <QTimer>
 #include <algorithm>
@@ -48,103 +45,6 @@ protected:
         const QPointF chevron[] = {center + QPointF(-3, -1), center + QPointF(0, 2), center + QPointF(3, -1)};
         painter.drawPolyline(chevron, 3);
     }
-};
-
-class LatexHighlight final : public QSyntaxHighlighter
-{
-public:
-    explicit LatexHighlight(QTextDocument* document) : QSyntaxHighlighter(document) {}
-
-protected:
-    void highlightBlock(const QString& text) override
-    {
-        static const QRegularExpression tokens(QStringLiteral(
-            R"((\\(?:[A-Za-z@]+|.))|(%.*$)|(#\d+|\d+(?:\.\d+)?(?:bp|pt))|([{}\[\]]))"));
-        auto matches = tokens.globalMatch(text);
-        while (matches.hasNext()) {
-            const auto token = matches.next();
-            QTextCharFormat format;
-            if (token.hasCaptured(1)) {
-                format.setForeground(QColor("#593095"));
-                format.setFontWeight(QFont::DemiBold);
-            } else if (token.hasCaptured(2)) {
-                format.setForeground(QColor("#536960"));
-            } else if (token.hasCaptured(3)) {
-                format.setForeground(QColor("#09614b"));
-            } else {
-                format.setForeground(QColor("#7f4c17"));
-            }
-            setFormat(token.capturedStart(), token.capturedLength(), format);
-        }
-    }
-};
-
-class StyleSourceView final : public QPlainTextEdit
-{
-public:
-    explicit StyleSourceView(QWidget* parent) : QPlainTextEdit(parent), gutter_(new Gutter(this))
-    {
-        setObjectName("styleLatexSource");
-        setAccessibleName(tr("LaTeX 源码"));
-        setReadOnly(true);
-        setFrameShape(QFrame::NoFrame);
-        setLineWrapMode(QPlainTextEdit::NoWrap);
-        auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        font.setFamilies({QStringLiteral("Consolas"), QStringLiteral("Monospace")});
-        font.setPointSize(10);
-        setFont(font);
-        setStyleSheet(QStringLiteral("background: #f0f5f3; color: #24382f;"));
-        new LatexHighlight(document());
-        connect(this, &QPlainTextEdit::blockCountChanged, this, &StyleSourceView::layoutGutter);
-        connect(this, &QPlainTextEdit::updateRequest, this, [this] { gutter_->update(); });
-        layoutGutter();
-    }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override
-    {
-        QPlainTextEdit::resizeEvent(event);
-        layoutGutter();
-    }
-
-private:
-    class Gutter final : public QWidget
-    {
-    public:
-        explicit Gutter(StyleSourceView* view) : QWidget(view), view_(view) {}
-
-    protected:
-        void paintEvent(QPaintEvent*) override
-        {
-            QPainter painter(this);
-            painter.fillRect(rect(), QColor("#f0f5f3"));
-            painter.setPen(QColor("#d7e0da"));
-            painter.drawLine(width() - 1, 0, width() - 1, height());
-            painter.setPen(QColor("#536960"));
-            painter.setFont(view_->font());
-            for (auto block = view_->firstVisibleBlock(); block.isValid(); block = block.next()) {
-                const auto y = view_->blockBoundingGeometry(block).translated(view_->contentOffset()).top();
-                if (y >= height()) {
-                    break;
-                }
-                painter.drawText(0, qRound(y), width() - 8, view_->fontMetrics().height(),
-                                 Qt::AlignRight | Qt::AlignVCenter, QString::number(block.blockNumber() + 1));
-            }
-        }
-
-    private:
-        StyleSourceView* view_;
-    };
-
-    void layoutGutter()
-    {
-        const int width = 16 + fontMetrics().horizontalAdvance(QString::number(qMax(99, blockCount())));
-        setViewportMargins(width, 0, 0, 0);
-        const auto area = viewport()->geometry();
-        gutter_->setGeometry(area.left() - width, area.top(), width, area.height());
-    }
-
-    Gutter* gutter_;
 };
 
 class StyleSample final : public QLabel
@@ -335,7 +235,9 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     auto* pdf = new QPdfDocument(&dialog);
     auto* view = new StyleSample(pdf, tabs);
     tabs->addTab(view, tr("版式预览"));
-    auto* source = new StyleSourceView(tabs);
+    auto* source = new LatexSourceEditor(tabs);
+    source->setObjectName("styleLatexSource");
+    source->setReadOnly(true);
     tabs->addTab(source, tr("LaTeX 源码"));
     tabs->setFixedHeight(108);
     QObject::connect(tabs, &QTabWidget::currentChanged, &dialog, [tabs, layout, &dialog](int index) {

@@ -11,6 +11,8 @@ qt_add_executable(MedleyStew WIN32
     src/document/note_styles.h
     src/document/word_note.cpp
     src/document/word_note.h
+    src/editor/latex_source_editor.cpp
+    src/editor/latex_source_editor.h
     src/editor/notes_window.cpp
     src/editor/notes_window.h
     src/editor/page_navigation.h
