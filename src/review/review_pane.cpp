@@ -1,6 +1,7 @@
 #include "review_pane.h"
 
 #include "document/note_styles.h"
+#include "editor/view_zoom.h"
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFontDatabase>
@@ -29,6 +30,7 @@
 namespace {
 
 constexpr qreal ScrollAnchorFraction = 0.4;
+constexpr int SourceFontPixels = 14;
 
 }
 
@@ -54,6 +56,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     sourceView_->setFrameShape(QFrame::NoFrame);
     auto sourceFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     sourceFont.setFamilies({QStringLiteral("Consolas"), QStringLiteral("Monospace")});
+    sourceFont.setPixelSize(SourceFontPixels);
     sourceView_->setFont(sourceFont);
     sourceView_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     sourceView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -215,42 +218,100 @@ void ReviewPane::setPageMode(PageMode mode)
 void ReviewPane::setComparing(bool comparing)
 {
     comparing_ = comparing;
+    updateSourceZoom();
     updateZoomMode();
     syncPreviewPosition();
 }
 
-void ReviewPane::setEditorPaperScale(qreal scale)
+void ReviewPane::setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps)
 {
-    if (!qFuzzyCompare(editorPaperScale_, scale)) {
-        editorPaperScale_ = scale;
-        if (comparing_) {
-            updateZoomMode();
-            syncPreviewPosition();
-        }
+    const bool changedScale = !qFuzzyCompare(editorPaperScale_, scale) || !qFuzzyCompare(editorFitScale_, fitScale);
+    editorFitScale_ = fitScale;
+    editorPaperScale_ = scale;
+    editorOffset_ = offset;
+    editorVisibleHeight_ = visibleHeight;
+    editorZoomSteps_ = zoomSteps;
+    if (changedScale && comparing_) {
+        updateZoomMode();
+        updateSourceZoom();
     }
+    syncPreviewPosition();
 }
 
 void ReviewPane::setScrollSync(bool enabled)
 {
     scrollSync_ = enabled;
+    updateZoomMode();
+    updateSourceZoom();
     syncPreviewPosition();
+}
+
+void ReviewPane::updateSourceZoom()
+{
+    const int target = comparing_ && scrollSync_ ? editorZoomSteps_ : sourceZoomSteps_;
+    if (target != appliedSourceZoom_) {
+        const auto cursor = sourceView_->cursorForPosition(QPoint(0, sourceView_->viewport()->height() * ScrollAnchorFraction));
+        auto font = sourceView_->font();
+        font.setPixelSize(qRound(SourceFontPixels * ViewZoom::factor(target)));
+        sourceView_->setFont(font);
+        appliedSourceZoom_ = target;
+        if (active_ && view_ == View::Source) {
+            sourceView_->setTextCursor(cursor);
+            sourceView_->centerCursor();
+        }
+    }
+}
+
+void ReviewPane::changeZoom(int steps)
+{
+    if (view_ == View::Source) {
+        sourceZoomSteps_ = ViewZoom::boundedSteps(sourceZoomSteps_ + steps);
+        updateSourceZoom();
+        return;
+    }
+    const int next = ViewZoom::boundedSteps(pdfZoomSteps_ + steps);
+    if (next == pdfZoomSteps_) {
+        return;
+    }
+    const int page = currentPage();
+    auto* vertical = pdfView_->verticalScrollBar();
+    auto* horizontal = pdfView_->horizontalScrollBar();
+    const auto oldSize = shownPdf_ ? pdfPageSize(qMax(0, page)) : QSize{};
+    const auto viewSize = pdfView_->viewport()->size();
+    const qreal y = vertical->value() + viewSize.height() * ScrollAnchorFraction - (shownPdf_ ? pdfPageTop(page) : 0);
+    const qreal x = horizontal->value() + qMin(viewSize.width(), oldSize.width()) / 2.0;
+    pdfZoomSteps_ = next;
+    updateZoomMode();
+    if (oldSize.isEmpty()) {
+        return;
+    }
+    const auto newSize = pdfPageSize(qMax(0, page));
+    if (pageMode_ == PageMode::SinglePage) {
+        pdfView_->pageNavigator()->jump(page, {});
+    }
+    const auto viewport = pdfView_->viewport()->size();
+    vertical->setValue(qRound(pdfPageTop(page) + y * newSize.height() / oldSize.height()
+                              - viewport.height() * ScrollAnchorFraction));
+    horizontal->setValue(qRound(x * newSize.width() / oldSize.width() - qMin(viewport.width(), newSize.width()) / 2.0));
 }
 
 void ReviewPane::updateZoomMode()
 {
     const bool continuous = pageMode_ == PageMode::Continuous;
+    const qreal screenScale = QGuiApplication::primaryScreen()->logicalDotsPerInch() / 72.0;
     if (comparing_ && document_.pageSize().width() > 0) {
         const auto paper = NoteStyles::pageLayout();
         const auto size = document_.pageSize();
         const qreal pointsToPixels = size.width() / paper.width;
         const int paperHeight = qRound(paper.height * pointsToPixels);
-        const int verticalMargin = qRound((size.height() - paperHeight) * editorPaperScale_ / 2);
-        const int stride = qRound(size.height() * editorPaperScale_);
-        const int height = qRound(paper.height * pointsToPixels * editorPaperScale_);
-        const qreal screenScale = QGuiApplication::primaryScreen()->logicalDotsPerInch() / 72.0;
-        pdfView_->setDocumentMargins(QMargins(0, verticalMargin, 0, 0));
+        const qreal scale = scrollSync_ ? editorPaperScale_ : editorFitScale_ * ViewZoom::factor(pdfZoomSteps_);
+        const int verticalMargin = qRound((size.height() - paperHeight) * scale / 2);
+        const int stride = qRound(size.height() * scale);
+        const int height = qRound(paper.height * pointsToPixels * scale);
+        const int bottom = continuous ? 0 : qMax(0, stride - height - verticalMargin);
+        pdfView_->setDocumentMargins(QMargins(0, verticalMargin, 0, bottom));
         pdfView_->setPageSpacing(continuous ? qMax(0, stride - height) : 0);
-        pdfView_->setZoomFactor(editorPaperScale_ * pointsToPixels / screenScale);
+        pdfView_->setZoomFactor(scale * pointsToPixels / screenScale);
         pdfView_->setZoomMode(QPdfView::ZoomMode::Custom);
         return;
     }
@@ -258,13 +319,18 @@ void ReviewPane::updateZoomMode()
     const int verticalMargin = continuous ? 18 : 0;
     pdfView_->setDocumentMargins(QMargins(18, verticalMargin, 18, verticalMargin));
     pdfView_->setPageSpacing(continuous ? 27 : 12);
-    pdfView_->setZoomMode(continuous ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
-}
-
-void ReviewPane::followEditorScroll(int offset)
-{
-    editorScroll_ = offset;
-    syncPreviewPosition();
+    if (pdfZoomSteps_ == 0) {
+        pdfView_->setZoomMode(continuous ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
+        return;
+    }
+    const auto paper = NoteStyles::pageLayout();
+    const auto available = pdfView_->maximumViewportSize();
+    qreal fit = qMax(1, available.width() - 36) / paper.width;
+    if (!continuous) {
+        fit = qMin(fit, qMax(1, available.height() - 12) / paper.height);
+    }
+    pdfView_->setZoomFactor(fit * ViewZoom::factor(pdfZoomSteps_) / screenScale);
+    pdfView_->setZoomMode(QPdfView::ZoomMode::Custom);
 }
 
 void ReviewPane::noteChanged()
@@ -364,7 +430,8 @@ void ReviewPane::finishPdf(const QByteArray& pdf)
 
     auto* navigator = pdfView_->pageNavigator();
     const auto stride = qMax(1.0, document_.pageSize().height());
-    const int current = shownPdf_ ? qMax(0, currentPage()) : int(editorScroll_ / stride + ScrollAnchorFraction);
+    const int current = shownPdf_ ? qMax(0, currentPage())
+        : int((editorOffset_.y() + editorVisibleHeight_ * ScrollAnchorFraction) / stride);
     auto* scroll = pdfView_->verticalScrollBar();
     const int pageOffset = shownPdf_ ? scroll->value() - pdfPageTop(current) : 0;
     auto snapshot = std::make_unique<PdfSnapshot>();
@@ -401,7 +468,7 @@ void ReviewPane::syncPreviewPosition()
         return;
     }
     const auto size = document_.pageSize();
-    const qreal editorY = editorScroll_ + ScrollAnchorFraction * size.height();
+    const qreal editorY = editorOffset_.y() + ScrollAnchorFraction * editorVisibleHeight_;
     if (view_ == View::Source) {
         const int position = document_.documentLayout()->hitTest(QPointF(size.width() / 2, editorY), Qt::FuzzyHit);
         const int sourceLine = paragraphLines_.value(document_.findBlock(position).blockNumber());
@@ -417,15 +484,17 @@ void ReviewPane::syncPreviewPosition()
     }
 
     const int page = qMin(int(editorY / size.height()), shownPdf_->document.pageCount() - 1);
+    const qreal offset = editorOffset_.y() - page * size.height();
     auto* scroll = pdfView_->verticalScrollBar();
     if (pageMode_ == PageMode::SinglePage) {
         pdfView_->pageNavigator()->jump(page, {});
+        scroll->setValue(qRound(offset * editorPaperScale_));
     } else {
         // Align the same paper and scroll offset, including the gap before its top edge.
         const int pageTop = pdfPageTop(page) - pdfView_->documentMargins().top();
-        const qreal offset = editorScroll_ - page * size.height();
         scroll->setValue(pageTop + qRound(offset * editorPaperScale_));
     }
+    pdfView_->horizontalScrollBar()->setValue(qRound(editorOffset_.x() * editorPaperScale_));
 }
 
 QSize ReviewPane::pdfPageSize(int page) const

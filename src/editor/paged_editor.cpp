@@ -1,4 +1,5 @@
 #include "paged_editor.h"
+#include "view_zoom.h"
 
 #include "document/note_styles.h"
 
@@ -204,9 +205,12 @@ PaperView::PaperView(PagedEditor* editor, QWidget* parent)
     proxy_->setWidget(editor_);
     setFrameShape(QFrame::NoFrame);
     setAlignment(Qt::AlignHCenter | Qt::AlignTop);
-    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setBackgroundBrush(PaperSurround);
+    setTransformationAnchor(QGraphicsView::NoAnchor);
+    connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, &PaperView::reportViewport);
+    connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &PaperView::reportViewport);
 }
 
 void PaperView::resizeEvent(QResizeEvent* event)
@@ -215,14 +219,50 @@ void PaperView::resizeEvent(QResizeEvent* event)
     fitPaper();
 }
 
-void PaperView::fitPaper()
+void PaperView::changeZoom(int steps)
 {
+    const int next = ViewZoom::boundedSteps(zoomSteps_ + steps);
+    if (next != zoomSteps_) {
+        zoomSteps_ = next;
+        fitPaper(true);
+    }
+}
+
+void PaperView::fitPaper(bool keepPosition)
+{
+    if (fitting_) {
+        return;
+    }
+    fitting_ = true;
     const int width = editor_->paperWidth() + editor_->verticalScrollBar()->sizeHint().width();
     const int height = editor_->pageStride();
-    const qreal scale = qBound(0.1, qMin((viewport()->width() - 32.0) / width,
-                                       qreal(viewport()->height()) / height), 1.0);
-    editor_->resize(width, height);
-    setSceneRect(proxy_->boundingRect());
+    auto* scroll = editor_->verticalScrollBar();
+    const int start = scroll->value();
+    const qreal anchorY = start + editor_->viewport()->height() * 0.4;
+    const qreal anchorX = mapToScene(viewport()->rect().center()).x();
+    const auto available = maximumViewportSize();
+    fitScale_ = qBound(0.1, qMin((available.width() - 32.0) / width,
+                                qreal(available.height()) / height), 1.0);
+    const qreal scale = fitScale_ * ViewZoom::factor(zoomSteps_);
     setTransform(QTransform::fromScale(scale, scale));
-    emit paperScaleChanged(scale);
+    // A zoomed page still uses the same text layout. Resize only the visible slice of it.
+    const int visibleHeight = zoomSteps_ == 0 ? height : qMax(1, qFloor(viewport()->height() / scale));
+    editor_->resize(width, visibleHeight);
+    setSceneRect(proxy_->boundingRect());
+    if (keepPosition) {
+        horizontalScrollBar()->setValue(qRound(anchorX * scale - viewport()->width() / 2.0));
+        scroll->setValue(qRound(anchorY - visibleHeight * 0.4));
+    } else {
+        scroll->setValue(start);
+    }
+    fitting_ = false;
+    reportViewport();
+}
+
+void PaperView::reportViewport()
+{
+    if (!fitting_) {
+        const QPoint offset(qMax(0, mapToScene(QPoint(0, 0)).toPoint().x()), editor_->verticalScrollBar()->value());
+        emit paperViewportChanged(fitScale_, transform().m11(), offset, editor_->viewport()->height(), zoomSteps_);
+    }
 }

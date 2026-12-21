@@ -15,6 +15,7 @@ qt_add_executable(MedleyStew WIN32
     src/editor/notes_window.h
     src/editor/paged_editor.cpp
     src/editor/paged_editor.h
+    src/editor/view_zoom.h
     src/latex/latex_compiler.cpp
     src/latex/latex_compiler.h
     src/review/review_pane.cpp

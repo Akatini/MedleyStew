@@ -36,15 +36,20 @@ class PaperView final : public QGraphicsView
 
 public:
     explicit PaperView(PagedEditor* editor, QWidget* parent = nullptr);
+    void changeZoom(int steps);
 
 signals:
-    void paperScaleChanged(qreal scale);
+    void paperViewportChanged(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void fitPaper();
+    void fitPaper(bool keepPosition = false);
+    void reportViewport();
     PagedEditor* editor_;
     QGraphicsProxyWidget* proxy_;
+    qreal fitScale_ = 1.0;
+    int zoomSteps_ = 0;
+    bool fitting_ = false;
 };

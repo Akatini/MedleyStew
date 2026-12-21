@@ -32,9 +32,9 @@ public:
     void setView(View view);
     void setPageMode(PageMode mode);
     void setComparing(bool comparing);
-    void setEditorPaperScale(qreal scale);
+    void setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps);
     void setScrollSync(bool enabled);
-    void followEditorScroll(int offset);
+    void changeZoom(int steps);
     void noteChanged();
     void noteSaved();
     void reset();
@@ -57,6 +57,7 @@ private:
     int currentPage() const;
     void showPage(int page, bool startAtBottom = false);
     void updateZoomMode();
+    void updateSourceZoom();
     void updatePageControls();
 
     const QTextDocument& document_;
@@ -82,7 +83,13 @@ private:
     bool active_ = false;
     bool comparing_ = false;
     bool scrollSync_ = false;
+    qreal editorFitScale_ = 1.0;
     qreal editorPaperScale_ = 1.0;
+    int editorVisibleHeight_ = 0;
+    int editorZoomSteps_ = 0;
+    int pdfZoomSteps_ = 0;
+    int sourceZoomSteps_ = 0;
+    int appliedSourceZoom_ = 0;
     int wheelTurnDelta_ = 0;
-    int editorScroll_ = 0;
+    QPoint editorOffset_;
 };

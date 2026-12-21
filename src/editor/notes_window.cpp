@@ -8,6 +8,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -262,7 +263,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     columns->addWidget(paperView_, 1);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
     reviewPane_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    connect(paperView_, &PaperView::paperScaleChanged, reviewPane_, &ReviewPane::setEditorPaperScale);
+    connect(paperView_, &PaperView::paperViewportChanged, reviewPane_, &ReviewPane::setEditorViewport);
     connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
         const bool source = sourceReview->isChecked();
         reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
@@ -273,6 +274,28 @@ NotesWindow::NotesWindow(QWidget* parent)
                                                            : ReviewPane::PageMode::SinglePage);
     });
     connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
+    const auto zoom = [this, compare, followEditor, reviewTab](int steps) {
+        if (reviewTab->isChecked()) {
+            if (compare->isChecked() && followEditor->isChecked()) {
+                paperView_->changeZoom(steps);
+                return;
+            }
+            const auto* focus = QApplication::focusWidget();
+            if (!compare->isChecked() || focus == reviewPane_ || reviewPane_->isAncestorOf(focus)
+                || reviewPane_->pdfControls()->isAncestorOf(focus)) {
+                reviewPane_->changeZoom(steps);
+                return;
+            }
+        }
+        paperView_->changeZoom(steps);
+    };
+    auto* zoomIn = pageMenu->addAction(tr("放大"), this, [zoom] { zoom(1); });
+    auto* zoomOut = pageMenu->addAction(tr("缩小"), this, [zoom] { zoom(-1); });
+    zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal),
+                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Equal)});
+    zoomOut->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
+    addAction(zoomIn);
+    addAction(zoomOut);
     columns->addWidget(reviewPane_, 1);
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
@@ -338,7 +361,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
     connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &NotesWindow::updatePagePosition);
-    connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, reviewPane_, &ReviewPane::followEditorScroll);
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
 
@@ -405,13 +427,23 @@ NotesWindow::NotesWindow(QWidget* parent)
         QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
         QWidget#reviewWorkspace { background: #e3e9e4; }
         QPlainTextEdit#reviewSource {
-            background: #f4f7f4; color: #22342e; font-size: 14px;
+            background: #f4f7f4; color: #22342e;
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QScrollBar:vertical { background: #fffefa; width: 11px; margin: 0 2px; }
         QScrollBar::handle:vertical { background: #cbd8d0; border-radius: 3px; min-height: 24px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        QGraphicsView#writingArea QScrollBar:horizontal, QPdfView#reviewPdf QScrollBar:horizontal {
+            background: #f4f7f4; height: 10px;
+        }
+        QGraphicsView#writingArea QScrollBar::handle:horizontal, QPdfView#reviewPdf QScrollBar::handle:horizontal {
+            background: #cbd8d0; border-radius: 3px; min-width: 24px;
+        }
+        QGraphicsView#writingArea QScrollBar::add-line:horizontal, QGraphicsView#writingArea QScrollBar::sub-line:horizontal,
+        QPdfView#reviewPdf QScrollBar::add-line:horizontal, QPdfView#reviewPdf QScrollBar::sub-line:horizontal { width: 0; }
+        QGraphicsView#writingArea QScrollBar::add-page:horizontal, QGraphicsView#writingArea QScrollBar::sub-page:horizontal,
+        QPdfView#reviewPdf QScrollBar::add-page:horizontal, QPdfView#reviewPdf QScrollBar::sub-page:horizontal { background: transparent; }
         QDialog { background: #f8faf8; }
         QDialog QPlainTextEdit, QDialog QComboBox, QDialog QSpinBox, QDialog QPushButton {
             background: #fffefa; color: #253431;
