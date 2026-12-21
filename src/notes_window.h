@@ -20,6 +20,7 @@ private:
     void createNote();
     void openNote();
     bool saveNote(bool choosePath = false);
+    void exportPdf();
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name);
     void editHeadingStyle();

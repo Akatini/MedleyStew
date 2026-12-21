@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -20,15 +21,20 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QProcess>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QStringDecoder>
+#include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -109,6 +115,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     fileMenu->addSeparator();
     addCommand(fileMenu, tr("保存"), QKeySequence::Save, [this] { saveNote(); });
     addCommand(fileMenu, tr("另存为"), QKeySequence::SaveAs, [this] { saveNote(true); });
+    fileMenu->addSeparator();
+    fileMenu->addAction(tr("导出 PDF…"), this, &NotesWindow::exportPdf);
     auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] { editor_->undo(); });
     auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
     undo->setEnabled(false);
@@ -326,6 +334,80 @@ bool NotesWindow::saveNote(bool choosePath)
     editor_->document()->setModified(false);
     updateTitle();
     return true;
+}
+
+void NotesWindow::exportPdf()
+{
+    const auto appFolder = QCoreApplication::applicationDirPath();
+    const auto compiler = QStandardPaths::findExecutable(QStringLiteral("tectonic"), {appFolder});
+    const auto program = compiler.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("tectonic")) : compiler;
+    if (program.isEmpty()) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), tr("请将 TeX 编译器 Tectonic 放在 MedleyStew 旁边或加入 PATH。"));
+        return;
+    }
+
+    QFileDialog destination(this, tr("导出 PDF"), QFileInfo(path_).absolutePath(), tr("PDF 文件 (*.pdf)"));
+    destination.setAcceptMode(QFileDialog::AcceptSave);
+    destination.setDefaultSuffix(QStringLiteral("pdf"));
+    destination.selectFile(name_ + QStringLiteral(".pdf"));
+    if (destination.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto outputPath = destination.selectedFiles().first();
+    if (QFileInfo(outputPath).suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) != 0) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), tr("请使用 .pdf 文件扩展名。"));
+        return;
+    }
+
+    QTemporaryDir job(QDir(appFolder).filePath(QStringLiteral(".latex-XXXXXX")));
+    if (!job.isValid()) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), tr("无法在程序目录中创建编译目录。"));
+        return;
+    }
+    QFile input(job.filePath(QStringLiteral("note.tex")));
+    const auto source = NoteStyles::toLatex(*editor_->document()).toUtf8();
+    if (!input.open(QIODevice::WriteOnly) || input.write(source) != source.size() || !input.flush()) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), input.errorString());
+        return;
+    }
+    input.close();
+
+    QProcess process;
+    process.setWorkingDirectory(job.path());
+    process.setProgram(program);
+    process.setArguments({QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted"),
+                          QStringLiteral("note.tex")});
+    QProgressDialog progress(tr("正在用 LaTeX 排版…"), tr("取消"), 0, 0, this);
+    progress.setWindowTitle(tr("导出 PDF"));
+    progress.setMinimumDuration(0);
+    connect(&process, &QProcess::finished, &progress, &QDialog::accept);
+    connect(&process, &QProcess::errorOccurred, &progress, &QDialog::accept);
+    QTimer::singleShot(0, &progress, [&] { process.start(); });
+    progress.exec();
+    if (progress.wasCanceled() || progress.result() != QDialog::Accepted) {
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(3000);
+        }
+        return;
+    }
+    QFile compiled(job.filePath(QStringLiteral("note.pdf")));
+    if (process.error() == QProcess::FailedToStart || process.exitStatus() != QProcess::NormalExit
+        || process.exitCode() != 0 || !compiled.open(QIODevice::ReadOnly)) {
+        const auto log = QString::fromUtf8(process.readAllStandardError()).trimmed();
+        QMessageBox::warning(this, tr("无法导出 PDF"),
+                             log.isEmpty() ? process.errorString() : log.right(1800));
+        return;
+    }
+    const auto pdf = compiled.readAll();
+    QSaveFile output(outputPath);
+    if (!pdf.startsWith("%PDF-") || compiled.error() != QFileDevice::NoError) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), tr("未能读取编译生成的 PDF。"));
+        return;
+    }
+    if (!output.open(QIODevice::WriteOnly) || output.write(pdf) != pdf.size() || !output.commit()) {
+        QMessageBox::warning(this, tr("无法导出 PDF"), output.errorString());
+    }
 }
 
 bool NotesWindow::confirmClose()
