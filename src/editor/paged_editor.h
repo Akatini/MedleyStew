@@ -1,0 +1,42 @@
+#pragma once
+
+#include <QGraphicsView>
+#include <QTextEdit>
+
+class QGraphicsProxyWidget;
+
+class PagedEditor final : public QTextEdit
+{
+public:
+    PagedEditor();
+
+    int paperWidth() const;
+    int currentPage() const;
+    void resetPageLayout();
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void insertFromMimeData(const QMimeData* source) override;
+
+private:
+    void applyPageSize();
+    int paperWidth_;
+    int paperHeight_;
+    qreal margin_;
+    qreal firstBaseline_;
+};
+
+class PaperView final : public QGraphicsView
+{
+public:
+    explicit PaperView(PagedEditor* editor, QWidget* parent = nullptr);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    PagedEditor* editor_;
+    QGraphicsProxyWidget* proxy_;
+};

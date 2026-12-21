@@ -1,0 +1,192 @@
+#include "paged_editor.h"
+
+#include "document/note_styles.h"
+
+#include <QFontMetricsF>
+#include <QGraphicsProxyWidget>
+#include <QGraphicsScene>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QPainter>
+#include <QScrollBar>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextFrame>
+
+namespace {
+
+constexpr qreal PixelsPerPoint = 4.0 / 3.0;
+constexpr int PaperGap = 18;
+constexpr int HalfGap = PaperGap / 2;
+const QColor PaperSurround("#e8eeea");
+
+}
+
+PagedEditor::PagedEditor()
+{
+    const auto templatePage = NoteStyles::pageLayout();
+    paperWidth_ = qRound(templatePage.width * PixelsPerPoint);
+    paperHeight_ = qRound(templatePage.height * PixelsPerPoint);
+    margin_ = templatePage.margin * PixelsPerPoint;
+    firstBaseline_ = templatePage.firstBaseline * PixelsPerPoint;
+    setFrameShape(QFrame::NoFrame);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setLineWrapMode(QTextEdit::FixedPixelWidth);
+    setLineWrapColumnOrWidth(paperWidth_);
+    setStyleSheet(QStringLiteral(R"css(
+        QTextEdit {
+            background: #fffefa; color: #202a27;
+            selection-background-color: #d8eae0; selection-color: #17352b;
+        }
+        QScrollBar:vertical { background: #e8eeea; width: 12px; }
+        QScrollBar::handle:vertical { background: #c1cec6; border-radius: 3px; min-height: 28px; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+    )css"));
+    resetPageLayout();
+}
+
+int PagedEditor::paperWidth() const
+{
+    return paperWidth_;
+}
+
+int PagedEditor::currentPage() const
+{
+    const int y = cursorRect().top() + verticalScrollBar()->value();
+    return qBound(1, y / (paperHeight_ + PaperGap) + 1, qMax(1, document()->pageCount()));
+}
+
+void PagedEditor::resetPageLayout()
+{
+    auto* frame = document()->rootFrame();
+    auto format = frame->frameFormat();
+    const auto body = NoteStyles::previewFormat(NoteStyles::Style::Body, {}).font();
+    // Reserve the extra baseline space TeX uses above the first line of a page.
+    const qreal bodyAscent = QFontMetricsF(body, viewport()).ascent();
+    const qreal bottom = margin_ + HalfGap + qMax(0.0, firstBaseline_ - bodyAscent);
+    if (format.leftMargin() != margin_ || format.rightMargin() != margin_
+        || format.topMargin() != margin_ + HalfGap || format.bottomMargin() != bottom) {
+        format.setLeftMargin(margin_);
+        format.setRightMargin(margin_);
+        format.setTopMargin(margin_ + HalfGap);
+        format.setBottomMargin(bottom);
+        frame->setFrameFormat(format);
+    }
+    applyPageSize();
+}
+
+void PagedEditor::applyPageSize()
+{
+    const QSizeF size(paperWidth_, paperHeight_ + PaperGap);
+    if (document()->pageSize() != size) {
+        document()->setPageSize(size);
+    }
+}
+
+void PagedEditor::resizeEvent(QResizeEvent* event)
+{
+    QTextEdit::resizeEvent(event);
+    applyPageSize();
+}
+
+void PagedEditor::paintEvent(QPaintEvent* event)
+{
+    QTextEdit::paintEvent(event);
+    QPainter painter(viewport());
+    const int offset = verticalScrollBar()->value();
+    const int stride = paperHeight_ + PaperGap;
+    const int count = qMax(1, document()->pageCount());
+    const int first = offset / stride;
+    const int last = qMin(count - 1, (offset + viewport()->height()) / stride);
+    for (int page = first; page <= last; ++page) {
+        const int y = page * stride - offset;
+        painter.fillRect(0, y, viewport()->width(), HalfGap, PaperSurround);
+        painter.fillRect(0, y + HalfGap + paperHeight_, viewport()->width(), HalfGap, PaperSurround);
+    }
+    const int end = count * stride - offset;
+    if (end < viewport()->height()) {
+        painter.fillRect(0, end, viewport()->width(), viewport()->height() - end, PaperSurround);
+    }
+}
+
+void PagedEditor::keyPressEvent(QKeyEvent* event)
+{
+    auto cursor = textCursor();
+    const bool pageBreak = NoteStyles::hasPageBreak(cursor.block());
+    if (event->modifiers() == Qt::NoModifier && !cursor.hasSelection()) {
+        if (event->key() == Qt::Key_Backspace && cursor.atBlockStart() && pageBreak) {
+            NoteStyles::setPageBreak(cursor, false);
+            return;
+        }
+        if (event->key() == Qt::Key_Delete && cursor.atBlockEnd()
+            && NoteStyles::hasPageBreak(cursor.block().next())) {
+            NoteStyles::setPageBreak(QTextCursor(cursor.block().next()), false);
+            return;
+        }
+    }
+
+    const auto style = NoteStyles::styleOf(cursor.block());
+    const bool enter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+                       && !event->modifiers().testFlag(Qt::ShiftModifier);
+    const bool bodyOnEnter = style != NoteStyles::Style::Body && style != NoteStyles::Style::Checklist;
+    if (!enter || (!pageBreak && !bodyOnEnter)) {
+        QTextEdit::keyPressEvent(event);
+        return;
+    }
+
+    const int previousBlock = cursor.blockNumber();
+    cursor.beginEditBlock();
+    QTextEdit::keyPressEvent(event);
+    auto next = textCursor();
+    if (next.blockNumber() != previousBlock && next.atBlockStart()) {
+        NoteStyles::setPageBreak(next, false);
+        if (bodyOnEnter) {
+            NoteStyles::applyStyle(next, NoteStyles::Style::Body);
+        }
+        setTextCursor(next);
+    }
+    cursor.endEditBlock();
+}
+
+void PagedEditor::insertFromMimeData(const QMimeData* source)
+{
+    auto cursor = textCursor();
+    const auto first = document()->findBlock(cursor.selectionStart());
+    if (!NoteStyles::hasPageBreak(first) || !source->text().contains(u'\n')) {
+        QTextEdit::insertFromMimeData(source);
+        return;
+    }
+
+    cursor.beginEditBlock();
+    QTextEdit::insertFromMimeData(source);
+    const auto last = textCursor().block();
+    for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
+        NoteStyles::setPageBreak(QTextCursor(block), false);
+    }
+    cursor.endEditBlock();
+}
+
+PaperView::PaperView(PagedEditor* editor, QWidget* parent)
+    : QGraphicsView(parent), editor_(editor), proxy_(new QGraphicsProxyWidget)
+{
+    setScene(new QGraphicsScene(this));
+    scene()->addItem(proxy_);
+    proxy_->setWidget(editor_);
+    setFrameShape(QFrame::NoFrame);
+    setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setBackgroundBrush(PaperSurround);
+}
+
+void PaperView::resizeEvent(QResizeEvent* event)
+{
+    QGraphicsView::resizeEvent(event);
+    const int width = editor_->paperWidth() + editor_->verticalScrollBar()->sizeHint().width();
+    const qreal scale = qBound(0.1, (viewport()->width() - 32.0) / width, 1.0);
+    editor_->resize(width, qMax(1, qFloor(viewport()->height() / scale)));
+    setSceneRect(proxy_->boundingRect());
+    setTransform(QTransform::fromScale(scale, scale));
+}

@@ -1,9 +1,11 @@
 #include "notes_window.h"
 
+#include "paged_editor.h"
 #include "document/note_styles.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -18,7 +20,6 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
@@ -38,40 +39,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-namespace {
-
 using NoteStyles::Style;
 
-class NoteEditor final : public QTextEdit
-{
-public:
-    using QTextEdit::QTextEdit;
-
-protected:
-    void keyPressEvent(QKeyEvent* event) override
-    {
-        auto cursor = textCursor();
-        const auto previousStyle = NoteStyles::styleOf(cursor.block());
-        const bool paragraphBreak = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-                                    && !event->modifiers().testFlag(Qt::ShiftModifier);
-        if (!paragraphBreak || previousStyle == Style::Body || previousStyle == Style::Checklist) {
-            QTextEdit::keyPressEvent(event);
-            return;
-        }
-        cursor.beginEditBlock();
-        QTextEdit::keyPressEvent(event);
-        if (textCursor().atBlockStart()) {
-            NoteStyles::applyStyle(textCursor(), Style::Body);
-            setTextCursor(textCursor());
-        }
-        cursor.endEditBlock();
-    }
-};
-
-}
-
 NotesWindow::NotesWindow(QWidget* parent)
-    : QMainWindow(parent), editor_(new NoteEditor(this))
+    : QMainWindow(parent), editor_(new PagedEditor)
 {
     resize(1120, 760);
     setMinimumSize(560, 420);
@@ -96,6 +67,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     menus->setNativeMenuBar(false);
     auto* fileMenu = menus->addMenu(tr("文件"));
     auto* editMenu = menus->addMenu(tr("编辑"));
+    auto* pageMenu = menus->addMenu(tr("页面"));
 
     auto* stylesTab = new QPushButton(tr("样式"), header);
     stylesTab->setObjectName("stylesTab");
@@ -135,6 +107,17 @@ NotesWindow::NotesWindow(QWidget* parent)
     redo->setEnabled(false);
     editMenu->addSeparator();
     auto* editSource = editMenu->addAction(tr("编辑 LaTeX 源码…"), this, &NotesWindow::editLatex);
+    auto* insertBreak = pageMenu->addAction(tr("插入分页符"), this, [this] {
+        editor_->setTextCursor(NoteStyles::insertPageBreak(editor_->textCursor()));
+        editor_->setFocus();
+        editor_->ensureCursorVisible();
+    });
+    insertBreak->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
+    addAction(insertBreak);
+    auto* removeBreak = pageMenu->addAction(tr("移除段前分页符"), this, [this] {
+        NoteStyles::setPageBreak(editor_->textCursor(), false);
+        editor_->setFocus();
+    });
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
 
     auto* formatting = new QWidget(frame);
@@ -204,17 +187,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     editor_->setPlaceholderText(tr("开始写作…"));
     editor_->setTabChangesFocus(false);
     editor_->setAcceptRichText(false);
-    editor_->setLineWrapMode(QTextEdit::WidgetWidth);
     editor_->setTabStopDistance(32);
-    editor_->setFrameShape(QFrame::NoFrame);
-    editor_->setMaximumWidth(730);
-    auto* writingArea = new QWidget(frame);
-    writingArea->setObjectName("writingArea");
-    auto* writingLayout = new QHBoxLayout(writingArea);
-    writingLayout->setContentsMargins(24, 28, 24, 18);
-    writingLayout->addStretch();
-    writingLayout->addWidget(editor_, 10);
-    writingLayout->addStretch();
+    paperView_ = new PaperView(editor_, frame);
+    paperView_->setObjectName("writingArea");
     auto* reviewTools = new QWidget(frame);
     reviewTools->setObjectName("reviewTools");
     auto* reviewLayout = new QHBoxLayout(reviewTools);
@@ -246,7 +221,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     workspace->setObjectName("reviewWorkspace");
     workspace->setChildrenCollapsible(false);
     workspace->setHandleWidth(5);
-    workspace->addWidget(writingArea);
+    workspace->addWidget(paperView_);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
     connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview] {
         reviewPane_->setView(sourceReview->isChecked() ? ReviewPane::View::Source : ReviewPane::View::Pdf);
@@ -256,19 +231,24 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewPane_->hide();
     reviewTools->hide();
 
-    const auto updateCommands = [this, reviewTab, compare, undo, redo, editSource] {
+    const auto updateCommands = [this, reviewTab, compare, undo, redo, editSource, insertBreak, removeBreak] {
         const bool canEdit = !reviewTab->isChecked() || compare->isChecked();
         undo->setEnabled(canEdit && editor_->document()->isUndoAvailable());
         redo->setEnabled(canEdit && editor_->document()->isRedoAvailable());
         editSource->setEnabled(canEdit);
+        insertBreak->setEnabled(canEdit);
+        removeBreak->setEnabled(canEdit && NoteStyles::hasPageBreak(editor_->textCursor().block()));
     };
     connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);
+    connect(editor_, &QTextEdit::cursorPositionChanged, this, updateCommands);
+    connect(editor_, &QTextEdit::textChanged, this, updateCommands);
     const auto updateWorkspace = [=, this] {
         const bool reviewing = reviewTab->isChecked();
         const bool comparing = reviewing && compare->isChecked();
         reviewTools->setVisible(reviewing);
-        writingArea->setVisible(!reviewing || comparing);
+        paperView_->setVisible(!reviewing || comparing);
+        pagePosition_->setVisible(!reviewing || comparing);
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(reviewing);
         if (comparing) {
@@ -302,7 +282,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     footer->setFixedHeight(34);
     auto* footerLayout = new QHBoxLayout(footer);
     footerLayout->setContentsMargins(26, 0, 26, 0);
+    pagePosition_ = new QLabel(footer);
+    pagePosition_->setObjectName("editorPagePosition");
     characterCount_ = new QLabel(footer);
+    footerLayout->addWidget(pagePosition_);
     footerLayout->addStretch();
     footerLayout->addWidget(characterCount_);
     layout->addWidget(footer);
@@ -310,6 +293,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::selectionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
+    connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
+    connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
+            this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
 
     setStyleSheet(QStringLiteral(R"css(
         QWidget { color: #253431; }
@@ -369,11 +355,6 @@ NotesWindow::NotesWindow(QWidget* parent)
         QSplitter#reviewWorkspace::handle { background: #e3e9e4; }
         QPlainTextEdit#reviewSource {
             background: #f4f7f4; color: #22342e; font-size: 14px;
-            selection-background-color: #d8eae0; selection-color: #17352b;
-        }
-        QWidget#writingArea { background: #fffefa; }
-        QTextEdit#noteEditor {
-            background: #fffefa; border: 0; color: #202a27;
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QScrollBar:vertical { background: #fffefa; width: 11px; margin: 0 2px; }
@@ -555,12 +536,15 @@ void NotesWindow::finishLoad(const QString& path, const QString& name)
     path_ = path;
     name_ = name;
     editor_->moveCursor(QTextCursor::Start);
+    editor_->resetPageLayout();
+    editor_->document()->clearUndoRedoStacks();
     editor_->document()->setModified(false);
     updateTitle();
     updateCount();
     updateStyleGallery();
+    updatePagePosition();
     reviewPane_->reset();
-    if (editor_->isVisibleTo(this)) {
+    if (paperView_->isVisibleTo(this)) {
         editor_->setFocus();
     }
 }
@@ -670,6 +654,16 @@ void NotesWindow::updateCount()
         count += !QChar::isSpace(character);
     }
     characterCount_->setText(tr("%1 字符").arg(count));
+}
+
+void NotesWindow::updatePagePosition()
+{
+    const int page = editor_->currentPage();
+    pagePosition_->setText(tr("第 %1 页，共 %2 页")
+        .arg(page).arg(qMax(1, editor_->document()->pageCount())));
+    if (editor_->hasFocus()) {
+        reviewPane_->followEditorPage(page);
+    }
 }
 
 void NotesWindow::closeEvent(QCloseEvent* event)

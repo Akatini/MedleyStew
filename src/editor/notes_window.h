@@ -6,7 +6,8 @@
 class QButtonGroup;
 class QCloseEvent;
 class QLabel;
-class QTextEdit;
+class PagedEditor;
+class PaperView;
 class ReviewPane;
 
 class NotesWindow final : public QMainWindow
@@ -29,12 +30,15 @@ private:
     void updateTitle();
     void updateCount();
     void updateStyleGallery();
+    void updatePagePosition();
 
-    QTextEdit* editor_;
+    PagedEditor* editor_;
+    PaperView* paperView_ = nullptr;
     ReviewPane* reviewPane_ = nullptr;
     QButtonGroup* styleCards_ = nullptr;
     QLabel* editStatus_ = nullptr;
     QLabel* characterCount_ = nullptr;
+    QLabel* pagePosition_ = nullptr;
     QString path_;
     QString name_;
 };

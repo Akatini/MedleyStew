@@ -412,12 +412,14 @@ QTextCursor insertPageBreak(QTextCursor cursor)
 {
     cursor.setPosition(cursor.selectionStart());
     cursor.beginEditBlock();
-    const bool atDocumentStart = cursor.atStart();
-    if (!cursor.atBlockStart() || atDocumentStart || hasPageBreak(cursor.block())) {
+    const bool createsBlankParagraph = cursor.atBlockStart()
+        && (cursor.atStart() || hasPageBreak(cursor.block()));
+    const auto previous = cursor.block();
+    if (!cursor.atBlockStart() || createsBlankParagraph) {
         cursor.insertBlock();
     }
-    if (atDocumentStart) {
-        applyStyle(QTextCursor(cursor.document()), Style::Body);
+    if (createsBlankParagraph) {
+        applyStyle(QTextCursor(previous), Style::Body);
     }
     setPageBreak(cursor, true);
     cursor.endEditBlock();

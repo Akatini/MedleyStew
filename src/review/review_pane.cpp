@@ -159,6 +159,15 @@ void ReviewPane::setComparing(bool comparing)
     pdfView_->setZoomMode(comparing ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
 }
 
+void ReviewPane::followEditorPage(int page)
+{
+    const bool changed = editorPage_ != page;
+    editorPage_ = page;
+    if (changed && active_ && view_ == View::Pdf && shownPdf_ && displayedSource_ == desiredSource_) {
+        showPage(page - 1);
+    }
+}
+
 void ReviewPane::noteChanged(int paragraph)
 {
     editedParagraph_ = paragraph;
@@ -257,7 +266,7 @@ void ReviewPane::finishPdf(const QByteArray& pdf, const QList<int>& sourcePages)
     }
 
     auto* navigator = pdfView_->pageNavigator();
-    const int current = qMax(0, navigator->currentPage());
+    const int current = shownPdf_ ? qMax(0, navigator->currentPage()) : editorPage_ - 1;
     const QPointF location = navigator->currentLocation();
     auto snapshot = std::make_unique<PdfSnapshot>();
     snapshot->buffer.setData(pdf);
@@ -322,6 +331,7 @@ void ReviewPane::reset()
     desiredSource_.clear();
     displayedSource_.clear();
     editedParagraph_ = -1;
+    editorPage_ = 1;
     pdfView_->setDocument(nullptr);
     shownPdf_.reset();
     updatePageControls();

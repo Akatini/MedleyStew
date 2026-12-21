@@ -26,6 +26,7 @@ public:
     void setActive(bool active);
     void setView(View view);
     void setComparing(bool comparing);
+    void followEditorPage(int page);
     void noteChanged(int paragraph);
     void noteSaved();
     void reset();
@@ -60,6 +61,7 @@ private:
     QByteArray displayedSource_;
     View view_ = View::Source;
     bool active_ = false;
+    int editorPage_ = 1;
     int editedParagraph_ = -1;
     int compilingParagraph_ = -1;
 };
