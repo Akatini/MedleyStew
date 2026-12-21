@@ -174,7 +174,9 @@ void setStyleLibrary(QTextDocument& document, const QMap<int, StyleSettings>& st
     root->setFrameFormat(format);
 }
 
-QString stylesPreamble(const QMap<int, StyleSettings>& styles)
+QString styleLatex(int id, const StyleSettings& settings, bool deferImportedFonts);
+
+QString stylesPreamble(const QMap<int, StyleSettings>& styles, bool deferImportedFonts = true)
 {
     QString generated;
     if (std::any_of(styles.cbegin(), styles.cend(), [](const StyleSettings& s) { return s.underline; })) {
@@ -182,7 +184,7 @@ QString stylesPreamble(const QMap<int, StyleSettings>& styles)
     }
     generated += QStringLiteral("\\newcommand\\MedleyStyled[2]{\\csname MedleyFormat#1\\endcsname{#2}}\n");
     for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
-        generated += styleLatex(it.key(), it.value());
+        generated += styleLatex(it.key(), it.value(), deferImportedFonts);
     }
     return generated;
 }
@@ -782,7 +784,9 @@ bool isParagraphLayoutValid(const StyleSettings& settings)
     return points(p.left) + points(p.right) + special + listMargin + settings.size < page.width - 2 * page.margin;
 }
 
-QString styleLatex(int id, const StyleSettings& s)
+namespace {
+
+QString styleLatex(int id, const StyleSettings& s, bool deferImportedFonts)
 {
     QString alignment;
     if (s.alignment == Qt::AlignLeft) alignment = QStringLiteral("\\raggedright");
@@ -802,21 +806,37 @@ QString styleLatex(int id, const StyleSettings& s)
     const auto lineGlue = legacy ? QStringLiteral("\\lineskiplimit=-20bp\\relax")
         : s.paragraph.line.rule == LineRule::Exact ? QStringLiteral("\\lineskiplimit=-\\maxdimen\\relax")
         : QStringLiteral("\\lineskiplimit=0bp\\lineskip=0bp\\relax");
-    return QStringLiteral(
-        "\\expandafter\\newfontfamily\\csname MedleyLatin%1\\endcsname{%2}\n"
-        "\\setCJKfamilyfont{MedleyCJK%1}[AutoFakeBold=2,AutoFakeSlant=0.2]{%3}\n"
+    const bool deferred = deferImportedFonts && !s.sourceWordId.isEmpty();
+    // Windows Courier is a bitmap family. XeTeX can use its TrueType counterpart.
+    const auto latinFont = deferred && s.latinFont.compare(u"Courier", Qt::CaseInsensitive) == 0
+        ? QStringLiteral("Courier New") : s.latinFont;
+    const auto fonts = QStringLiteral(
+        "\\expandafter\\newfontfamily\\csname MedleyLatin%1\\endcsname{%2}%4\n"
+        "\\setCJKfamilyfont{MedleyCJK%1}[AutoFakeBold=2,AutoFakeSlant=0.2]{%3}%4\n")
+        .arg(id).arg(latinFont, s.chineseFont, deferred ? QStringLiteral("%") : QString{});
+    const auto loadFonts = deferred
+        ? QStringLiteral("  \\ifcsname MedleyLatin%1\\endcsname\\else%\n    %2  \\fi%\n").arg(id).arg(fonts)
+        : QString{};
+    return (deferred ? QString{} : fonts) + QStringLiteral(
         "\\expandafter\\newcommand\\csname MedleyFormat%1\\endcsname[1]{%\n"
-        "  \\par\\addvspace{%5bp}%4\\begingroup\n"
+        "%15  \\par\\addvspace{%3bp}%2\\begingroup\n"
         "  \\csname MedleyLatin%1\\endcsname\\CJKfamily{MedleyCJK%1}\n"
-        "  \\fontsize{%6bp}{%7bp}\\selectfont%16\n"
-        "  %8\\color[HTML]{%9}%10%11\\setlength{\\parindent}{%12bp}%\n"
-        "  %15%\n"
-        "  \\leavevmode %13\\par\\endgroup\\addvspace{%14bp}}\n")
-        .arg(id).arg(s.latinFont, s.chineseFont, list).arg(metrics.before).arg(s.size).arg(metrics.baseline)
+        "  \\fontsize{%4bp}{%5bp}\\selectfont%14\n"
+        "  %6\\color[HTML]{%7}%8%9\\setlength{\\parindent}{%10bp}%\n"
+        "  %13%\n"
+        "  \\leavevmode %11\\par\\endgroup\\addvspace{%12bp}}\n")
+        .arg(id).arg(list).arg(metrics.before).arg(s.size).arg(metrics.baseline)
         .arg(alignment, s.color.name().sliced(1).toUpper(),
              s.bold ? QStringLiteral("\\bfseries") : QString{},
              s.italic ? QStringLiteral("\\itshape") : QString{})
-        .arg(metrics.firstLine).arg(text).arg(metrics.after).arg(margins, lineGlue);
+        .arg(metrics.firstLine).arg(text).arg(metrics.after).arg(margins, lineGlue, loadFonts);
+}
+
+}
+
+QString styleLatex(int id, const StyleSettings& settings)
+{
+    return styleLatex(id, settings, true);
 }
 
 QString wordStyle(Style style)
@@ -1073,7 +1093,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     return result + QStringLiteral("\\end{document}\n");
 }
 
-bool fromLatex(QTextDocument& document, QString source, bool keepHistory)
+bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QString* upgradedSource)
 {
     source.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     if (!source.startsWith(latexPreamble())) {
@@ -1088,6 +1108,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory)
         preambleEnd += builtInLatexStyles().size();
     }
     QMap<int, StyleSettings> styles;
+    qsizetype legacyStart = -1;
+    qsizetype legacyLength = 0;
+    QString generated;
     if (QStringView(source).sliced(preambleEnd).startsWith(StyleMarker)) {
         const auto start = preambleEnd + StyleMarker.size();
         const auto end = source.indexOf(u'\n', start);
@@ -1099,12 +1122,19 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory)
             return false;
         }
         styles = *decoded;
-        const auto generated = stylesPreamble(styles);
+        generated = stylesPreamble(styles);
         preambleEnd = end + 1;
-        if (!QStringView(source).sliced(preambleEnd).startsWith(generated)) {
-            return false;
+        if (QStringView(source).sliced(preambleEnd).startsWith(generated)) {
+            preambleEnd += generated.size();
+        } else {
+            const auto legacy = stylesPreamble(styles, false);
+            if (!QStringView(source).sliced(preambleEnd).startsWith(legacy)) {
+                return false;
+            }
+            legacyStart = preambleEnd;
+            legacyLength = legacy.size();
+            preambleEnd += legacyLength;
         }
-        preambleEnd += generated.size();
     }
     const auto match = header.match(source, preambleEnd, QRegularExpression::NormalMatch,
                                     QRegularExpression::AnchorAtOffsetMatchOption);
@@ -1123,6 +1153,12 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory)
         return false;
     }
     populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles);
+    if (upgradedSource) {
+        if (legacyStart >= 0) {
+            source.replace(legacyStart, legacyLength, generated);
+        }
+        *upgradedSource = std::move(source);
+    }
     return true;
 }
 

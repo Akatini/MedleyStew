@@ -107,7 +107,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, const QTextDocument& sourc
         } else {
             pdfStatus_->setText(timedOut ? tr("PDF 排版超时") : tr("PDF 编译失败"));
         }
-        pdfStatus_->setToolTip(details);
+        pdfStatus_->setToolTip(details.right(1800));
         retry_->show();
     });
     connect(compiler_, &LatexCompiler::cancelled, this, [this] {

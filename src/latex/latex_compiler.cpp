@@ -180,7 +180,7 @@ void LatexCompiler::finish(int exitCode, QProcess::ExitStatus exitStatus)
             || log.contains(QStringLiteral("not cached"), Qt::CaseInsensitive)
             || missingFile.match(log).hasMatch();
         fail(lacksResources ? Error::MissingResources : Error::Compile,
-             log.isEmpty() ? tr("LaTeX 编译失败。") : log.right(1800));
+             log.isEmpty() ? tr("LaTeX 编译失败。") : log);
         return;
     }
     QByteArray pdf;

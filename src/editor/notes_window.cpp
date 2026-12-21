@@ -15,10 +15,12 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -693,12 +695,14 @@ void NotesWindow::openNote()
         finishLoad(path, info.completeBaseName());
         return;
     }
-    if (!NoteStyles::fromLatex(*editor_->document(), text)) {
+    QString upgradedSource;
+    if (!NoteStyles::fromLatex(*editor_->document(), text, false, &upgradedSource)) {
         NoteStyles::loadPlainText(*editor_->document(), {});
         finishLoad(path, info.completeBaseName(), &text);
         return;
     }
-    const bool canShowPage = NoteStyles::toLatex(*editor_->document()).trimmed() == text.trimmed();
+    const bool canShowPage = NoteStyles::toLatex(*editor_->document()).trimmed() == upgradedSource.trimmed();
+    // Open recognized generated notes with the current font-loading definitions.
     finishLoad(path, info.completeBaseName(), canShowPage ? nullptr : &text);
 }
 
@@ -793,6 +797,34 @@ void NotesWindow::exportWord()
 
 void NotesWindow::exportPdf()
 {
+    const auto showError = [this](const QString& details) {
+        QDialog dialog(this);
+        dialog.setObjectName("pdfExportError");
+        dialog.setWindowTitle(tr("无法导出 PDF"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* log = new QPlainTextEdit(&dialog);
+        log->setReadOnly(true);
+        log->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        log->setPlainText(details);
+        const auto errorStart = details.indexOf(QStringLiteral("\nerror:"));
+        if (errorStart >= 0) {
+            auto cursor = log->textCursor();
+            const auto earlierLines = QStringView(details).first(errorStart + 1).count(u'\n');
+            cursor.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor, int(earlierLines));
+            log->setTextCursor(cursor);
+        }
+        layout->addWidget(log);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+        auto* copy = buttons->addButton(tr("复制错误信息"), QDialogButtonBox::ActionRole);
+        connect(copy, &QPushButton::clicked, &dialog, [log] { QApplication::clipboard()->setText(log->toPlainText()); });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.resize(680, 360);
+        QTimer::singleShot(0, log, &QPlainTextEdit::ensureCursorVisible);
+        dialog.exec();
+    };
+
     QFileDialog destination(this, tr("导出 PDF"), QFileInfo(path_).absolutePath(), tr("PDF 文件 (*.pdf)"));
     destination.setAcceptMode(QFileDialog::AcceptSave);
     destination.setDefaultSuffix(QStringLiteral("pdf"));
@@ -802,7 +834,7 @@ void NotesWindow::exportPdf()
     }
     const auto outputPath = destination.selectedFiles().first();
     if (QFileInfo(outputPath).suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) != 0) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), tr("请使用 .pdf 文件扩展名。"));
+        showError(tr("请使用 .pdf 文件扩展名。"));
         return;
     }
 
@@ -826,12 +858,12 @@ void NotesWindow::exportPdf()
         return;
     }
     if (pdf.isEmpty()) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), error);
+        showError(error);
         return;
     }
     QSaveFile output(outputPath);
     if (!output.open(QIODevice::WriteOnly) || output.write(pdf) != pdf.size() || !output.commit()) {
-        QMessageBox::warning(this, tr("无法导出 PDF"), output.errorString());
+        showError(output.errorString());
     }
 }
 
@@ -977,8 +1009,9 @@ bool NotesWindow::applySourceToPage()
 
     QTextDocument candidate;
     QList<int> paragraphLines;
-    if (!NoteStyles::fromLatex(candidate, source)
-        || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != source.trimmed()) {
+    QString upgradedSource;
+    if (!NoteStyles::fromLatex(candidate, source, false, &upgradedSource)
+        || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != upgradedSource.trimmed()) {
         QMessageBox::information(this, tr("保留 LaTeX 源码"),
             tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .tex。"));
         return false;

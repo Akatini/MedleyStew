@@ -98,6 +98,6 @@ void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {}
 void loadPlainText(QTextDocument& document, const QString& text);
 bool loadExample(QTextDocument& document);
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines = nullptr);
-bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false);
+bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false, QString* upgradedSource = nullptr);
 
 }

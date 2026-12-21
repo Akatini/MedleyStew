@@ -411,7 +411,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             return;
         }
         renderStatus.setText(tr("样例排版失败"));
-        renderStatus.setToolTip(message);
+        renderStatus.setToolTip(message.right(1800));
         renderStatus.show();
     });
     bool loading = false;
