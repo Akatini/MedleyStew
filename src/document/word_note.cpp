@@ -473,10 +473,63 @@ void wordValue(QXmlStreamWriter& xml, QStringView tag, const QString& value)
     xml.writeAttribute(QStringLiteral("w:val"), value);
 }
 
-bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QString& number, const NoteStyles::HeadingStyle& heading)
+QString exportedStyleId(const QTextBlock& block, const QMap<int, NoteStyles::StyleSettings>& styles)
+{
+    const int id = NoteStyles::styleIdOf(block);
+    return styles.contains(id) ? QStringLiteral("MedleyStyle%1").arg(id) : NoteStyles::wordStyleOf(block);
+}
+
+QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles)
+{
+    QString result;
+    QXmlStreamWriter xml(&result);
+    for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
+        const auto& s = it.value();
+        const auto twips = [](qreal points) { return QString::number(qRound(points * 20)); };
+        xml.writeStartElement(QStringLiteral("w:style"));
+        xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("paragraph"));
+        xml.writeAttribute(QStringLiteral("w:customStyle"), QStringLiteral("1"));
+        xml.writeAttribute(QStringLiteral("w:styleId"), QStringLiteral("MedleyStyle%1").arg(it.key()));
+        wordValue(xml, u"w:name", s.name);
+        wordValue(xml, u"w:basedOn", QStringLiteral("Normal"));
+        xml.writeEmptyElement(QStringLiteral("w:qFormat"));
+        xml.writeStartElement(QStringLiteral("w:pPr"));
+        xml.writeEmptyElement(QStringLiteral("w:spacing"));
+        xml.writeAttribute(QStringLiteral("w:before"), twips(s.before));
+        xml.writeAttribute(QStringLiteral("w:after"), twips(s.after));
+        xml.writeAttribute(QStringLiteral("w:line"), twips(s.leading));
+        xml.writeAttribute(QStringLiteral("w:lineRule"), QStringLiteral("exact"));
+        xml.writeEmptyElement(QStringLiteral("w:ind"));
+        xml.writeAttribute(QStringLiteral("w:left"), twips(s.base == Style::ListParagraph ? 18 : 0));
+        xml.writeAttribute(QStringLiteral("w:firstLine"), twips(s.indent));
+        const QString alignment = s.alignment == Qt::AlignRight ? QStringLiteral("right")
+            : s.alignment == Qt::AlignHCenter ? QStringLiteral("center")
+            : s.alignment == Qt::AlignJustify ? QStringLiteral("both") : QStringLiteral("left");
+        wordValue(xml, u"w:jc", alignment);
+        xml.writeEndElement();
+        xml.writeStartElement(QStringLiteral("w:rPr"));
+        xml.writeEmptyElement(QStringLiteral("w:rFonts"));
+        xml.writeAttribute(QStringLiteral("w:ascii"), s.latinFont);
+        xml.writeAttribute(QStringLiteral("w:hAnsi"), s.latinFont);
+        const QString cjk = s.chineseFont == u"SimSun" ? QStringLiteral("宋体")
+            : s.chineseFont == u"SimHei" ? QStringLiteral("黑体") : QStringLiteral("楷体");
+        xml.writeAttribute(QStringLiteral("w:eastAsia"), cjk);
+        wordValue(xml, u"w:b", s.bold ? QStringLiteral("1") : QStringLiteral("0"));
+        wordValue(xml, u"w:i", s.italic ? QStringLiteral("1") : QStringLiteral("0"));
+        wordValue(xml, u"w:color", s.color.name().sliced(1).toUpper());
+        wordValue(xml, u"w:sz", QString::number(qRound(s.size * 2)));
+        wordValue(xml, u"w:u", s.underline ? QStringLiteral("single") : QStringLiteral("none"));
+        xml.writeEndElement();
+        xml.writeEndElement();
+    }
+    return result;
+}
+
+bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QString& number,
+                    const NoteStyles::HeadingStyle& heading, const QMap<int, NoteStyles::StyleSettings>& styles)
 {
     const auto style = NoteStyles::styleOf(block);
-    const auto wordStyle = NoteStyles::wordStyleOf(block);
+    const auto wordStyle = exportedStyleId(block, styles);
     if (wordStyle.isEmpty()) {
         return false;
     }
@@ -505,7 +558,7 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         if (run.highlight) {
             wordValue(xml, u"w:color", QStringLiteral("245678"));
         }
-        if (style == Style::Heading &&
+        if (style == Style::Heading && !styles.contains(NoteStyles::styleIdOf(block)) &&
             (heading.font != NoteStyles::HeadingStyle{}.font || heading.size != NoteStyles::HeadingStyle{}.size)) {
             xml.writeEmptyElement(QStringLiteral("w:rFonts"));
             xml.writeAttribute(QStringLiteral("w:eastAsia"), heading.font);
@@ -605,9 +658,9 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error) const
 {
     const auto heading = NoteStyles::headingStyle(document);
     const NoteStyles::HeadingStyle defaultHeading;
-    if (document.blockCount() != package_->paragraphs.size() ||
+    if (!NoteStyles::documentStyles(document).isEmpty() || document.blockCount() != package_->paragraphs.size() ||
         heading.size != defaultHeading.size || heading.font != defaultHeading.font) {
-        error = message("原稿保存支持现有段落的文字和已识别的内置样式。结构修改可按模板导出新 DOCX。");
+        error = message("原稿保存支持现有段落的文字和已识别的内置样式。样式定义或结构有变化时，请另存为 LaTeX 或按模板导出新 DOCX。");
         return {};
     }
     QList<Replacement> changes;
@@ -705,33 +758,40 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     QXmlStreamWriter xml(&body);
     int listIndex = 0;
     const auto heading = NoteStyles::headingStyle(document);
+    const auto documentStyles = NoteStyles::documentStyles(document);
     bool previousWasList = false;
     QSet<QString> usedStyles;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        usedStyles.insert(NoteStyles::wordStyleOf(block));
+        usedStyles.insert(exportedStyleId(block, documentStyles));
         const bool isList = NoteStyles::styleOf(block) == Style::Checklist;
         if (isList && !previousWasList) {
             auto definition = numbering.mid(listStart, listEnd - listStart);
             definition.replace("w:numId=\"" + listId + "\"", "w:numId=\"" + QByteArray::number(1000 + ++listIndex) + "\"");
             newLists += definition;
         }
-        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading)) {
+        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading, documentStyles)) {
             error = message("有段落无法按 Word 模板导出。");
             return {};
         }
         previousWasList = isList;
     }
     numbering.insert(numberingEnd, newLists);
-    const auto styles = quickStyles(readPart(archive.get(), "word/styles.xml"), usedStyles);
-    if (styles.isEmpty()) {
+    auto styles = quickStyles(readPart(archive.get(), "word/styles.xml"), usedStyles);
+    const auto styleEnd = styles.lastIndexOf("</w:styles>");
+    if (styleEnd < 0) {
         error = message("无法读取内置 Word 样式表。");
         return {};
     }
-    auto bytes = writeZip(original, {
+    styles.insert(styleEnd, exportedStyles(documentStyles).toUtf8());
+    Parts parts{
         {QString(DocumentPart), (templateXml.left(start) + body + templateXml.sliced(end)).toUtf8()},
         {QStringLiteral("word/numbering.xml"), numbering},
         {QStringLiteral("word/styles.xml"), styles},
-    });
+    };
+    if (!documentStyles.isEmpty() && zip_name_locate(archive.get(), "word/stylesWithEffects.xml", 0) >= 0) {
+        parts.insert(QStringLiteral("word/stylesWithEffects.xml"), styles);
+    }
+    auto bytes = writeZip(original, parts);
     if (bytes.isEmpty()) {
         error = message("无法写入 DOCX 文件。");
     }

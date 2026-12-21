@@ -33,7 +33,8 @@ private:
     void exportPdf();
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name);
-    void editHeadingStyle();
+    void editStyle(int id);
+    QPushButton* createStyleCard(QWidget* parent, const QString& label, bool numbered = false);
     void editLatex();
     void applySelectedStyle(int id);
     void updateTitle();

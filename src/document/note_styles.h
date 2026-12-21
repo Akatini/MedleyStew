@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QColor>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QTextCursor>
 
@@ -30,6 +32,25 @@ struct Paragraph {
     QList<Run> runs;
     bool pageBreak = false;
     QString wordStyleId;
+    int styleId = -1;
+};
+
+struct StyleSettings {
+    QString name;
+    Style base = Style::Body;
+    QString chineseFont = QStringLiteral("SimSun");
+    QString latinFont = QStringLiteral("Times New Roman");
+    QColor color = Qt::black;
+    qreal size = 11;
+    qreal leading = 17;
+    qreal indent = 22;
+    qreal before = 0;
+    qreal after = 5;
+    Qt::Alignment alignment = Qt::AlignJustify;
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    bool operator==(const StyleSettings&) const = default;
 };
 
 struct HeadingStyle {
@@ -45,6 +66,13 @@ struct PageLayout {
 };
 
 Style styleOf(const QTextBlock& block);
+int styleIdOf(const QTextBlock& block);
+QMap<int, StyleSettings> documentStyles(const QTextDocument& document);
+StyleSettings styleSettings(const QTextDocument& document, int id);
+QTextCharFormat characterFormat(const StyleSettings& settings);
+QString styleLatex(int id, const StyleSettings& settings);
+void saveStyle(QTextDocument& document, int id, const StyleSettings& settings);
+void clearStyle(QTextCursor cursor, const QString& wordStyleId = {});
 QString wordStyle(Style style);
 QString builtInWordStyle(Style style);
 QString wordStyleOf(const QTextBlock& block);
@@ -58,8 +86,7 @@ bool hasPageBreak(const QTextBlock& block);
 void setPageBreak(QTextCursor cursor, bool enabled);
 QTextCursor insertPageBreak(QTextCursor cursor);
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
-void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {});
-void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
+void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {}, int styleId = -1);
 void loadPlainText(QTextDocument& document, const QString& text);
 bool loadExample(QTextDocument& document);
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines = nullptr);
