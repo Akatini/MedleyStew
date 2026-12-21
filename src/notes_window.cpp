@@ -2,6 +2,7 @@
 #include "note_styles.h"
 
 #include <QAction>
+#include <QButtonGroup>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -25,7 +26,6 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
-#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -74,6 +74,9 @@ NotesWindow::NotesWindow(QWidget* parent)
 {
     resize(1120, 760);
     setMinimumSize(560, 420);
+    QFont interfaceFont = font();
+    interfaceFont.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI")});
+    setFont(interfaceFont);
 
     auto* frame = new QWidget(this);
     auto* layout = new QVBoxLayout(frame);
@@ -93,12 +96,20 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* fileMenu = menus->addMenu(tr("文件"));
     auto* editMenu = menus->addMenu(tr("编辑"));
 
+    auto* stylesTab = new QPushButton(tr("样式"), header);
+    stylesTab->setObjectName("stylesTab");
+    stylesTab->setCheckable(true);
+    auto* sourceButton = new QPushButton(tr("LaTeX 源码"), header);
+    sourceButton->setObjectName("sourceButton");
+    connect(sourceButton, &QPushButton::clicked, this, &NotesWindow::editLatex);
     editStatus_ = new QLabel(header);
     editStatus_->setObjectName("editStatus");
     editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    headerLayout->addWidget(menus, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
     headerLayout->addWidget(editStatus_);
+    headerLayout->addWidget(sourceButton, 0, Qt::AlignVCenter);
     layout->addWidget(header);
 
     auto addCommand = [this](QMenu* menu, const QString& label, QKeySequence::StandardKey shortcut,
@@ -126,38 +137,65 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
 
     auto* formatting = new QWidget(frame);
-    formatting->setObjectName("formatting");
-    auto* tools = new QHBoxLayout(formatting);
-    tools->setContentsMargins(26, 7, 26, 7);
-    tools->setSpacing(8);
-    auto* styleLabel = new QLabel(tr("段落样式"), formatting);
-    styleSelector_ = new QComboBox(formatting);
-    styleSelector_->setObjectName("paragraphStyle");
-    styleLabel->setBuddy(styleSelector_);
-    styleSelector_->addItem(tr("正文"), static_cast<int>(Style::Body));
-    styleSelector_->addItem(tr("标题"), static_cast<int>(Style::Title));
-    styleSelector_->addItem(tr("副标题"), static_cast<int>(Style::Subtitle));
-    styleSelector_->addItem(tr("小标题"), static_cast<int>(Style::Heading));
-    styleSelector_->addItem(tr("落款"), static_cast<int>(Style::Note));
-    styleSelector_->addItem(tr("编号清单"), static_cast<int>(Style::Checklist));
-    styleSelector_->setMinimumWidth(112);
-    tools->addWidget(styleLabel);
-    tools->addWidget(styleSelector_);
+    formatting->setObjectName("styleGallery");
+    auto* panel = new QVBoxLayout(formatting);
+    panel->setContentsMargins(24, 10, 24, 8);
+    panel->setSpacing(6);
+    auto* gallery = new QHBoxLayout();
+    gallery->setSpacing(7);
+    panel->addLayout(gallery);
+    styleCards_ = new QButtonGroup(formatting);
+    styleCards_->setExclusive(false);
+    auto addStyleCard = [&](Style style, const QString& label) {
+        auto* card = new QPushButton(formatting);
+        card->setObjectName("styleCard");
+        card->setAccessibleName(label);
+        card->setCheckable(true);
+        card->setFixedHeight(64);
+        card->setMinimumWidth(70);
+        card->setMaximumWidth(112);
+        auto* content = new QVBoxLayout(card);
+        content->setContentsMargins(4, 3, 4, 4);
+        content->setSpacing(0);
+        auto* sample = new QLabel(style == Style::Checklist ? tr("1. 文") : tr("Aa 文"), card);
+        sample->setObjectName("styleSample");
+        sample->setAttribute(Qt::WA_TransparentForMouseEvents);
+        sample->setAlignment(Qt::AlignCenter);
+        const auto defaultFormat = NoteStyles::previewFormat(style, {});
+        sample->setFont(defaultFormat.font());
+        sample->setStyleSheet(QStringLiteral("color: %1").arg(defaultFormat.foreground().color().name()));
+        auto* name = new QLabel(label, card);
+        name->setObjectName("styleName");
+        name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        name->setAlignment(Qt::AlignCenter);
+        content->addWidget(sample, 1);
+        content->addWidget(name);
+        styleCards_->addButton(card, static_cast<int>(style));
+        gallery->addWidget(card, 1);
+    };
+    addStyleCard(Style::Body, tr("正文"));
+    addStyleCard(Style::Title, tr("标题"));
+    addStyleCard(Style::Subtitle, tr("副标题"));
+    addStyleCard(Style::Heading, tr("小标题"));
+    addStyleCard(Style::Note, tr("落款"));
+    addStyleCard(Style::Checklist, tr("编号清单"));
+    gallery->addStretch();
+    auto* settings = new QHBoxLayout();
     auto* headingSettings = new QPushButton(tr("编辑小标题样式"), formatting);
+    headingSettings->setObjectName("headingSettings");
     connect(headingSettings, &QPushButton::clicked, this, &NotesWindow::editHeadingStyle);
-    tools->addWidget(headingSettings);
-    tools->addStretch();
-    auto* sourceButton = new QPushButton(tr("LaTeX 源码"), formatting);
-    connect(sourceButton, &QPushButton::clicked, this, &NotesWindow::editLatex);
-    tools->addWidget(sourceButton);
+    settings->addWidget(headingSettings);
+    settings->addStretch();
+    panel->addLayout(settings);
     layout->addWidget(formatting);
-    connect(styleSelector_, &QComboBox::activated, this, [this](int index) {
+    formatting->hide();
+    connect(stylesTab, &QPushButton::toggled, formatting, &QWidget::setVisible);
+    connect(styleCards_, &QButtonGroup::idClicked, this, [this](int id) {
         auto cursor = editor_->textCursor();
-        const auto style = static_cast<Style>(styleSelector_->itemData(index).toInt());
-        NoteStyles::applyStyle(cursor, style);
+        NoteStyles::applyStyle(cursor, static_cast<Style>(id));
         editor_->setTextCursor(cursor);
         editor_->setFocus();
-        updateStyleSelector();
+        updateStyleGallery();
     });
 
     editor_->setObjectName("noteEditor");
@@ -188,11 +226,12 @@ NotesWindow::NotesWindow(QWidget* parent)
     footerLayout->addWidget(characterCount_);
     layout->addWidget(footer);
     connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateCount);
-    connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateStyleSelector);
-    connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleSelector);
+    connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateStyleGallery);
+    connect(editor_, &QTextEdit::selectionChanged, this, &NotesWindow::updateStyleGallery);
+    connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
 
     setStyleSheet(QStringLiteral(R"css(
-        QWidget { font-family: "Segoe UI", "Microsoft YaHei UI"; color: #253431; }
+        QWidget { color: #253431; }
         QWidget#header { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
         QLabel#editStatus { color: #506962; font-size: 12px; }
         QMenuBar#noteMenus { background: transparent; font-size: 13px; spacing: 4px; }
@@ -209,17 +248,23 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QWidget#formatting { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
-        QWidget#formatting QComboBox, QWidget#formatting QPushButton {
-            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
-            border-radius: 5px; padding: 4px 9px; min-height: 20px;
+        QPushButton#stylesTab, QPushButton#sourceButton, QPushButton#headingSettings {
+            background: transparent; border: 1px solid transparent;
+            border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QWidget#formatting QComboBox:hover, QWidget#formatting QPushButton:hover {
-            background: #eaf1ec; border-color: #819d8e;
+        QPushButton#stylesTab:hover, QPushButton#sourceButton:hover, QPushButton#headingSettings:hover {
+            background: #eaf1ec;
         }
-        QWidget#formatting QComboBox:focus, QWidget#formatting QPushButton:focus {
+        QPushButton#stylesTab:checked { background: #deece4; color: #244b3f; }
+        QPushButton#stylesTab:focus, QPushButton#sourceButton:focus, QPushButton#headingSettings:focus {
             border-color: #528475;
         }
+        QWidget#styleGallery { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QPushButton#styleCard { background: #ffffff; border: 1px solid #dbe4de; border-radius: 6px; }
+        QPushButton#styleCard:hover { background: #f0f6f2; border-color: #819d8e; }
+        QPushButton#styleCard:checked { background: #e5f1e9; border-color: #528475; }
+        QPushButton#styleCard:focus { border: 2px solid #528475; }
+        QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#writingArea { background: #fffefa; }
         QTextEdit#noteEditor {
             background: #fffefa; border: 0; color: #202a27;
@@ -436,7 +481,7 @@ void NotesWindow::finishLoad(const QString& path, const QString& name)
     editor_->document()->setModified(false);
     updateTitle();
     updateCount();
-    updateStyleSelector();
+    updateStyleGallery();
     editor_->setFocus();
 }
 
@@ -503,11 +548,28 @@ void NotesWindow::editLatex()
     dialog.exec();
 }
 
-void NotesWindow::updateStyleSelector()
+void NotesWindow::updateStyleGallery()
 {
-    const QSignalBlocker blockSignals(styleSelector_);
-    styleSelector_->setCurrentIndex(styleSelector_->findData(
-        static_cast<int>(NoteStyles::styleOf(editor_->textCursor().block()))));
+    const auto cursor = editor_->textCursor();
+    auto block = editor_->document()->findBlock(cursor.selectionStart());
+    const auto style = NoteStyles::styleOf(block);
+    bool mixed = false;
+    if (cursor.hasSelection()) {
+        for (block = block.next(); block.isValid() && block.position() < cursor.selectionEnd(); block = block.next()) {
+            if (NoteStyles::styleOf(block) != style) {
+                mixed = true;
+                break;
+            }
+        }
+    }
+    for (auto* card : styleCards_->buttons()) {
+        card->setChecked(!mixed && styleCards_->id(card) == static_cast<int>(style));
+    }
+    auto* headingCard = styleCards_->button(static_cast<int>(Style::Heading));
+    auto* sample = headingCard->findChild<QLabel*>("styleSample");
+    auto font = NoteStyles::previewFormat(Style::Heading, NoteStyles::headingStyle(*editor_->document())).font();
+    font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
+    sample->setFont(font);
 }
 
 void NotesWindow::updateTitle()

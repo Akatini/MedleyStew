@@ -359,6 +359,11 @@ HeadingStyle headingStyle(const QTextDocument& document)
     return {};
 }
 
+QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
+{
+    return regularFormat(style, heading);
+}
+
 void applyStyle(QTextCursor cursor, Style style)
 {
     const auto heading = headingStyle(*cursor.document());

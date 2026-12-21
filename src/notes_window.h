@@ -3,8 +3,8 @@
 #include <QMainWindow>
 #include <QString>
 
+class QButtonGroup;
 class QCloseEvent;
-class QComboBox;
 class QLabel;
 class QTextEdit;
 
@@ -27,10 +27,10 @@ private:
     void editLatex();
     void updateTitle();
     void updateCount();
-    void updateStyleSelector();
+    void updateStyleGallery();
 
     QTextEdit* editor_;
-    QComboBox* styleSelector_ = nullptr;
+    QButtonGroup* styleCards_ = nullptr;
     QLabel* editStatus_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QString path_;

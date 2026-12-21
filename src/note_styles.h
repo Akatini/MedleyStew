@@ -6,6 +6,7 @@
 #include <optional>
 
 class QTextBlock;
+class QTextCharFormat;
 class QTextDocument;
 
 namespace NoteStyles {
@@ -19,6 +20,7 @@ struct HeadingStyle {
 
 Style styleOf(const QTextBlock& block);
 HeadingStyle headingStyle(const QTextDocument& document);
+QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
 void applyStyle(QTextCursor cursor, Style style);
 void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
 void loadPlainText(QTextDocument& document, const QString& text);
