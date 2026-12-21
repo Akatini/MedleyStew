@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/view_zoom.h"
 #include "latex/latex_compiler.h"
 
 #include <QList>
@@ -38,6 +39,10 @@ public:
     void noteChanged();
     void noteSaved();
     void reset();
+
+signals:
+    void editorZoomRequested(int steps);
+    void editorPanRequested(int pixels);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -92,4 +97,5 @@ private:
     int appliedSourceZoom_ = 0;
     int wheelTurnDelta_ = 0;
     QPoint editorOffset_;
+    ViewZoom::WheelInput wheelInput_;
 };

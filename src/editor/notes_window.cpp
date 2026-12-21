@@ -264,6 +264,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
     reviewPane_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     connect(paperView_, &PaperView::paperViewportChanged, reviewPane_, &ReviewPane::setEditorViewport);
+    connect(reviewPane_, &ReviewPane::editorZoomRequested, paperView_, &PaperView::changeZoom);
+    connect(reviewPane_, &ReviewPane::editorPanRequested, paperView_, &PaperView::panHorizontally);
     connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
         const bool source = sourceReview->isChecked();
         reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);

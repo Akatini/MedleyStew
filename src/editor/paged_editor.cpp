@@ -1,5 +1,4 @@
 #include "paged_editor.h"
-#include "view_zoom.h"
 
 #include "document/note_styles.h"
 
@@ -211,6 +210,32 @@ PaperView::PaperView(PagedEditor* editor, QWidget* parent)
     setTransformationAnchor(QGraphicsView::NoAnchor);
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, &PaperView::reportViewport);
     connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &PaperView::reportViewport);
+    viewport()->installEventFilter(this);
+    horizontalScrollBar()->installEventFilter(this);
+    editor_->viewport()->installEventFilter(this);
+    editor_->verticalScrollBar()->installEventFilter(this);
+}
+
+bool PaperView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Wheel) {
+        const auto motion = wheelInput_.motion(*static_cast<QWheelEvent*>(event));
+        if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {
+            changeZoom(motion.amount);
+            return true;
+        }
+        if (motion.kind == ViewZoom::WheelMotion::Kind::Pan) {
+            panHorizontally(motion.amount);
+            return true;
+        }
+    }
+    return QGraphicsView::eventFilter(watched, event);
+}
+
+void PaperView::panHorizontally(int pixels)
+{
+    auto* scroll = horizontalScrollBar();
+    scroll->setValue(scroll->value() + pixels);
 }
 
 void PaperView::resizeEvent(QResizeEvent* event)

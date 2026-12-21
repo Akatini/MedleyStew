@@ -1,5 +1,7 @@
 #pragma once
 
+#include "view_zoom.h"
+
 #include <QGraphicsView>
 #include <QTextEdit>
 
@@ -37,11 +39,13 @@ class PaperView final : public QGraphicsView
 public:
     explicit PaperView(PagedEditor* editor, QWidget* parent = nullptr);
     void changeZoom(int steps);
+    void panHorizontally(int pixels);
 
 signals:
     void paperViewportChanged(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
@@ -52,4 +56,5 @@ private:
     qreal fitScale_ = 1.0;
     int zoomSteps_ = 0;
     bool fitting_ = false;
+    ViewZoom::WheelInput wheelInput_;
 };

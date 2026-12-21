@@ -1,7 +1,6 @@
 #include "review_pane.h"
 
 #include "document/note_styles.h"
-#include "editor/view_zoom.h"
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFontDatabase>
@@ -58,8 +57,10 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     sourceFont.setFamilies({QStringLiteral("Consolas"), QStringLiteral("Monospace")});
     sourceFont.setPixelSize(SourceFontPixels);
     sourceView_->setFont(sourceFont);
-    sourceView_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    sourceView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sourceView_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    sourceView_->viewport()->installEventFilter(this);
+    sourceView_->horizontalScrollBar()->installEventFilter(this);
+    sourceView_->verticalScrollBar()->installEventFilter(this);
     sourceView_->document()->setDocumentMargin(20);
     pages_->addWidget(sourceView_);
 
@@ -77,6 +78,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     pdfView_->setPageMode(QPdfView::PageMode::SinglePage);
     updateZoomMode();
     pdfView_->viewport()->installEventFilter(this);
+    pdfView_->horizontalScrollBar()->installEventFilter(this);
     pdfView_->verticalScrollBar()->installEventFilter(this);
     connect(pdfView_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
         if (pageMode_ == PageMode::Continuous) {
@@ -563,12 +565,34 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
     if (watched == pdfView_->viewport() && event->type() == QEvent::Resize && comparing_ && scrollSync_) {
         QTimer::singleShot(0, this, &ReviewPane::syncPreviewPosition);
     }
-    if (!shownPdf_ || event->type() != QEvent::Wheel
-        || (watched != pdfView_->viewport() && watched != pdfView_->verticalScrollBar())) {
+    if (event->type() != QEvent::Wheel) {
         return QWidget::eventFilter(watched, event);
     }
 
     const auto* wheel = static_cast<QWheelEvent*>(event);
+    const auto motion = wheelInput_.motion(*wheel);
+    const bool linked = comparing_ && scrollSync_;
+    if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {
+        if (linked) {
+            emit editorZoomRequested(motion.amount);
+        } else {
+            changeZoom(motion.amount);
+        }
+        return true;
+    }
+    if (motion.kind == ViewZoom::WheelMotion::Kind::Pan) {
+        if (linked && view_ == View::Pdf) {
+            emit editorPanRequested(motion.amount);
+        } else {
+            auto* scroll = view_ == View::Source ? sourceView_->horizontalScrollBar() : pdfView_->horizontalScrollBar();
+            scroll->setValue(scroll->value() + motion.amount);
+        }
+        return true;
+    }
+    if (!shownPdf_ || (watched != pdfView_->viewport() && watched != pdfView_->verticalScrollBar())) {
+        return QWidget::eventFilter(watched, event);
+    }
+
     const auto movement = wheel->pixelDelta().isNull() ? wheel->angleDelta() : wheel->pixelDelta();
     if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd) {
         wheelTurnDelta_ = 0;
