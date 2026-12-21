@@ -1,4 +1,5 @@
 #include "note_styles.h"
+#include "document_break.h"
 
 #include <QColor>
 #include <QFile>
@@ -366,7 +367,7 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
             cursor.setBlockFormat(format);
         }
         if (paragraph.pageBreak) {
-            setPageBreak(cursor, true);
+            PageBreak::instance().setBefore(cursor, true);
         }
     }
     if (paragraphs.isEmpty()) {
@@ -481,7 +482,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
         if (line.isEmpty() || line.startsWith(u'%')) {
             continue;
         }
-        if (line == u"\\newpage" && !pendingBreak && !paragraphs.isEmpty()) {
+        if (line == PageBreak::instance().latexCommand() && !pendingBreak && !paragraphs.isEmpty()) {
             pendingBreak = true;
             continue;
         }
@@ -707,45 +708,15 @@ PageLayout pageLayout()
     return layout;
 }
 
-bool hasPageBreak(const QTextBlock& block)
+void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
 {
-    return block.blockFormat().pageBreakPolicy().testFlag(QTextFormat::PageBreak_AlwaysBefore);
-}
-
-void setPageBreak(QTextCursor cursor, bool enabled)
-{
-    cursor.clearSelection();
-    auto format = cursor.blockFormat();
-    auto policy = format.pageBreakPolicy();
-    if (policy.testFlag(QTextFormat::PageBreak_AlwaysBefore) != enabled) {
-        policy.setFlag(QTextFormat::PageBreak_AlwaysBefore, enabled);
-        format.setPageBreakPolicy(policy);
-        const auto style = styleOf(cursor.block());
-        const auto styles = documentStyles(*cursor.document());
-        const auto settings = styles.constFind(styleIdOf(cursor.block()));
-        const auto text = settings == styles.cend() ? regularFormat(style, headingStyle(*cursor.document())) : characterFormat(settings.value());
-        setParagraphTopMargin(format, settings == styles.cend() ? definition(style).spaceBefore : settings->before,
-            settings == styles.cend() ? paragraphLineHeight(style, text) : settings->leading * 4.0 / 3.0, text);
-        cursor.setBlockFormat(format);
-    }
-}
-
-QTextCursor insertPageBreak(QTextCursor cursor)
-{
-    cursor.setPosition(cursor.selectionStart());
-    cursor.beginEditBlock();
-    const bool createsBlankParagraph = cursor.atBlockStart()
-        && (cursor.atStart() || hasPageBreak(cursor.block()));
-    const auto previous = cursor.block();
-    if (!cursor.atBlockStart() || createsBlankParagraph) {
-        cursor.insertBlock();
-    }
-    if (createsBlankParagraph) {
-        applyStyle(QTextCursor(previous), Style::Body);
-    }
-    setPageBreak(cursor, true);
-    cursor.endEditBlock();
-    return cursor;
+    const auto style = styleOf(block);
+    const auto styles = documentStyles(*block.document());
+    const auto settings = styles.constFind(styleIdOf(block));
+    const auto text = settings == styles.cend() ? regularFormat(style, headingStyle(*block.document()))
+                                               : characterFormat(settings.value());
+    setParagraphTopMargin(format, settings == styles.cend() ? definition(style).spaceBefore : settings->before,
+        settings == styles.cend() ? paragraphLineHeight(style, text) : settings->leading * 4.0 / 3.0, text);
 }
 
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
@@ -869,9 +840,12 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             inList = false;
             ++line;
         }
-        if (hasPageBreak(block)) {
-            result += QStringLiteral("\\newpage\n");
-            ++line;
+        for (const auto* type : DocumentBreak::available()) {
+            if (type->isBefore(block)) {
+                result += type->latexCommand();
+                result += u'\n';
+                ++line;
+            }
         }
         if (style == Style::Checklist && !inList) {
             result += listBoundary(QLatin1StringView("\\begin")) + u'\n';

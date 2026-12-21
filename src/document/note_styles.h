@@ -9,6 +9,7 @@
 #include <optional>
 
 class QTextBlock;
+class QTextBlockFormat;
 class QTextCharFormat;
 class QTextDocument;
 
@@ -82,9 +83,7 @@ QList<Run> runsOf(const QTextBlock& block);
 void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs);
 HeadingStyle headingStyle(const QTextDocument& document);
 PageLayout pageLayout();
-bool hasPageBreak(const QTextBlock& block);
-void setPageBreak(QTextCursor cursor, bool enabled);
-QTextCursor insertPageBreak(QTextCursor cursor);
+void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format);
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
 void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {}, int styleId = -1);
 void loadPlainText(QTextDocument& document, const QString& text);

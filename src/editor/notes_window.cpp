@@ -2,6 +2,7 @@
 
 #include "latex_source_editor.h"
 #include "paged_editor.h"
+#include "document/document_break.h"
 #include "document/note_styles.h"
 #include "document/word_note.h"
 #include "style_dialog.h"
@@ -10,6 +11,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -157,7 +159,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     redo->setEnabled(false);
     editMenu->addSeparator();
     auto* removeBreak = editMenu->addAction(tr("移除段前分页符"), this, [this] {
-        NoteStyles::setPageBreak(editor_->textCursor(), false);
+        PageBreak::instance().setBefore(editor_->textCursor(), false);
         editor_->setFocus();
     });
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
@@ -169,14 +171,18 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* breaksButton = new QPushButton(tr("分隔符"), layoutTools);
     breaksButton->setObjectName("layoutBreaks");
     auto* breaksMenu = new QMenu(breaksButton);
-    auto* insertBreak = breaksMenu->addAction(tr("分页符"), this, [this] {
-        editor_->setTextCursor(NoteStyles::insertPageBreak(editor_->textCursor()));
-        editor_->setFocus();
-        editor_->ensureCursorVisible();
-    });
-    insertBreak->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
-    insertBreak->setShortcutVisibleInContextMenu(true);
-    addAction(insertBreak);
+    auto* insertBreaks = new QActionGroup(breaksMenu);
+    for (const auto* type : DocumentBreak::available()) {
+        auto* action = breaksMenu->addAction(type->label(), this, [this, type] {
+            editor_->setTextCursor(type->insert(editor_->textCursor()));
+            editor_->setFocus();
+            editor_->ensureCursorVisible();
+        });
+        action->setShortcuts(type->shortcuts());
+        action->setShortcutVisibleInContextMenu(true);
+        insertBreaks->addAction(action);
+        addAction(action);
+    }
     breaksButton->setMenu(breaksMenu);
     layoutRow->addWidget(breaksButton);
     layoutRow->addStretch();
@@ -401,15 +407,15 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewPane_->hide();
     reviewTools->hide();
 
-    const auto updateCommands = [this, editorStack, undo, redo, breaksButton, insertBreak, removeBreak] {
+    const auto updateCommands = [this, editorStack, undo, redo, breaksButton, insertBreaks, removeBreak] {
         const bool canEdit = !editorStack->isHidden();
         const bool canEditPage = canEdit && !sourceMode_;
         const auto* document = sourceMode_ ? sourceEditor_->document() : editor_->document();
         undo->setEnabled(canEdit && document->isUndoAvailable());
         redo->setEnabled(canEdit && document->isRedoAvailable());
         breaksButton->setEnabled(canEditPage);
-        insertBreak->setEnabled(canEditPage);
-        removeBreak->setEnabled(canEditPage && NoteStyles::hasPageBreak(editor_->textCursor().block()));
+        insertBreaks->setEnabled(canEditPage);
+        removeBreak->setEnabled(canEditPage && PageBreak::instance().isBefore(editor_->textCursor().block()));
     };
     connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);

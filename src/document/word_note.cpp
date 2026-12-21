@@ -1,4 +1,5 @@
 #include "word_note.h"
+#include "document_break.h"
 
 #include "note_styles.h"
 
@@ -536,7 +537,7 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     xml.writeStartElement(QStringLiteral("w:p"));
     xml.writeStartElement(QStringLiteral("w:pPr"));
     wordValue(xml, u"w:pStyle", wordStyle);
-    if (NoteStyles::hasPageBreak(block)) {
+    if (PageBreak::instance().isBefore(block)) {
         xml.writeEmptyElement(QStringLiteral("w:pageBreakBefore"));
     }
     if (style == Style::Checklist) {
@@ -730,7 +731,7 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error) const
         }
         if (block.blockFormat().intProperty(SourceParagraph) != block.blockNumber() + 1 ||
             !validStyle ||
-            NoteStyles::hasPageBreak(block) != original.paragraph.pageBreak ||
+            PageBreak::instance().isBefore(block) != original.paragraph.pageBreak ||
             !compareParagraph(block, original, changes)) {
             error = QObject::tr("第 %1 段的修改超出了原稿往返范围。请另存为 LaTeX，或按模板导出新 DOCX。")
                 .arg(block.blockNumber() + 1);

@@ -1,5 +1,6 @@
 #include "paged_editor.h"
 
+#include "document/document_break.h"
 #include "document/note_styles.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -186,15 +187,16 @@ void PagedEditor::paintEvent(QPaintEvent* event)
 void PagedEditor::keyPressEvent(QKeyEvent* event)
 {
     auto cursor = textCursor();
-    const bool pageBreak = NoteStyles::hasPageBreak(cursor.block());
+    const auto& pageBreak = PageBreak::instance();
+    const bool beginsPage = pageBreak.isBefore(cursor.block());
     if (event->modifiers() == Qt::NoModifier && !cursor.hasSelection()) {
-        if (event->key() == Qt::Key_Backspace && cursor.atBlockStart() && pageBreak) {
-            NoteStyles::setPageBreak(cursor, false);
+        if (event->key() == Qt::Key_Backspace && cursor.atBlockStart() && beginsPage) {
+            pageBreak.setBefore(cursor, false);
             return;
         }
         if (event->key() == Qt::Key_Delete && cursor.atBlockEnd()
-            && NoteStyles::hasPageBreak(cursor.block().next())) {
-            NoteStyles::setPageBreak(QTextCursor(cursor.block().next()), false);
+            && pageBreak.isBefore(cursor.block().next())) {
+            pageBreak.setBefore(QTextCursor(cursor.block().next()), false);
             return;
         }
     }
@@ -203,7 +205,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     const bool enter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
                        && !event->modifiers().testFlag(Qt::ShiftModifier);
     const bool bodyOnEnter = style != NoteStyles::Style::Body && style != NoteStyles::Style::Checklist;
-    if (!enter || (!pageBreak && !bodyOnEnter)) {
+    if (!enter || (!beginsPage && !bodyOnEnter)) {
         QTextEdit::keyPressEvent(event);
         return;
     }
@@ -213,7 +215,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     QTextEdit::keyPressEvent(event);
     auto next = textCursor();
     if (next.blockNumber() != previousBlock && next.atBlockStart()) {
-        NoteStyles::setPageBreak(next, false);
+        pageBreak.setBefore(next, false);
         if (bodyOnEnter) {
             NoteStyles::applyStyle(next, NoteStyles::Style::Body);
         }
@@ -236,7 +238,7 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
     cursor.insertText(source->text());
     const auto last = cursor.block();
     for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
-        NoteStyles::setPageBreak(QTextCursor(block), false);
+        PageBreak::instance().setBefore(QTextCursor(block), false);
     }
     cursor.endEditBlock();
     setTextCursor(cursor);

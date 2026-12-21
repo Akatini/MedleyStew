@@ -8,6 +8,8 @@ qt_standard_project_setup()
 
 qt_add_executable(MedleyStew WIN32
     src/app/main.cpp
+    src/document/document_break.cpp
+    src/document/document_break.h
     src/document/note_styles.cpp
     src/document/note_styles.h
     src/document/word_note.cpp
