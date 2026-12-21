@@ -23,6 +23,7 @@ public:
     void setBreakMarkersVisible(bool visible);
 
 protected:
+    bool viewportEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
@@ -32,6 +33,8 @@ private:
     void applyPageSize();
     void extendPageScrollRange();
     void revealCursorPage();
+    QTextBlock firstBlockNear(int documentY) const;
+    QPointF mousePositionOnPage(const QPointF& position) const;
     void paintBreakMarkers(QPainter& painter, int scrollOffset) const;
     int paperWidth_;
     int paperHeight_;

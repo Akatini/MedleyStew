@@ -9,12 +9,15 @@
 #include <QGraphicsScene>
 #include <QKeyEvent>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
 #include <QStringList>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
+
+#include <algorithm>
 
 namespace {
 
@@ -156,6 +159,80 @@ void PagedEditor::extendPageScrollRange()
     scroll->setEnabled(maximum > start);
 }
 
+QTextBlock PagedEditor::firstBlockNear(int documentY) const
+{
+    const int position = document()->documentLayout()->hitTest(QPointF(margin_, documentY), Qt::FuzzyHit);
+    const auto block = document()->findBlock(position);
+    if (!block.isValid()) {
+        return document()->begin();
+    }
+    return block.previous().isValid() ? block.previous() : block;
+}
+
+QPointF PagedEditor::mousePositionOnPage(const QPointF& position) const
+{
+    if (!QRectF(viewport()->rect()).contains(position)) {
+        return position;
+    }
+    const int offset = verticalScrollBar()->value();
+    const qreal documentY = offset + position.y();
+    const int stride = pageStride();
+    const int pageTop = int(documentY) / stride * stride;
+    const int paperTop = pageTop + HalfGap;
+    const int paperBottom = paperTop + paperHeight_;
+    if (documentY < paperTop || documentY >= paperBottom) {
+        return position;
+    }
+
+    auto* layout = document()->documentLayout();
+    for (auto block = firstBlockNear(paperTop); block.isValid(); block = block.next()) {
+        if (layout->blockBoundingRect(block).top() >= paperBottom) {
+            break;
+        }
+        const auto next = block.next();
+        if (!std::ranges::any_of(DocumentBreak::available(), [&next](const DocumentBreak* type) {
+            return type->isBefore(next);
+        })) {
+            continue;
+        }
+
+        QTextCursor end(block);
+        end.movePosition(QTextCursor::EndOfBlock);
+        const QRect caret = cursorRect(end);
+        const int caretY = offset + caret.center().y();
+        const bool pastEnd = block.textDirection() == Qt::RightToLeft
+            ? position.x() <= caret.left() : position.x() >= caret.right();
+        if (caretY >= paperTop && caretY < paperBottom
+            && (position.y() > caret.bottom() || (position.y() >= caret.top() && pastEnd))) {
+            return caret.center();
+        }
+    }
+    return position;
+}
+
+bool PagedEditor::viewportEvent(QEvent* event)
+{
+    const auto type = event->type();
+    if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+        || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton || mouse->buttons().testFlag(Qt::LeftButton)) {
+            const auto position = mousePositionOnPage(mouse->position());
+            if (position != mouse->position()) {
+                // Keep Qt's normal click and drag selection with the corrected text position.
+                QMouseEvent adjusted(type, position, mouse->scenePosition(), mouse->globalPosition(),
+                    mouse->button(), mouse->buttons(), mouse->modifiers(), mouse->source(), mouse->pointingDevice());
+                adjusted.setTimestamp(mouse->timestamp());
+                adjusted.setAccepted(mouse->isAccepted());
+                const bool handled = QTextEdit::viewportEvent(&adjusted);
+                mouse->setAccepted(adjusted.isAccepted());
+                return handled;
+            }
+        }
+    }
+    return QTextEdit::viewportEvent(event);
+}
+
 void PagedEditor::resizeEvent(QResizeEvent* event)
 {
     QTextEdit::resizeEvent(event);
@@ -205,13 +282,7 @@ void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
     const qreal height = metrics.height() + 2;
     const int rightEdge = qMin(viewport()->width(), paperWidth_);
     auto* layout = document()->documentLayout();
-    const int firstPosition = layout->hitTest(QPointF(margin_, scrollOffset), Qt::FuzzyHit);
-    auto block = document()->findBlock(firstPosition);
-    if (!block.isValid()) {
-        block = document()->begin();
-    } else if (block.previous().isValid()) {
-        block = block.previous();
-    }
+    auto block = firstBlockNear(scrollOffset);
 
     const auto paintMarker = [&](const QTextBlock& following, const QTextBlock& anchor, bool atStart) {
         QStringList labels;
