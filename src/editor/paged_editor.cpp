@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
+#include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
@@ -32,6 +33,64 @@ constexpr int BreakMarkerGap = 5;
 const QColor PaperSurround("#e4ebe6");
 const QColor PaperEdge("#cdd9d1");
 
+bool usesEastAsianFont(char32_t character)
+{
+    switch (QChar::script(character)) {
+    case QChar::Script_Han:
+    case QChar::Script_Bopomofo:
+    case QChar::Script_Hiragana:
+    case QChar::Script_Katakana:
+    case QChar::Script_Hangul:
+        return true;
+    default:
+        return (character >= 0x3000 && character <= 0x303f)
+            || (character >= 0xfe30 && character <= 0xfe4f)
+            || (character >= 0xff01 && character <= 0xffef);
+    }
+}
+
+class PageFontHighlighter final : public QSyntaxHighlighter
+{
+public:
+    using QSyntaxHighlighter::QSyntaxHighlighter;
+
+protected:
+    void highlightBlock(const QString& text) override
+    {
+        const auto block = currentBlock();
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto families = fragment.charFormat().fontFamilies().toStringList();
+            if (families.size() < 2 || families[0] == families[1]) {
+                continue;
+            }
+
+            // Give CJK glyphs their own family without changing the underlying document or undo history.
+            QTextCharFormat eastAsian;
+            eastAsian.setFontFamilies({families[1]});
+            const int end = fragment.position() - block.position() + fragment.length();
+            int runStart = -1;
+            for (int offset = fragment.position() - block.position(); offset < end;) {
+                const QChar first = text.at(offset);
+                const bool pair = first.isHighSurrogate() && offset + 1 < end && text.at(offset + 1).isLowSurrogate();
+                const char32_t character = pair ? QChar::surrogateToUcs4(first, text.at(offset + 1)) : first.unicode();
+                if (usesEastAsianFont(character)) {
+                    if (runStart < 0) {
+                        runStart = offset;
+                    }
+                } else if (runStart >= 0) {
+                    setFormat(runStart, offset - runStart, eastAsian);
+                    runStart = -1;
+                }
+                offset += pair ? 2 : 1;
+            }
+            if (runStart >= 0) {
+                setFormat(runStart, end - runStart, eastAsian);
+            }
+        }
+    }
+};
+
 }
 
 PagedEditor::PagedEditor()
@@ -48,6 +107,7 @@ PagedEditor::PagedEditor()
     setLineWrapMode(QTextEdit::FixedPixelWidth);
     setLineWrapColumnOrWidth(paperWidth_);
     document()->setUseDesignMetrics(true);
+    new PageFontHighlighter(document());
     setStyleSheet(QStringLiteral(R"css(
         QTextEdit {
             background: #fffefa; color: #202a27;
