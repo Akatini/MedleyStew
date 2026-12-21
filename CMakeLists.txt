@@ -13,6 +13,7 @@ qt_add_executable(MedleyStew WIN32
     src/document/word_note.h
     src/editor/notes_window.cpp
     src/editor/notes_window.h
+    src/editor/page_navigation.h
     src/editor/paged_editor.cpp
     src/editor/paged_editor.h
     src/editor/view_zoom.h

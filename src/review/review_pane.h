@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/page_navigation.h"
 #include "editor/view_zoom.h"
 #include "latex/latex_compiler.h"
 
@@ -23,7 +24,6 @@ class ReviewPane final : public QWidget
 
 public:
     enum class View { Source, Pdf };
-    enum class PageMode { SinglePage, Continuous };
 
     explicit ReviewPane(const QTextDocument& document, QWidget* parent = nullptr);
     ~ReviewPane() override;
@@ -33,6 +33,7 @@ public:
     void setView(View view);
     void setPageMode(PageMode mode);
     void setComparing(bool comparing);
+    void setEditorPageInfo(int page, int count);
     void setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps);
     void setScrollSync(bool enabled);
     void changeZoom(int steps);
@@ -43,6 +44,7 @@ public:
 signals:
     void editorZoomRequested(int steps);
     void editorPanRequested(int pixels);
+    void editorPageRequested(int page, bool startAtBottom);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -60,6 +62,8 @@ private:
     QSize pdfPageSize(int page) const;
     int pdfPageTop(int page) const;
     int currentPage() const;
+    bool controlsEditorPage() const;
+    int navigationPage() const;
     void showPage(int page, bool startAtBottom = false);
     void updateZoomMode();
     void updateSourceZoom();
@@ -83,11 +87,11 @@ private:
     QByteArray desiredSource_;
     QByteArray compilingSource_;
     QByteArray displayedSource_;
-    View view_ = View::Source;
-    PageMode pageMode_ = PageMode::SinglePage;
+    View view_ = View::Pdf;
+    PageMode pageMode_ = PageMode::Continuous;
     bool active_ = false;
     bool comparing_ = false;
-    bool scrollSync_ = false;
+    bool scrollSync_ = true;
     qreal editorFitScale_ = 1.0;
     qreal editorPaperScale_ = 1.0;
     int editorVisibleHeight_ = 0;
@@ -96,6 +100,8 @@ private:
     int sourceZoomSteps_ = 0;
     int appliedSourceZoom_ = 0;
     int wheelTurnDelta_ = 0;
+    int editorPage_ = 0;
+    int editorPageCount_ = 1;
     QPoint editorOffset_;
     ViewZoom::WheelInput wheelInput_;
 };

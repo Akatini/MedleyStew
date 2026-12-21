@@ -50,6 +50,7 @@ PagedEditor::PagedEditor()
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
     )css"));
     connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, &PagedEditor::extendPageScrollRange);
+    connect(this, &QTextEdit::cursorPositionChanged, this, &PagedEditor::revealCursorPage);
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &PagedEditor::extendPageScrollRange, Qt::QueuedConnection);
     resetPageLayout();
@@ -67,8 +68,49 @@ int PagedEditor::pageStride() const
 
 int PagedEditor::visiblePage() const
 {
+    if (pageMode_ == PageMode::SinglePage) {
+        return page_ + 1;
+    }
     const int y = verticalScrollBar()->value() + viewport()->height() * 2 / 5;
     return qBound(1, y / pageStride() + 1, qMax(1, document()->pageCount()));
+}
+
+void PagedEditor::setPageMode(PageMode mode)
+{
+    if (mode != pageMode_) {
+        page_ = visiblePage() - 1;
+        pageMode_ = mode;
+        extendPageScrollRange();
+        if (mode == PageMode::SinglePage) {
+            verticalScrollBar()->setValue(verticalScrollBar()->minimum());
+        }
+    }
+}
+
+void PagedEditor::showPage(int page, bool startAtBottom)
+{
+    if (page < 0 || page >= document()->pageCount()) {
+        return;
+    }
+    page_ = page;
+    extendPageScrollRange();
+    auto* scroll = verticalScrollBar();
+    const int position = page * pageStride();
+    scroll->setValue(startAtBottom ? position + qMax(0, pageStride() - viewport()->height()) : position);
+}
+
+void PagedEditor::revealCursorPage()
+{
+    if (pageMode_ != PageMode::SinglePage) {
+        return;
+    }
+    const QRect cursor = cursorRect();
+    const int y = cursor.top() + verticalScrollBar()->value();
+    const int page = qBound(0, y / pageStride(), qMax(0, document()->pageCount() - 1));
+    if (page != page_) {
+        showPage(page);
+        ensureCursorVisible();
+    }
 }
 
 void PagedEditor::resetPageLayout()
@@ -101,11 +143,15 @@ void PagedEditor::applyPageSize()
 void PagedEditor::extendPageScrollRange()
 {
     // The text layout can end at the last paragraph. Keep the blank paper below it scrollable.
-    const auto end = qMax(1, document()->pageCount()) * pageStride();
+    const int count = qMax(1, document()->pageCount());
+    page_ = qMin(page_, count - 1);
+    const bool single = pageMode_ == PageMode::SinglePage;
+    const int start = single ? page_ * pageStride() : 0;
+    const int end = (single ? page_ + 1 : count) * pageStride();
     auto* scroll = verticalScrollBar();
-    const int maximum = qMax(0, end - viewport()->height());
-    scroll->setMaximum(maximum);
-    scroll->setEnabled(maximum > 0);
+    const int maximum = qMax(start, end - viewport()->height());
+    scroll->setRange(start, maximum);
+    scroll->setEnabled(maximum > start);
 }
 
 void PagedEditor::resizeEvent(QResizeEvent* event)
@@ -228,8 +274,33 @@ bool PaperView::eventFilter(QObject* watched, QEvent* event)
             panHorizontally(motion.amount);
             return true;
         }
+        if (pageMode_ == PageMode::SinglePage) {
+            const auto turn = wheelPageTurn(*static_cast<QWheelEvent*>(event), *editor_->verticalScrollBar(), wheelTurnDelta_);
+            if (turn) {
+                if (*turn != 0) {
+                    showPage(editor_->visiblePage() - 1 + *turn, *turn < 0);
+                }
+                return true;
+            }
+        }
     }
     return QGraphicsView::eventFilter(watched, event);
+}
+
+void PaperView::setPageMode(PageMode mode)
+{
+    if (mode != pageMode_) {
+        pageMode_ = mode;
+        wheelTurnDelta_ = 0;
+        editor_->setPageMode(mode);
+        fitPaper();
+    }
+}
+
+void PaperView::showPage(int page, bool startAtBottom)
+{
+    wheelTurnDelta_ = 0;
+    editor_->showPage(page, startAtBottom);
 }
 
 void PaperView::panHorizontally(int pixels)
@@ -271,7 +342,10 @@ void PaperView::fitPaper(bool keepPosition)
     const qreal scale = fitScale_ * ViewZoom::factor(zoomSteps_);
     setTransform(QTransform::fromScale(scale, scale));
     // A zoomed page still uses the same text layout. Resize only the visible slice of it.
-    const int visibleHeight = zoomSteps_ == 0 ? height : qMax(1, qFloor(viewport()->height() / scale));
+    int visibleHeight = zoomSteps_ == 0 ? height : qMax(1, qFloor(viewport()->height() / scale));
+    if (pageMode_ == PageMode::SinglePage) {
+        visibleHeight = qMin(visibleHeight, height);
+    }
     editor_->resize(width, visibleHeight);
     setSceneRect(proxy_->boundingRect());
     if (keepPosition) {

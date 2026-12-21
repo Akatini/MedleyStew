@@ -20,6 +20,7 @@
 #include <QStackedLayout>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFrame>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -75,7 +76,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     auto pdfPalette = pdfView_->palette();
     pdfPalette.setColor(QPalette::Dark, QColor("#eaf0ec"));
     pdfView_->setPalette(pdfPalette);
-    pdfView_->setPageMode(QPdfView::PageMode::SinglePage);
+    pdfView_->setPageMode(QPdfView::PageMode::MultiPage);
     updateZoomMode();
     pdfView_->viewport()->installEventFilter(this);
     pdfView_->horizontalScrollBar()->installEventFilter(this);
@@ -97,7 +98,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     previousPage_->setObjectName("reviewPreviousPage");
     nextPage_->setObjectName("reviewNextPage");
     pageNumber_->setObjectName("reviewPageNumber");
-    pageNumber_->setAccessibleName(tr("PDF 页码"));
+    pageNumber_->setAccessibleName(tr("页码"));
     pageNumber_->setToolTip(tr("输入页码，按回车跳转"));
     pageNumber_->setAlignment(Qt::AlignCenter);
     pageNumber_->setButtonSymbols(QAbstractSpinBox::NoButtons);
@@ -108,13 +109,14 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     pageIndicator_->setObjectName("reviewPageIndicator");
     footer->addWidget(pageIndicator_);
     connect(previousPage_, &QPushButton::clicked, this,
-            [this] { showPage(pdfView_->pageNavigator()->currentPage() - 1); });
+            [this] { showPage(navigationPage() - 1); });
     connect(nextPage_, &QPushButton::clicked, this,
-            [this] { showPage(pdfView_->pageNavigator()->currentPage() + 1); });
+            [this] { showPage(navigationPage() + 1); });
     connect(pageNumber_, &QSpinBox::valueChanged, this, [this](int page) { showPage(page - 1); });
     connect(pdfView_->pageNavigator(), &QPdfPageNavigator::currentPageChanged, this, &ReviewPane::updatePageControls);
-    updatePageControls();
     pages_->addWidget(pdfPanel);
+    pages_->setCurrentWidget(pdfPanel);
+    updatePageControls();
 
     debounce_->setSingleShot(true);
     connect(debounce_, &QTimer::timeout, this, &ReviewPane::startPdf);
@@ -223,6 +225,16 @@ void ReviewPane::setComparing(bool comparing)
     updateSourceZoom();
     updateZoomMode();
     syncPreviewPosition();
+    updatePageControls();
+}
+
+void ReviewPane::setEditorPageInfo(int page, int count)
+{
+    editorPage_ = page;
+    editorPageCount_ = count;
+    if (controlsEditorPage()) {
+        updatePageControls();
+    }
 }
 
 void ReviewPane::setEditorViewport(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps)
@@ -246,6 +258,7 @@ void ReviewPane::setScrollSync(bool enabled)
     updateZoomMode();
     updateSourceZoom();
     syncPreviewPosition();
+    updatePageControls();
 }
 
 void ReviewPane::updateSourceZoom()
@@ -470,9 +483,16 @@ void ReviewPane::syncPreviewPosition()
         return;
     }
     const auto size = document_.pageSize();
+    if (size.height() <= 0) {
+        return;
+    }
     const qreal editorY = editorOffset_.y() + ScrollAnchorFraction * editorVisibleHeight_;
     if (view_ == View::Source) {
-        const int position = document_.documentLayout()->hitTest(QPointF(size.width() / 2, editorY), Qt::FuzzyHit);
+        const qreal top = document_.rootFrame()->frameFormat().topMargin();
+        const qreal anchor = pageMode_ == PageMode::SinglePage
+            ? qMax(editorOffset_.y() + 2.0, int(editorOffset_.y() / size.height()) * size.height() + top + 2.0)
+            : editorY;
+        const int position = document_.documentLayout()->hitTest(QPointF(size.width() / 2, anchor), Qt::FuzzyHit);
         const int sourceLine = paragraphLines_.value(document_.findBlock(position).blockNumber());
         const auto block = sourceView_->document()->findBlockByNumber(sourceLine - 1);
         if (block.isValid() && sourceView_->textCursor().block() != block) {
@@ -481,7 +501,7 @@ void ReviewPane::syncPreviewPosition()
         }
         return;
     }
-    if (!shownPdf_ || size.height() <= 0) {
+    if (!shownPdf_) {
         return;
     }
 
@@ -549,6 +569,12 @@ int ReviewPane::currentPage() const
 
 void ReviewPane::showPage(int page, bool startAtBottom)
 {
+    if (controlsEditorPage()) {
+        if (page >= 0 && page < editorPageCount_) {
+            emit editorPageRequested(page, startAtBottom);
+        }
+        return;
+    }
     if (!shownPdf_ || page < 0 || page >= shownPdf_->document.pageCount()) {
         return;
     }
@@ -593,45 +619,40 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
         return QWidget::eventFilter(watched, event);
     }
 
-    const auto movement = wheel->pixelDelta().isNull() ? wheel->angleDelta() : wheel->pixelDelta();
-    if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd) {
-        wheelTurnDelta_ = 0;
+    if (pageMode_ == PageMode::SinglePage) {
+        const auto turn = wheelPageTurn(*wheel, *pdfView_->verticalScrollBar(), wheelTurnDelta_);
+        if (turn) {
+            if (*turn != 0) {
+                showPage(navigationPage() + *turn, *turn < 0);
+            }
+            return true;
+        }
     }
-    if (wheel->modifiers() != Qt::NoModifier || movement.y() == 0 || qAbs(movement.x()) > qAbs(movement.y())) {
-        return QWidget::eventFilter(watched, event);
-    }
-    if (pageMode_ == PageMode::Continuous) {
-        return QWidget::eventFilter(watched, event);
-    }
+    return QWidget::eventFilter(watched, event);
+}
 
-    auto* scroll = pdfView_->verticalScrollBar();
-    const bool forward = movement.y() < 0;
-    const bool atEdge = scroll->value() == (forward ? scroll->maximum() : scroll->minimum());
-    if (!atEdge) {
-        wheelTurnDelta_ = 0;
-        return QWidget::eventFilter(watched, event);
-    }
-    if (wheel->phase() == Qt::ScrollMomentum) {
-        return true;
-    }
+bool ReviewPane::controlsEditorPage() const
+{
+    return pageMode_ == PageMode::SinglePage
+        && (!active_ || (comparing_ && (view_ == View::Source || scrollSync_)));
+}
 
-    if ((wheelTurnDelta_ > 0 && forward) || (wheelTurnDelta_ < 0 && !forward)) {
-        wheelTurnDelta_ = 0;
-    }
-    wheelTurnDelta_ += movement.y();
-    const int threshold = wheel->pixelDelta().isNull() ? 120 : 50;
-    if (qAbs(wheelTurnDelta_) >= threshold) {
-        wheelTurnDelta_ = 0;
-        showPage(pdfView_->pageNavigator()->currentPage() + (forward ? 1 : -1), !forward);
-    }
-    return true;
+int ReviewPane::navigationPage() const
+{
+    return controlsEditorPage() ? editorPage_ : currentPage();
 }
 
 void ReviewPane::updatePageControls()
 {
-    pdfControls_->setVisible(active_ && view_ == View::Pdf);
-    const int count = shownPdf_ ? shownPdf_->document.pageCount() : 0;
-    const int current = qBound(0, currentPage(), qMax(0, count - 1));
+    const bool pdf = active_ && view_ == View::Pdf;
+    const bool editor = controlsEditorPage();
+    pdfControls_->setVisible(pdf || editor);
+    pdfStatus_->setVisible(pdf);
+    if (!pdf) {
+        retry_->hide();
+    }
+    const int count = editor ? editorPageCount_ : (shownPdf_ ? shownPdf_->document.pageCount() : 0);
+    const int current = qBound(0, navigationPage(), qMax(0, count - 1));
     const bool single = pageMode_ == PageMode::SinglePage;
     previousPage_->setVisible(single);
     pageNumber_->setVisible(single);

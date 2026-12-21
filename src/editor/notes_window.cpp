@@ -226,8 +226,8 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* previewOptions = addReviewGroup(tr("预览"));
     auto* reviewChoices = new QButtonGroup(reviewTools);
-    auto* sourceReview = addReviewChoice(previewOptions, reviewChoices, tr("LaTeX 源码"), "reviewShowSource", true);
-    addReviewChoice(previewOptions, reviewChoices, tr("PDF 渲染"), "reviewShowPdf");
+    auto* sourceReview = addReviewChoice(previewOptions, reviewChoices, tr("LaTeX 源码"), "reviewShowSource");
+    addReviewChoice(previewOptions, reviewChoices, tr("PDF 渲染"), "reviewShowPdf", true);
     previewOptions->addSpacing(5);
     auto* compare = new QCheckBox(tr("并排对比"), reviewTools);
     compare->setObjectName("reviewCompare");
@@ -235,6 +235,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     previewOptions->addWidget(compare);
     auto* followEditor = new QCheckBox(tr("跟随编辑"), reviewTools);
     followEditor->setObjectName("reviewScrollSync");
+    followEditor->setChecked(true);
     followEditor->setToolTip(tr("滚动左侧编辑区时，右侧预览跟随到对应位置"));
     previewOptions->addWidget(followEditor);
 
@@ -242,12 +243,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     divider->setObjectName("reviewDivider");
     divider->setFixedWidth(1);
     reviewLayout->addWidget(divider);
-    auto* pageOptions = addReviewGroup(tr("PDF 翻页"));
+    auto* pageOptions = addReviewGroup(tr("页面浏览"));
     auto* pageModes = new QButtonGroup(reviewTools);
-    auto* scrolledPages = addReviewChoice(pageOptions, pageModes, tr("连续滚动"), "reviewContinuous");
-    addReviewChoice(pageOptions, pageModes, tr("单页翻页"), "reviewSinglePage", true);
-    auto* pageModePanel = pageOptions->parentWidget();
-    pageModePanel->setEnabled(false);
+    auto* scrolledPages = addReviewChoice(pageOptions, pageModes, tr("连续滚动"), "reviewContinuous", true);
+    addReviewChoice(pageOptions, pageModes, tr("单页翻页"), "reviewSinglePage");
     reviewLayout->addStretch();
     auto* returnToEditor = new QPushButton(tr("返回编辑"), reviewTools);
     returnToEditor->setObjectName("returnToEditor");
@@ -266,15 +265,17 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(paperView_, &PaperView::paperViewportChanged, reviewPane_, &ReviewPane::setEditorViewport);
     connect(reviewPane_, &ReviewPane::editorZoomRequested, paperView_, &PaperView::changeZoom);
     connect(reviewPane_, &ReviewPane::editorPanRequested, paperView_, &PaperView::panHorizontally);
-    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
+    connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview] {
         const bool source = sourceReview->isChecked();
         reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
-        pageModePanel->setEnabled(!source);
     });
     connect(pageModes, &QButtonGroup::buttonClicked, reviewPane_, [this, scrolledPages] {
-        reviewPane_->setPageMode(scrolledPages->isChecked() ? ReviewPane::PageMode::Continuous
-                                                           : ReviewPane::PageMode::SinglePage);
+        const auto mode = scrolledPages->isChecked() ? PageMode::Continuous : PageMode::SinglePage;
+        paperView_->setPageMode(mode);
+        reviewPane_->setPageMode(mode);
+        updatePagePosition();
     });
+    connect(reviewPane_, &ReviewPane::editorPageRequested, paperView_, &PaperView::showPage);
     connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
     const auto zoom = [this, compare, followEditor, reviewTab](int steps) {
         if (reviewTab->isChecked()) {
@@ -363,6 +364,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
     connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &NotesWindow::updatePagePosition);
+    connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
 
@@ -812,8 +814,9 @@ void NotesWindow::updateCount()
 void NotesWindow::updatePagePosition()
 {
     const int page = editor_->visiblePage();
-    pagePosition_->setText(tr("第 %1 页，共 %2 页")
-        .arg(page).arg(qMax(1, editor_->document()->pageCount())));
+    const int count = qMax(1, editor_->document()->pageCount());
+    pagePosition_->setText(tr("第 %1 页，共 %2 页").arg(page).arg(count));
+    reviewPane_->setEditorPageInfo(page - 1, count);
 }
 
 void NotesWindow::closeEvent(QCloseEvent* event)

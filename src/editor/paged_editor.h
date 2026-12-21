@@ -1,5 +1,6 @@
 #pragma once
 
+#include "page_navigation.h"
 #include "view_zoom.h"
 
 #include <QGraphicsView>
@@ -15,6 +16,8 @@ public:
     int paperWidth() const;
     int pageStride() const;
     int visiblePage() const;
+    void setPageMode(PageMode mode);
+    void showPage(int page, bool startAtBottom = false);
     void resetPageLayout();
 
 protected:
@@ -26,10 +29,13 @@ protected:
 private:
     void applyPageSize();
     void extendPageScrollRange();
+    void revealCursorPage();
     int paperWidth_;
     int paperHeight_;
     qreal margin_;
     qreal firstBaseline_;
+    PageMode pageMode_ = PageMode::Continuous;
+    int page_ = 0;
 };
 
 class PaperView final : public QGraphicsView
@@ -40,6 +46,8 @@ public:
     explicit PaperView(PagedEditor* editor, QWidget* parent = nullptr);
     void changeZoom(int steps);
     void panHorizontally(int pixels);
+    void setPageMode(PageMode mode);
+    void showPage(int page, bool startAtBottom);
 
 signals:
     void paperViewportChanged(qreal fitScale, qreal scale, const QPoint& offset, int visibleHeight, int zoomSteps);
@@ -56,5 +64,7 @@ private:
     qreal fitScale_ = 1.0;
     int zoomSteps_ = 0;
     bool fitting_ = false;
+    PageMode pageMode_ = PageMode::Continuous;
+    int wheelTurnDelta_ = 0;
     ViewZoom::WheelInput wheelInput_;
 };
