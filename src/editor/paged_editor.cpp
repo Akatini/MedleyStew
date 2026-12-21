@@ -11,6 +11,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QScrollBar>
+#include <QStringList>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
@@ -162,6 +163,12 @@ void PagedEditor::resizeEvent(QResizeEvent* event)
     extendPageScrollRange();
 }
 
+void PagedEditor::setBreakMarkersVisible(bool visible)
+{
+    showBreakMarkers_ = visible;
+    viewport()->update();
+}
+
 void PagedEditor::paintEvent(QPaintEvent* event)
 {
     QTextEdit::paintEvent(event);
@@ -181,6 +188,59 @@ void PagedEditor::paintEvent(QPaintEvent* event)
     const int end = count * stride - offset;
     if (end < viewport()->height()) {
         painter.fillRect(0, end, viewport()->width(), viewport()->height() - end, PaperSurround);
+    }
+    if (showBreakMarkers_) {
+        paintBreakMarkers(painter, offset);
+    }
+}
+
+void PagedEditor::paintBreakMarkers(QPainter& painter, int scrollOffset) const
+{
+    constexpr int MarkerOffset = 24;
+    auto font = painter.font();
+    font.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI")});
+    font.setPixelSize(20);
+    painter.setFont(font);
+    const QFontMetricsF metrics(font, painter.device());
+    const qreal height = metrics.height();
+    const qreal left = margin_;
+    const qreal right = paperWidth_ - margin_;
+    const qreal center = paperWidth_ / 2.0;
+    auto* layout = document()->documentLayout();
+    const int firstPosition = layout->hitTest(QPointF(left, scrollOffset), Qt::FuzzyHit);
+    auto block = document()->findBlock(firstPosition);
+    if (!block.isValid()) {
+        block = document()->begin();
+    } else if (block.previous().isValid()) {
+        block = block.previous();
+    }
+
+    for (; block.isValid(); block = block.next()) {
+        const qreal y = layout->blockBoundingRect(block).top() - scrollOffset - MarkerOffset;
+        if (y - height / 2.0 >= viewport()->height()) {
+            break;
+        }
+        if (y + height / 2.0 < 0) {
+            continue;
+        }
+        QStringList labels;
+        for (const auto* type : DocumentBreak::available()) {
+            if (type->isBefore(block)) {
+                labels.append(type->label());
+            }
+        }
+        if (labels.isEmpty()) {
+            continue;
+        }
+        // Paint into the margin so visibility neither moves text nor changes the document.
+        const auto label = labels.join(QStringLiteral(" · "));
+        const qreal labelWidth = metrics.horizontalAdvance(label) + 24;
+        const QRectF labelRect(center - labelWidth / 2.0, y - height / 2.0, labelWidth, height);
+        painter.setPen(QPen(QColor("#98aba0"), 1, Qt::DashLine));
+        painter.drawLine(QPointF(left, y), QPointF(labelRect.left(), y));
+        painter.drawLine(QPointF(labelRect.right(), y), QPointF(right, y));
+        painter.setPen(QColor("#526b60"));
+        painter.drawText(labelRect, Qt::AlignCenter, label);
     }
 }
 

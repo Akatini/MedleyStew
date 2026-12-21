@@ -183,6 +183,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         insertBreaks->addAction(action);
         addAction(action);
     }
+    breaksMenu->addSeparator();
+    auto* showBreakMarkers = breaksMenu->addAction(tr("显示分隔符标记"));
+    showBreakMarkers->setCheckable(true);
+    connect(showBreakMarkers, &QAction::toggled, editor_, &PagedEditor::setBreakMarkersVisible);
     breaksButton->setMenu(breaksMenu);
     layoutRow->addWidget(breaksButton);
     layoutRow->addStretch();

@@ -7,6 +7,7 @@
 #include <QTextEdit>
 
 class QGraphicsProxyWidget;
+class QPainter;
 
 class PagedEditor final : public QTextEdit
 {
@@ -19,6 +20,7 @@ public:
     void setPageMode(PageMode mode);
     void showPage(int page, bool startAtBottom = false);
     void resetPageLayout();
+    void setBreakMarkersVisible(bool visible);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -30,12 +32,14 @@ private:
     void applyPageSize();
     void extendPageScrollRange();
     void revealCursorPage();
+    void paintBreakMarkers(QPainter& painter, int scrollOffset) const;
     int paperWidth_;
     int paperHeight_;
     qreal margin_;
     qreal firstBaseline_;
     PageMode pageMode_ = PageMode::Continuous;
     int page_ = 0;
+    bool showBreakMarkers_ = false;
 };
 
 class PaperView final : public QGraphicsView
