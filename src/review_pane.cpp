@@ -21,6 +21,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     : QWidget(parent), document_(document), sourceView_(new QPlainTextEdit(this)),
       pdfDocument_(new QPdfDocument(this)), pdfView_(new QPdfView(this)),
       pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
+      prepare_(new QPushButton(tr("准备排版资源"), this)),
       pages_(new QStackedLayout(this)), compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
 {
     setObjectName("reviewPane");
@@ -60,15 +61,51 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     retry_->setObjectName("reviewRetry");
     retry_->hide();
     footer->addWidget(retry_);
+    prepare_->setObjectName("reviewRetry");
+    prepare_->setToolTip(tr("首次使用时下载 LaTeX 排版所需的资源"));
+    prepare_->hide();
+    footer->addWidget(prepare_);
     layout->addLayout(footer);
     pages_->addWidget(pdfPanel);
 
     debounce_->setSingleShot(true);
-    debounce_->setInterval(400);
     connect(debounce_, &QTimer::timeout, this, &ReviewPane::startPdf);
-    connect(retry_, &QPushButton::clicked, this, &ReviewPane::schedulePdf);
-    connect(compiler_, &LatexCompiler::ready, this, [this](const QByteArray& pdf) { finishPdf(pdf, {}); });
-    connect(compiler_, &LatexCompiler::failed, this, [this](const QString& error) { finishPdf({}, error); });
+    connect(retry_, &QPushButton::clicked, this, [this] { schedulePdf(0); });
+    connect(prepare_, &QPushButton::clicked, this, &ReviewPane::prepareResources);
+    connect(compiler_, &LatexCompiler::ready, this, &ReviewPane::finishPdf);
+    connect(compiler_, &LatexCompiler::failed, this, [this](LatexCompiler::Error error, const QString& details) {
+        const bool wasPreparing = preparing_;
+        if (!acceptResult()) {
+            return;
+        }
+        const bool missing = error == LatexCompiler::Error::MissingResources;
+        const bool timedOut = error == LatexCompiler::Error::TimedOut;
+        if (wasPreparing) {
+            pdfStatus_->setText(timedOut ? tr("准备资源超时，请检查网络") : tr("无法准备排版资源"));
+        } else if (missing) {
+            pdfStatus_->setText(tr("本机缺少 LaTeX 排版资源"));
+        } else {
+            pdfStatus_->setText(timedOut ? tr("PDF 排版超时") : tr("PDF 编译失败"));
+        }
+        pdfStatus_->setToolTip(details);
+        retry_->show();
+        prepare_->setVisible(missing || timedOut || wasPreparing);
+    });
+    connect(compiler_, &LatexCompiler::cancelled, this, [this] {
+        const bool cancelledPreparation = preparationCancelled_;
+        preparationCancelled_ = false;
+        preparing_ = false;
+        prepare_->setText(tr("准备排版资源"));
+        if (active_ && view_ == View::Pdf) {
+            if (cancelledPreparation) {
+                pdfStatus_->setText(tr("已取消准备资源"));
+                retry_->show();
+                prepare_->show();
+            } else {
+                schedulePdf(0);
+            }
+        }
+    });
 }
 
 ReviewPane::~ReviewPane()
@@ -79,25 +116,33 @@ ReviewPane::~ReviewPane()
 
 void ReviewPane::setActive(bool active)
 {
+    if (active_ == active) {
+        return;
+    }
     active_ = active;
     setVisible(active);
     if (active) {
-        noteChanged();
+        refresh(true);
     } else {
         debounce_->stop();
+        compiler_->cancel();
     }
 }
 
 void ReviewPane::setView(View view)
 {
+    if (view_ == view) {
+        return;
+    }
     view_ = view;
     pages_->setCurrentIndex(view == View::Source ? 0 : 1);
     if (view == View::Source) {
         debounce_->stop();
+        compiler_->cancel();
     } else {
         desiredSource_.clear();
     }
-    noteChanged();
+    refresh(true);
 }
 
 void ReviewPane::setComparing(bool comparing)
@@ -107,6 +152,11 @@ void ReviewPane::setComparing(bool comparing)
 
 void ReviewPane::noteChanged()
 {
+    refresh(false);
+}
+
+void ReviewPane::refresh(bool immediate)
+{
     if (!active_) {
         return;
     }
@@ -114,11 +164,11 @@ void ReviewPane::noteChanged()
         updateSource();
     } else {
         const auto source = NoteStyles::toLatex(document_).toUtf8();
-        if (source != desiredSource_) {
+        if (source != desiredSource_ || immediate) {
             desiredSource_ = source;
-            schedulePdf();
-        } else if (source != displayedSource_ && !compiler_->isRunning() && !retry_->isVisible()) {
-            schedulePdf();
+            if (!preparing_) {
+                schedulePdf(immediate ? 0 : 250);
+            }
         }
     }
 }
@@ -142,9 +192,10 @@ void ReviewPane::updateSource()
     }
 }
 
-void ReviewPane::schedulePdf()
+void ReviewPane::schedulePdf(int delay)
 {
     retry_->hide();
+    prepare_->hide();
     pdfStatus_->setToolTip({});
     if (desiredSource_ == displayedSource_) {
         debounce_->stop();
@@ -152,34 +203,64 @@ void ReviewPane::schedulePdf()
         return;
     }
     pdfStatus_->setText(pdfDocument_->pageCount() == 0 ? tr("正在编译 LaTeX…") : tr("正在更新 PDF…"));
-    debounce_->start();
+    debounce_->start(delay);
 }
 
 void ReviewPane::startPdf()
 {
-    if (compiler_->isRunning() || desiredSource_ == displayedSource_) {
+    if (desiredSource_ == displayedSource_) {
+        return;
+    }
+    if (compiler_->isRunning()) {
+        if (!preparing_ && compilingSource_ != desiredSource_) {
+            compiler_->cancel();
+        }
         return;
     }
     compilingSource_ = desiredSource_;
-    compiler_->compile(compilingSource_);
+    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview);
 }
 
-void ReviewPane::finishPdf(const QByteArray& pdf, const QString& error)
+void ReviewPane::prepareResources()
 {
-    if (!active_ || view_ != View::Pdf) {
+    if (preparing_) {
+        preparationCancelled_ = true;
+        compiler_->cancel();
         return;
+    }
+    if (compiler_->isRunning()) {
+        return;
+    }
+    debounce_->stop();
+    preparing_ = true;
+    retry_->hide();
+    prepare_->setText(tr("取消准备"));
+    pdfStatus_->setText(tr("正在下载 LaTeX 排版资源…"));
+    pdfStatus_->setToolTip({});
+    compilingSource_ = desiredSource_;
+    compiler_->compile(compilingSource_, LatexCompiler::Job::PrepareResources);
+}
+
+bool ReviewPane::acceptResult()
+{
+    preparing_ = false;
+    prepare_->setText(tr("准备排版资源"));
+    if (!active_ || view_ != View::Pdf) {
+        return false;
     }
     // An older compilation may finish while a newer edit is waiting.
     if (compilingSource_ != desiredSource_) {
         if (!debounce_->isActive()) {
-            schedulePdf();
+            schedulePdf(0);
         }
-        return;
+        return false;
     }
-    if (pdf.isEmpty()) {
-        pdfStatus_->setText(tr("PDF 编译失败"));
-        pdfStatus_->setToolTip(error);
-        retry_->show();
+    return true;
+}
+
+void ReviewPane::finishPdf(const QByteArray& pdf)
+{
+    if (!acceptResult()) {
         return;
     }
 
@@ -210,5 +291,5 @@ void ReviewPane::reset()
     pdfDocument_->close();
     pdfBuffer_.close();
     pdfBuffer_.setData({});
-    noteChanged();
+    refresh(true);
 }

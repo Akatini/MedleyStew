@@ -29,9 +29,12 @@ public:
 
 private:
     void updateSource();
-    void schedulePdf();
+    void refresh(bool immediate);
+    void schedulePdf(int delay = 250);
     void startPdf();
-    void finishPdf(const QByteArray& pdf, const QString& error);
+    void prepareResources();
+    bool acceptResult();
+    void finishPdf(const QByteArray& pdf);
 
     const QTextDocument& document_;
     QPlainTextEdit* sourceView_;
@@ -39,6 +42,7 @@ private:
     QPdfView* pdfView_;
     QLabel* pdfStatus_;
     QPushButton* retry_;
+    QPushButton* prepare_;
     QStackedLayout* pages_;
     LatexCompiler* compiler_;
     QTimer* debounce_;
@@ -48,4 +52,6 @@ private:
     QByteArray displayedSource_;
     View view_ = View::Source;
     bool active_ = false;
+    bool preparing_ = false;
+    bool preparationCancelled_ = false;
 };
