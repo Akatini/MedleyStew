@@ -110,7 +110,7 @@ QByteArray writeZip(const QByteArray& original, const Parts& changes)
     return size == bytes.size() ? bytes : QByteArray{};
 }
 
-QByteArray quickStyles(const QByteArray& bytes, const QSet<QString>& used, bool markUsed, bool journal)
+QByteArray quickStyles(const QByteArray& bytes, const QSet<QString>& used, bool journal, bool replaceNormal)
 {
     QString source = QString::fromUtf8(bytes);
     QXmlStreamReader xml(source);
@@ -120,11 +120,17 @@ QByteArray quickStyles(const QByteArray& bytes, const QSet<QString>& used, bool 
     }
     while (xml.readNextStartElement()) {
         const auto id = xml.attributes().value(WordNs, u"styleId").toString();
+        if (replaceNormal && id == u"Normal" && xml.name() == u"style" && xml.namespaceUri() == WordNs) {
+            const auto start = source.lastIndexOf(u'<', xml.characterOffset() - 1);
+            xml.skipCurrentElement();
+            edits.append({start, xml.characterOffset() - start});
+            continue;
+        }
         if (xml.name() != u"style" || xml.namespaceUri() != WordNs || !used.contains(id)) {
             const bool paragraph = xml.name() == u"style" && xml.attributes().value(WordNs, u"type") == u"paragraph";
             const bool unusedPreset = paragraph && id.startsWith(u"Archive");
             const auto start = source.lastIndexOf(u'<', xml.characterOffset() - 1);
-            if (paragraph && !unusedPreset && !markUsed) {
+            if (paragraph && !unusedPreset && journal) {
                 if (journal && id == u"Normal") {
                     const auto tag = QStringView(source).sliced(start, xml.characterOffset() - start);
                     const auto attribute = tag.indexOf(u" w:default=\"1\"");
@@ -208,6 +214,7 @@ struct WordStyle {
     bool isDefault = false;
     bool inGallery = false;
     bool isCustom = false;
+    int priority = 100000;
 };
 
 struct ThemeFonts {
@@ -409,6 +416,13 @@ QList<WordStyle> readStyles(const QByteArray& bytes, const ThemeFonts& theme)
         style.isCustom = customFlag == u"1" || customFlag == u"true" || customFlag == u"on";
         while (xml.readNextStartElement()) {
             if (element(xml, u"name")) style.settings.name = value(xml);
+            if (element(xml, u"uiPriority")) {
+                bool valid = false;
+                const int priority = value(xml).toInt(&valid);
+                if (valid && priority >= 0) {
+                    style.priority = priority;
+                }
+            }
             if (element(xml, u"basedOn")) style.parent = value(xml);
             if (element(xml, u"qFormat")) style.inGallery = enabled(xml);
             if (element(xml, u"pPr") || element(xml, u"rPr")) {
@@ -470,6 +484,9 @@ QList<WordStyle> readStyles(const QByteArray& bytes, const ThemeFonts& theme)
     for (const auto& id : order) {
         result.append(resolve(id));
     }
+    std::stable_sort(result.begin(), result.end(), [](const WordStyle& a, const WordStyle& b) {
+        return a.priority < b.priority;
+    });
     return xml.hasError() ? QList<WordStyle>{} : result;
 }
 
@@ -782,18 +799,24 @@ void wordValue(QXmlStreamWriter& xml, QStringView tag, const QString& value)
     xml.writeAttribute(QStringLiteral("w:val"), value);
 }
 
-QString exportedStyleId(const QTextBlock& block, const QMap<int, NoteStyles::StyleSettings>& styles)
+QString exportedStyleId(int id, bool replaceNormal)
 {
-    const int id = NoteStyles::styleIdOf(block);
-    return styles.contains(id) ? QStringLiteral("MedleyStyle%1").arg(id) : NoteStyles::wordStyleOf(block);
+    return replaceNormal && id == 0 ? QStringLiteral("Normal") : QStringLiteral("MedleyStyle%1").arg(id);
 }
 
-QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool journal)
+QString exportedStyleId(const QTextBlock& block, const QMap<int, NoteStyles::StyleSettings>& styles, bool replaceNormal)
+{
+    const int id = NoteStyles::styleIdOf(block);
+    return styles.contains(id) ? exportedStyleId(id, replaceNormal) : NoteStyles::wordStyleOf(block);
+}
+
+QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool journal, bool replaceNormal)
 {
     QString result;
     QXmlStreamWriter xml(&result);
-    for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
-        const auto& s = it.value();
+    int priority = 0;
+    for (const int id : NoteStyles::styleOrder(styles)) {
+        const auto& s = styles[id];
         const auto& p = s.paragraph;
         const auto twips = [](qreal points) { return QString::number(qRound(points * 20)); };
         const auto length = [&](const QString& name, const QString& relativeName, ParagraphLength value, qreal extra = 0) {
@@ -806,18 +829,22 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool 
         };
         xml.writeStartElement(QStringLiteral("w:style"));
         xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("paragraph"));
-        xml.writeAttribute(QStringLiteral("w:customStyle"), QStringLiteral("1"));
-        xml.writeAttribute(QStringLiteral("w:styleId"), QStringLiteral("MedleyStyle%1").arg(it.key()));
-        if (journal && it.key() == 0) {
+        const bool nativeBody = replaceNormal && id == 0;
+        if (!nativeBody) {
+            xml.writeAttribute(QStringLiteral("w:customStyle"), QStringLiteral("1"));
+        }
+        xml.writeAttribute(QStringLiteral("w:styleId"), exportedStyleId(id, replaceNormal));
+        if (journal && id == 0) {
             xml.writeAttribute(QStringLiteral("w:default"), QStringLiteral("1"));
         }
-        wordValue(xml, u"w:name", s.name);
+        wordValue(xml, u"w:name", NoteStyles::styleDisplayName(id, s, journal));
         if (!journal) {
             wordValue(xml, u"w:basedOn", QStringLiteral("Normal"));
         }
-        if (journal && it.key() != 0) {
-            wordValue(xml, u"w:next", QStringLiteral("MedleyStyle0"));
+        if (journal && id != 0) {
+            wordValue(xml, u"w:next", exportedStyleId(0, replaceNormal));
         }
+        wordValue(xml, u"w:uiPriority", QString::number(priority++));
         xml.writeEmptyElement(QStringLiteral("w:qFormat"));
         xml.writeStartElement(QStringLiteral("w:pPr"));
         if (s.outlineLevel > 0) {
@@ -873,10 +900,11 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool 
 }
 
 bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QString& number,
-                    const NoteStyles::HeadingStyle& heading, const QMap<int, NoteStyles::StyleSettings>& styles)
+                    const NoteStyles::HeadingStyle& heading, const QMap<int, NoteStyles::StyleSettings>& styles,
+                    bool replaceNormal)
 {
     const auto style = NoteStyles::styleOf(block);
-    const auto wordStyle = exportedStyleId(block, styles);
+    const auto wordStyle = exportedStyleId(block, styles, replaceNormal);
     if (wordStyle.isEmpty()) {
         return false;
     }
@@ -1152,30 +1180,31 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     const auto heading = NoteStyles::headingStyle(document);
     const auto documentStyles = NoteStyles::documentStyles(document);
     const bool journal = NoteStyles::usesJournalStyles(documentStyles);
+    const bool replaceNormal = journal && NoteStyles::styleDisplayName(0, documentStyles.value(0), journal) == u"正文";
     bool previousWasList = false;
     QSet<QString> usedStyles;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        usedStyles.insert(exportedStyleId(block, documentStyles));
+        usedStyles.insert(exportedStyleId(block, documentStyles, replaceNormal));
         const bool isList = NoteStyles::styleOf(block) == Style::Checklist;
         if (isList && !previousWasList) {
             auto definition = numbering.mid(listStart, listEnd - listStart);
             definition.replace("w:numId=\"" + listId + "\"", "w:numId=\"" + QByteArray::number(1000 + ++listIndex) + "\"");
             newLists += definition;
         }
-        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading, documentStyles)) {
+        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading, documentStyles, replaceNormal)) {
             error = message("有段落无法按 Word 模板导出。");
             return {};
         }
         previousWasList = isList;
     }
     numbering.insert(numberingEnd, newLists);
-    auto styles = quickStyles(readPart(archive.get(), "word/styles.xml"), usedStyles, !journal, journal);
+    auto styles = quickStyles(readPart(archive.get(), "word/styles.xml"), usedStyles, journal, replaceNormal);
     const auto styleEnd = styles.lastIndexOf("</w:styles>");
     if (styleEnd < 0) {
         error = message("无法读取内置 Word 样式表。");
         return {};
     }
-    styles.insert(styleEnd, exportedStyles(documentStyles, journal).toUtf8());
+    styles.insert(styleEnd, exportedStyles(documentStyles, journal, replaceNormal).toUtf8());
     Parts parts{
         {QString(DocumentPart), (templateXml.left(start) + body + templateXml.sliced(end)).toUtf8()},
         {QStringLiteral("word/numbering.xml"), numbering},

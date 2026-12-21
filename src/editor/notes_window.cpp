@@ -1085,21 +1085,22 @@ void NotesWindow::updateStyleGallery()
             styleCards_->addButton(card, it.key());
         }
     }
-    QList<int> availableIds;
+    const bool journal = NoteStyles::usesJournalStyles(styles);
+    const auto availableIds = NoteStyles::styleOrder(styles);
     for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
         const int id = it.key();
         auto* card = styleCards_->button(id);
         card->setChecked(!mixed && id == selected);
-        availableIds.append(id);
         auto* sample = card->findChild<QLabel*>("styleSample");
         auto font = NoteStyles::characterFormat(it.value()).font();
         font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
         sample->setFont(font);
         sample->setStyleSheet(QStringLiteral("color: %1").arg(it->color.name()));
-        card->setAccessibleName(it->name);
-        card->setToolTip(it->name);
+        const auto name = NoteStyles::styleDisplayName(id, it.value(), journal);
+        card->setAccessibleName(name);
+        card->setToolTip(name);
         auto* label = card->findChild<QLabel*>("styleName");
-        label->setText(label->fontMetrics().elidedText(it->name, Qt::ElideRight, card->width() - 10));
+        label->setText(label->fontMetrics().elidedText(name, Qt::ElideRight, card->width() - 10));
     }
     if (availableIds != visibleStyleIds_) {
         for (auto* card : styleCards_->buttons()) {
@@ -1116,23 +1117,13 @@ void NotesWindow::updateStyleGallery()
         browsingCompactStyles_ = false;
         visibleStyleIds_ = availableIds;
     }
-    compactStyleOrder_.clear();
-    if (!wordNote_) {
-        for (int id : {0, 100, 111}) {
-            if (styles.contains(id)) {
-                compactStyleOrder_.append(id);
-            }
-        }
-    }
-    for (int id : availableIds) {
-        if (!compactStyleOrder_.contains(id)) {
-            compactStyleOrder_.append(id);
-        }
-    }
-    if (!mixed && !browsingCompactStyles_ && !compactStyleOrder_.isEmpty()) {
+    compactStyleOrder_ = availableIds;
+    if (!mixed && !browsingCompactStyles_) {
         const qsizetype index = compactStyleOrder_.indexOf(selected);
         if (index >= compactStyleCards_.size()) {
-            compactStyleOrder_.swapItemsAt(compactStyleCards_.size() - 1, index);
+            compactStyleOffset_ = int(index - compactStyleCards_.size() + 1);
+        } else {
+            compactStyleOffset_ = 0;
         }
     }
     updateCompactStyles();

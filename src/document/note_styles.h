@@ -72,6 +72,8 @@ int styleIdOf(const QTextBlock& block);
 QMap<int, StyleSettings> documentStyles(const QTextDocument& document);
 const QMap<int, StyleSettings>& journalStyles();
 bool usesJournalStyles(const QMap<int, StyleSettings>& styles);
+QList<int> styleOrder(const QMap<int, StyleSettings>& styles);
+QString styleDisplayName(int id, const StyleSettings& setting, bool journal);
 void loadJournal(QTextDocument& document, const QString& text = {});
 StyleSettings styleSettings(const QTextDocument& document, int id);
 QTextCharFormat characterFormat(const StyleSettings& settings);

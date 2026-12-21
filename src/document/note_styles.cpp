@@ -639,12 +639,21 @@ bool isStyleFontName(const QString& name)
     return valid.match(name).hasMatch();
 }
 
+namespace {
+
+const QJsonArray& journalEntries()
+{
+    static const auto entries = QJsonDocument::fromJson(resourceText(QStringLiteral(":/styles/ced-journal.json")).toUtf8()).array();
+    return entries;
+}
+
+}
+
 const QMap<int, StyleSettings>& journalStyles()
 {
     static const auto styles = [] {
         QMap<int, StyleSettings> result;
-        const auto entries = QJsonDocument::fromJson(resourceText(QStringLiteral(":/styles/ced-journal.json")).toUtf8()).array();
-        for (const auto& entry : entries) {
+        for (const auto& entry : journalEntries()) {
             const auto data = entry.toObject();
             StyleSettings setting;
             setting.name = data.value("name").toString();
@@ -679,6 +688,28 @@ bool usesJournalStyles(const QMap<int, StyleSettings>& styles)
         }
     }
     return !styles.isEmpty();
+}
+
+QList<int> styleOrder(const QMap<int, StyleSettings>& styles)
+{
+    auto remaining = styles.keys();
+    QList<int> order;
+    if (usesJournalStyles(styles)) {
+        for (const auto& entry : journalEntries()) {
+            const int id = entry.toObject().value("id").toInt();
+            order.append(id);
+            remaining.removeOne(id);
+        }
+    }
+    return order + remaining;
+}
+
+QString styleDisplayName(int id, const StyleSettings& setting, bool journal)
+{
+    if (journal && id == int(Style::Body) && setting.name == u"期刊正文") {
+        return journalStyles().value(id).name;
+    }
+    return setting.name;
 }
 
 namespace {
