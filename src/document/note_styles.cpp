@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace NoteStyles {
 namespace {
@@ -51,6 +52,7 @@ struct Run {
 struct Paragraph {
     Style style = Style::Body;
     QList<Run> runs;
+    bool pageBreak = false;
 };
 
 struct Escape {
@@ -197,6 +199,9 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
             cursor.insertText(run.text, format);
         }
         setStyle(cursor.block(), paragraph.style, heading);
+        if (paragraph.pageBreak) {
+            setPageBreak(cursor, true);
+        }
     }
     if (paragraphs.isEmpty()) {
         setStyle(cursor.block(), Style::Body, heading);
@@ -304,9 +309,14 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
 {
     QList<Paragraph> paragraphs;
     bool inList = false;
+    bool pendingBreak = false;
     for (auto line : body.split(u'\n')) {
         line = line.trimmed();
         if (line.isEmpty() || line.startsWith(u'%')) {
+            continue;
+        }
+        if (line == u"\\newpage" && !pendingBreak && !paragraphs.isEmpty()) {
+            pendingBreak = true;
             continue;
         }
         if (line == u"\\begin{ArchiveChecklist}" && !inList) {
@@ -318,7 +328,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
             continue;
         }
         if (line == u"\\ArchiveBlank{}" && !inList) {
-            paragraphs.append(Paragraph{});
+            paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
             continue;
         }
         const auto spec = std::find_if(definitions.begin(), definitions.end(), [line](const Definition& item) {
@@ -328,14 +338,14 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
         if (spec == definitions.end() || inList != (spec->style == Style::Checklist)) {
             return std::nullopt;
         }
-        Paragraph paragraph{spec->style, {}};
+        Paragraph paragraph{spec->style, {}, std::exchange(pendingBreak, false)};
         line = line.sliced(QLatin1StringView(spec->command).size() + 1);
         if (!readRuns(line, paragraph.runs) || !line.isEmpty()) {
             return std::nullopt;
         }
         paragraphs.append(paragraph);
     }
-    return inList ? std::nullopt : std::optional{paragraphs};
+    return inList || pendingBreak ? std::nullopt : std::optional{paragraphs};
 }
 
 }
@@ -357,6 +367,61 @@ HeadingStyle headingStyle(const QTextDocument& document)
         return {format.stringProperty(HeadingFont), format.intProperty(HeadingSize)};
     }
     return {};
+}
+
+PageLayout pageLayout()
+{
+    static const PageLayout layout = [] {
+        const QRegularExpression geometry(QStringLiteral(
+            R"(\\geometry\{paperwidth=([\d.]+)bp,paperheight=([\d.]+)bp,margin=([\d.]+)bp\})"));
+        const auto match = geometry.match(latexPreamble());
+        PageLayout result;
+        if (match.hasMatch()) {
+            result.width = match.captured(1).toDouble();
+            result.height = match.captured(2).toDouble();
+            result.margin = match.captured(3).toDouble();
+        }
+        const QRegularExpression topSkip(QStringLiteral(R"(\\setlength\{\\topskip\}\{([\d.]+)bp\})"));
+        const auto firstLine = topSkip.match(latexPreamble());
+        if (firstLine.hasMatch()) {
+            result.firstBaseline = firstLine.captured(1).toDouble();
+        }
+        return result;
+    }();
+    return layout;
+}
+
+bool hasPageBreak(const QTextBlock& block)
+{
+    return block.blockFormat().pageBreakPolicy().testFlag(QTextFormat::PageBreak_AlwaysBefore);
+}
+
+void setPageBreak(QTextCursor cursor, bool enabled)
+{
+    cursor.clearSelection();
+    auto format = cursor.blockFormat();
+    auto policy = format.pageBreakPolicy();
+    if (policy.testFlag(QTextFormat::PageBreak_AlwaysBefore) != enabled) {
+        policy.setFlag(QTextFormat::PageBreak_AlwaysBefore, enabled);
+        format.setPageBreakPolicy(policy);
+        cursor.setBlockFormat(format);
+    }
+}
+
+QTextCursor insertPageBreak(QTextCursor cursor)
+{
+    cursor.setPosition(cursor.selectionStart());
+    cursor.beginEditBlock();
+    const bool atDocumentStart = cursor.atStart();
+    if (!cursor.atBlockStart() || atDocumentStart || hasPageBreak(cursor.block())) {
+        cursor.insertBlock();
+    }
+    if (atDocumentStart) {
+        applyStyle(QTextCursor(cursor.document()), Style::Body);
+    }
+    setPageBreak(cursor, true);
+    cursor.endEditBlock();
+    return cursor;
 }
 
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
@@ -429,10 +494,18 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     bool inList = false;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         const auto style = styleOf(block);
-        if ((style == Style::Checklist) != inList) {
-            inList = style == Style::Checklist;
-            result += inList ? QStringLiteral("\\begin{ArchiveChecklist}\n")
-                             : QStringLiteral("\\end{ArchiveChecklist}\n");
+        if (style != Style::Checklist && inList) {
+            result += QStringLiteral("\\end{ArchiveChecklist}\n");
+            inList = false;
+            ++line;
+        }
+        if (hasPageBreak(block)) {
+            result += QStringLiteral("\\newpage\n");
+            ++line;
+        }
+        if (style == Style::Checklist && !inList) {
+            result += QStringLiteral("\\begin{ArchiveChecklist}\n");
+            inList = true;
             ++line;
         }
         if (paragraphLines) {

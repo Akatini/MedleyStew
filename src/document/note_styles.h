@@ -19,8 +19,19 @@ struct HeadingStyle {
     int size = 14;
 };
 
+struct PageLayout {
+    qreal width = 595.3;
+    qreal height = 841.9;
+    qreal margin = 72;
+    qreal firstBaseline = 22.5;
+};
+
 Style styleOf(const QTextBlock& block);
 HeadingStyle headingStyle(const QTextDocument& document);
+PageLayout pageLayout();
+bool hasPageBreak(const QTextBlock& block);
+void setPageBreak(QTextCursor cursor, bool enabled);
+QTextCursor insertPageBreak(QTextCursor cursor);
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
 void applyStyle(QTextCursor cursor, Style style);
 void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
