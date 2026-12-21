@@ -30,7 +30,6 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    install(TARGETS MedleyStew RUNTIME DESTINATION ".")
     qt_generate_deploy_script(
         TARGET MedleyStew
         OUTPUT_SCRIPT qt_deploy_script
@@ -64,6 +63,39 @@ if(WIN32)
     if(MEDLEYSTEW_TECTONIC_EXECUTABLE)
         install(PROGRAMS "${MEDLEYSTEW_TECTONIC_EXECUTABLE}" DESTINATION "." RENAME tectonic.exe)
     endif()
+
+    install(CODE [=[
+        function(publish_medleystew)
+            set(executable "${CMAKE_INSTALL_PREFIX}/MedleyStew.exe")
+            if(EXISTS "${executable}")
+                file(SHA256 "${executable}" installed_hash)
+                file(SHA256 "$<TARGET_FILE:MedleyStew>" built_hash)
+                if(installed_hash STREQUAL built_hash)
+                    return()
+                endif()
+            endif()
+
+            file(COPY_FILE "$<TARGET_FILE:MedleyStew>" "${executable}.new")
+            file(RENAME "${executable}.new" "${executable}" RESULT replacement_error)
+            if(replacement_error STREQUAL "0")
+                return()
+            endif()
+
+            # Move the in-use executable to the build directory before publishing its replacement.
+            string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef suffix)
+            set(previous "$<TARGET_FILE_DIR:MedleyStew>/MedleyStew-running-${suffix}.exe")
+            file(RENAME "${executable}" "${previous}" RESULT retire_error)
+            if(NOT retire_error STREQUAL "0")
+                message(FATAL_ERROR "Cannot update MedleyStew.exe: ${replacement_error}. Close the app and rebuild.")
+            endif()
+            file(RENAME "${executable}.new" "${executable}" RESULT replacement_error)
+            if(NOT replacement_error STREQUAL "0")
+                file(RENAME "${previous}" "${executable}")
+                message(FATAL_ERROR "Cannot update MedleyStew.exe: ${replacement_error}")
+            endif()
+        endfunction()
+        publish_medleystew()
+    ]=])
 
     set(MEDLEYSTEW_RUN_DIR "${PROJECT_SOURCE_DIR}/bin" CACHE PATH
         "Directory for the runnable Windows build")
