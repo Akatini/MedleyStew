@@ -19,6 +19,10 @@
 namespace {
 
 using NoteStyles::Paragraph;
+using NoteStyles::ParagraphLength;
+using NoteStyles::LengthUnit;
+using NoteStyles::LineRule;
+using NoteStyles::IndentKind;
 using NoteStyles::Run;
 using NoteStyles::Style;
 using Parts = QMap<QString, QByteArray>;
@@ -544,7 +548,16 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles)
     QXmlStreamWriter xml(&result);
     for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
         const auto& s = it.value();
+        const auto& p = s.paragraph;
         const auto twips = [](qreal points) { return QString::number(qRound(points * 20)); };
+        const auto length = [&](const QString& name, const QString& relativeName, ParagraphLength value, qreal extra = 0) {
+            if (value.unit == LengthUnit::Lines || value.unit == LengthUnit::Characters) {
+                const qreal units = value.value + extra / s.size;
+                xml.writeAttribute(relativeName, QString::number(qRound(units * 100)));
+            } else {
+                xml.writeAttribute(name, twips(value.points(0, s.size) + extra));
+            }
+        };
         xml.writeStartElement(QStringLiteral("w:style"));
         xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("paragraph"));
         xml.writeAttribute(QStringLiteral("w:customStyle"), QStringLiteral("1"));
@@ -554,13 +567,30 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles)
         xml.writeEmptyElement(QStringLiteral("w:qFormat"));
         xml.writeStartElement(QStringLiteral("w:pPr"));
         xml.writeEmptyElement(QStringLiteral("w:spacing"));
-        xml.writeAttribute(QStringLiteral("w:before"), twips(s.before));
-        xml.writeAttribute(QStringLiteral("w:after"), twips(s.after));
-        xml.writeAttribute(QStringLiteral("w:line"), twips(s.leading));
-        xml.writeAttribute(QStringLiteral("w:lineRule"), QStringLiteral("exact"));
+        length(QStringLiteral("w:before"), QStringLiteral("w:beforeLines"), p.before);
+        length(QStringLiteral("w:after"), QStringLiteral("w:afterLines"), p.after);
+        xml.writeAttribute(QStringLiteral("w:line"), p.line.rule == LineRule::Multiple
+            ? QString::number(qRound(p.line.value * 240)) : twips(p.line.value));
+        xml.writeAttribute(QStringLiteral("w:lineRule"), p.line.rule == LineRule::Multiple ? QStringLiteral("auto")
+            : p.line.rule == LineRule::AtLeast ? QStringLiteral("atLeast") : QStringLiteral("exact"));
         xml.writeEmptyElement(QStringLiteral("w:ind"));
-        xml.writeAttribute(QStringLiteral("w:left"), twips(s.base == Style::ListParagraph ? 18 : 0));
-        xml.writeAttribute(QStringLiteral("w:firstLine"), twips(s.indent));
+        ParagraphLength left = p.left;
+        qreal leftExtra = s.base == Style::ListParagraph ? 18 : 0;
+        if (p.indentKind == IndentKind::Hanging) {
+            if (left.value == 0 || left.unit == p.indent.unit) {
+                left = {left.value + p.indent.value, p.indent.unit};
+            } else {
+                leftExtra += p.indent.points(0, s.size);
+            }
+        }
+        length(QStringLiteral("w:left"), QStringLiteral("w:leftChars"), left, leftExtra);
+        length(QStringLiteral("w:right"), QStringLiteral("w:rightChars"), p.right);
+        if (p.indentKind == IndentKind::Hanging) {
+            length(QStringLiteral("w:hanging"), QStringLiteral("w:hangingChars"), p.indent);
+        } else {
+            length(QStringLiteral("w:firstLine"), QStringLiteral("w:firstLineChars"),
+                p.indentKind == IndentKind::None ? ParagraphLength{} : p.indent);
+        }
         const QString alignment = s.alignment == Qt::AlignRight ? QStringLiteral("right")
             : s.alignment == Qt::AlignHCenter ? QStringLiteral("center")
             : s.alignment == Qt::AlignJustify ? QStringLiteral("both") : QStringLiteral("left");

@@ -22,12 +22,53 @@
 #include <QPdfSelection>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QRegularExpression>
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QTimer>
+#include <QToolButton>
+#include <QToolTip>
 #include <algorithm>
 
 namespace {
+
+using namespace NoteStyles;
+
+class ParagraphLengthEdit final : public QLineEdit
+{
+public:
+    using QLineEdit::QLineEdit;
+
+    void setLength(ParagraphLength length)
+    {
+        unit_ = length.unit;
+        const QStringList units{tr("磅"), tr("行"), tr("字符"), tr("厘米")};
+        setText(locale().toString(length.value, 'g', 8) + u' ' + units.at(int(unit_)));
+    }
+
+    std::optional<ParagraphLength> length() const
+    {
+        static const QRegularExpression expression(
+            QStringLiteral(R"(^\s*([\d.,]+)\s*(磅|pt|行|字符|字|厘米|cm)?\s*$)"),
+            QRegularExpression::CaseInsensitiveOption);
+        const auto match = expression.match(text());
+        bool valid = false;
+        const qreal value = locale().toDouble(match.captured(1), &valid);
+        if (!valid) {
+            return {};
+        }
+        const auto suffix = match.captured(2).toLower();
+        auto unit = unit_;
+        if (suffix == u"磅" || suffix == u"pt") unit = LengthUnit::Points;
+        if (suffix == u"行") unit = LengthUnit::Lines;
+        if (suffix == u"字符" || suffix == u"字") unit = LengthUnit::Characters;
+        if (suffix == u"厘米" || suffix == u"cm") unit = LengthUnit::Centimeters;
+        return ParagraphLength{value, unit};
+    }
+
+private:
+    LengthUnit unit_ = LengthUnit::Points;
+};
 
 class StyleComboBox final : public QComboBox
 {
@@ -134,6 +175,11 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             left: 10px;
             padding: 0 4px;
         }
+        QToolButton#styleHelp {
+            border: 1px solid #b8c9c0; border-radius: 8px; color: #536960;
+            background: transparent; font-size: 11px;
+        }
+        QToolButton#styleHelp:hover, QToolButton#styleHelp:focus { background: #e5efe9; border-color: #528475; }
     )"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(17, 14, 17, 14);
@@ -185,12 +231,33 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         input->setSuffix(QStringLiteral(" pt"));
         return input;
     };
-    auto addField = [&dialog](QGridLayout* fields, const QString& label, QWidget* control, int row, int column) {
+    auto addField = [&dialog](QGridLayout* fields, const QString& label, QWidget* control, int row, int column,
+                              const QString& help = QString{}) -> QToolButton* {
         auto* caption = new QLabel(label, &dialog);
         caption->setBuddy(control);
-        fields->addWidget(caption, row, column);
+        QToolButton* hint = nullptr;
+        if (help.isEmpty()) {
+            fields->addWidget(caption, row, column);
+        } else {
+            auto* heading = new QHBoxLayout;
+            heading->setSpacing(5);
+            heading->addWidget(caption);
+            hint = new QToolButton(&dialog);
+            hint->setObjectName("styleHelp");
+            hint->setFixedSize(17, 17);
+            hint->setText(QStringLiteral("?"));
+            hint->setAccessibleName(label + QObject::tr("说明"));
+            hint->setToolTip(help);
+            QObject::connect(hint, &QToolButton::clicked, hint, [hint] {
+                QToolTip::showText(hint->mapToGlobal(QPoint(0, hint->height())), hint->toolTip(), hint, hint->rect());
+            });
+            heading->addWidget(hint);
+            heading->addStretch();
+            fields->addLayout(heading, row, column);
+        }
         fields->addWidget(control, row + 1, column);
         fields->setColumnStretch(column, 1);
+        return hint;
     };
     auto* textFields = new QGridLayout;
     textFields->setVerticalSpacing(3);
@@ -218,15 +285,43 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     alignment->addItem(tr("两端对齐"), int(Qt::AlignJustify));
     paragraphForm->addRow(tr("对齐"), alignment);
     auto* paragraphFields = new QGridLayout;
-    paragraphFields->setVerticalSpacing(3);
-    auto* leading = addDimension(8, 72);
-    auto* indent = addDimension(0, 72);
-    auto* before = addDimension(0, 48);
-    auto* after = addDimension(0, 48);
-    addField(paragraphFields, tr("固定行距"), leading, 0, 0);
-    addField(paragraphFields, tr("首行缩进"), indent, 0, 1);
-    addField(paragraphFields, tr("段前"), before, 2, 0);
-    addField(paragraphFields, tr("段后"), after, 2, 1);
+    paragraphFields->setVerticalSpacing(5);
+    enum LineChoice { Single, OneAndHalf, Double, Minimum, Fixed, Multiple };
+    auto* lineMode = new StyleComboBox(&dialog);
+    lineMode->setObjectName("styleLineMode");
+    lineMode->addItems({tr("单倍行距"), tr("1.5 倍行距"), tr("2 倍行距"), tr("最小值"), tr("固定值"), tr("多倍行距")});
+    auto* leading = addDimension(0, 720);
+    leading->setObjectName("styleLineValue");
+    leading->setDecimals(2);
+    auto* indentMode = new StyleComboBox(&dialog);
+    indentMode->setObjectName("styleIndentMode");
+    indentMode->addItems({tr("无"), tr("首行"), tr("悬挂")});
+    auto* indent = new ParagraphLengthEdit(&dialog);
+    indent->setObjectName("styleIndentValue");
+    auto* left = new ParagraphLengthEdit(&dialog);
+    left->setObjectName("styleLeftIndent");
+    auto* right = new ParagraphLengthEdit(&dialog);
+    right->setObjectName("styleRightIndent");
+    auto* before = new ParagraphLengthEdit(&dialog);
+    before->setObjectName("styleSpaceBefore");
+    auto* after = new ParagraphLengthEdit(&dialog);
+    after->setObjectName("styleSpaceAfter");
+    const QStringList lineHelp{
+        tr("按当前段落的单倍行高。"),
+        tr("按当前段落的单倍行高 × 1.5。"),
+        tr("按当前段落的单倍行高 × 2。"),
+        tr("行高至少达到输入值，内容较高时自动撑开。"),
+        tr("每行使用指定的行高，单位是磅。"),
+        tr("按单倍行高乘以输入的倍数。")};
+    auto* lineHint = addField(paragraphFields, tr("行距"), lineMode, 0, 0, lineHelp.constFirst());
+    addField(paragraphFields, tr("设置值"), leading, 0, 1);
+    addField(paragraphFields, tr("左侧缩进"), left, 2, 0, tr("从左边距向内缩进，可输入 2 字符、0.5 厘米或 12 pt。"));
+    addField(paragraphFields, tr("右侧缩进"), right, 2, 1, tr("从右边距向内缩进，可输入字符、厘米或磅。"));
+    addField(paragraphFields, tr("特殊缩进"), indentMode, 4, 0,
+        tr("首行只缩进第一行。悬挂缩进第一行之后的各行。"));
+    addField(paragraphFields, tr("缩进量"), indent, 4, 1);
+    addField(paragraphFields, tr("段前"), before, 6, 0, tr("段落上方的留白，可输入 0.5 行或 5 pt。"));
+    addField(paragraphFields, tr("段后"), after, 6, 1, tr("段落下方的留白，可输入 0.5 行或 5 pt。"));
     paragraphForm->addRow(paragraphFields);
 
     auto* tabs = new QTabWidget(&dialog);
@@ -239,9 +334,9 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     source->setObjectName("styleLatexSource");
     source->setReadOnly(true);
     tabs->addTab(source, tr("LaTeX 源码"));
-    tabs->setFixedHeight(108);
+    tabs->setFixedHeight(152);
     QObject::connect(tabs, &QTabWidget::currentChanged, &dialog, [tabs, layout, &dialog](int index) {
-        tabs->setFixedHeight(index == 0 ? 108 : 200);
+        tabs->setFixedHeight(index == 0 ? 152 : 200);
         layout->activate();
         dialog.resize(dialog.width(), dialog.sizeHint().height());
     });
@@ -299,7 +394,20 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         renderStatus.show();
     });
     bool loading = false;
-    const auto sampleText = tr("研究方法 · Methods");
+    const auto sampleText = tr("研究方法 · Methods　本文比较了不同条件下的实验结果。我们先整理各组数据，再核对记录中的时间、单位和样本数量，最后根据同一标准汇总分析结果。");
+    const auto beforeSample = tr("上一段");
+    const auto afterSample = tr("下一段");
+    auto showLineInputs = [&] {
+        const int choice = lineMode->currentIndex();
+        lineHint->setToolTip(lineHelp.at(choice));
+        const bool multiplier = choice == Multiple;
+        leading->setSuffix(multiplier ? tr(" 倍") : tr(" 磅"));
+        leading->setSpecialValueText(choice < Minimum ? QStringLiteral("—") : QString{});
+        leading->setRange(multiplier ? 0.06 : choice == Fixed ? 1.0 : 0.0, multiplier ? 20 : 720);
+        leading->setSingleStep(multiplier ? 0.05 : 0.5);
+        leading->setEnabled(choice >= Minimum);
+        indent->setEnabled(indentMode->currentIndex() != int(IndentKind::None));
+    };
     auto showColor = [&] {
         color->setToolTip(settings.color.name().toUpper());
         color->setStyleSheet(QStringLiteral("QPushButton { background: %1; border: 1px solid #b7c7bd; border-radius: 4px; }"
@@ -310,10 +418,22 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         chinese->setCurrentIndex(chinese->findData(settings.chineseFont));
         latin->setCurrentText(settings.latinFont);
         size->setValue(settings.size);
-        leading->setValue(settings.leading);
-        indent->setValue(settings.indent);
-        before->setValue(settings.before);
-        after->setValue(settings.after);
+        const auto& p = settings.paragraph;
+        int choice = Fixed;
+        if (p.line.rule == LineRule::AtLeast) {
+            choice = Minimum;
+        } else if (p.line.rule == LineRule::Multiple) {
+            choice = p.line.value == 1 ? Single : p.line.value == 1.5 ? OneAndHalf : p.line.value == 2 ? Double : Multiple;
+        }
+        lineMode->setCurrentIndex(choice);
+        indentMode->setCurrentIndex(int(p.indentKind));
+        showLineInputs();
+        leading->setValue(choice >= Minimum ? p.line.value : 0);
+        indent->setLength(p.indent);
+        left->setLength(p.left);
+        right->setLength(p.right);
+        before->setLength(p.before);
+        after->setLength(p.after);
         alignment->setCurrentIndex(alignment->findData(int(settings.alignment)));
         bold->setChecked(settings.bold);
         italic->setChecked(settings.italic);
@@ -331,10 +451,6 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         settings.chineseFont = chinese->currentData().toString();
         settings.latinFont = latin->currentText();
         settings.size = size->value();
-        settings.leading = leading->value();
-        settings.indent = indent->value();
-        settings.before = before->value();
-        settings.after = after->value();
         settings.alignment = Qt::Alignment(alignment->currentData().toInt());
         settings.bold = bold->isChecked();
         settings.italic = italic->isChecked();
@@ -342,34 +458,108 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         const bool duplicate = std::any_of(names.keyBegin(), names.keyEnd(), [&](int other) {
             return other != id && names.value(other).compare(settings.name, Qt::CaseInsensitive) == 0;
         });
-        const bool valid = !settings.name.isEmpty() && !duplicate && settings.leading >= settings.size;
+        const auto choice = lineMode->currentIndex();
+        auto& p = settings.paragraph;
+        if (choice < Minimum) {
+            p.line = {LineRule::Multiple, 1 + choice * 0.5};
+        } else {
+            const auto rule = choice == Minimum ? LineRule::AtLeast : choice == Fixed ? LineRule::Exact : LineRule::Multiple;
+            p.line = {rule, leading->value()};
+        }
+        p.indentKind = IndentKind(indentMode->currentIndex());
+        const auto special = p.indentKind == IndentKind::None ? std::optional(ParagraphLength{}) : indent->length();
+        const auto leftValue = left->length();
+        const auto rightValue = right->length();
+        const auto beforeValue = before->length();
+        const auto afterValue = after->length();
+        const bool hasLengths = special && leftValue && rightValue && beforeValue && afterValue;
+        if (hasLengths) {
+            p.indent = *special;
+            p.left = *leftValue;
+            p.right = *rightValue;
+            p.before = *beforeValue;
+            p.after = *afterValue;
+        }
+        const bool validLayout = hasLengths && NoteStyles::isParagraphLayoutValid(settings);
+        const bool valid = !settings.name.isEmpty() && !duplicate && validLayout;
         buttons->button(QDialogButtonBox::Save)->setEnabled(valid);
-        status->setText(duplicate ? tr("样式名称已存在") : settings.leading < settings.size ? tr("行距需大于或等于字号")
+        status->setText(duplicate ? tr("样式名称已存在") : !validLayout ? tr("请检查段落数值、单位和可用行宽")
                         : creating ? tr("保存到当前文档") : tr("更新使用此样式的 %1 个段落").arg(paragraphCount));
+        if (!validLayout) {
+            return;
+        }
         const auto latex = NoteStyles::styleLatex(100, settings) + QStringLiteral("\\MedleyStyled{100}{%1}").arg(sampleText);
         if (source->toPlainText() != latex) {
             source->setPlainText(latex);
         }
         auto draft = settings;
         draft.name = QStringLiteral("Preview");
-        draft.leading = qMax(draft.size, draft.leading);
         QTextDocument sample;
-        NoteStyles::loadParagraphs(sample, {
-            {draft.base, {{sampleText}}, false, {}, 100},
-        });
+        QList<Paragraph> paragraphs;
+        if (p.before.value > 0) {
+            paragraphs.append(Paragraph{Style::Body, {{beforeSample}}, false, {}, 101});
+        }
+        paragraphs.append(Paragraph{draft.base, {{sampleText}}, false, {}, 100});
+        if (p.after.value > 0) {
+            paragraphs.append(Paragraph{Style::Body, {{afterSample}}, false, {}, 101});
+        }
+        NoteStyles::loadParagraphs(sample, paragraphs);
         NoteStyles::saveStyle(sample, 100, draft);
+        if (paragraphs.size() > 1) {
+            auto reference = NoteStyles::styleSettings(sample, int(Style::Body));
+            reference.name = QStringLiteral("Context");
+            reference.size = 9;
+            reference.color = QColor("#9ba9a1");
+            reference.paragraph.line.value = 12;
+            reference.paragraph.indentKind = IndentKind::None;
+            reference.paragraph.indent = {};
+            reference.paragraph.before = {};
+            reference.paragraph.after = {};
+            NoteStyles::saveStyle(sample, 101, reference);
+        }
         const auto tex = NoteStyles::toLatex(sample).toUtf8();
         if (tex != pendingSource) {
             pendingSource = tex;
             timer.start(200);
         }
     };
-    for (auto* field : {size, leading, indent, before, after}) {
+    for (auto* field : {size, leading}) {
         QObject::connect(field, &QDoubleSpinBox::valueChanged, &dialog, update);
     }
     for (auto* field : {chinese, latin, alignment}) {
         QObject::connect(field, &QComboBox::currentIndexChanged, &dialog, update);
     }
+    for (auto* field : {indent, left, right, before, after}) {
+        QObject::connect(field, &QLineEdit::textChanged, &dialog, update);
+        QObject::connect(field, &QLineEdit::editingFinished, &dialog, [field] {
+            if (const auto length = field->length()) {
+                field->setLength(*length);
+            }
+        });
+    }
+    qreal lastPoints = settings.paragraph.line.rule == LineRule::Multiple ? settings.size : settings.paragraph.line.value;
+    qreal lastMultiplier = settings.paragraph.line.rule == LineRule::Multiple ? settings.paragraph.line.value : 1.15;
+    int lastChoice = lineMode->currentIndex();
+    QObject::connect(lineMode, &QComboBox::currentIndexChanged, &dialog, [&](int choice) {
+        if (loading) {
+            return;
+        }
+        if (lastChoice == Minimum || lastChoice == Fixed) {
+            lastPoints = leading->value();
+        } else if (lastChoice == Multiple) {
+            lastMultiplier = leading->value();
+        }
+        loading = true;
+        showLineInputs();
+        leading->setValue(choice == Multiple ? lastMultiplier : choice >= Minimum ? lastPoints : 0);
+        lastChoice = choice;
+        loading = false;
+        update();
+    });
+    QObject::connect(indentMode, &QComboBox::currentIndexChanged, &dialog, [&] {
+        showLineInputs();
+        update();
+    });
     for (auto* field : {bold, italic, underline}) {
         QObject::connect(field, &QCheckBox::toggled, &dialog, update);
     }
@@ -380,6 +570,12 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             const auto currentName = name->text();
             settings = chosen;
             showSettings();
+            lastChoice = lineMode->currentIndex();
+            if (chosen.paragraph.line.rule == LineRule::Multiple) {
+                lastMultiplier = chosen.paragraph.line.value;
+            } else {
+                lastPoints = chosen.paragraph.line.value;
+            }
             name->setText(currentName);
             update();
         });

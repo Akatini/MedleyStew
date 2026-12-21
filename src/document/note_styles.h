@@ -1,5 +1,7 @@
 #pragma once
 
+#include "paragraph_layout.h"
+
 #include <QColor>
 #include <QList>
 #include <QMap>
@@ -43,10 +45,7 @@ struct StyleSettings {
     QString latinFont = QStringLiteral("Times New Roman");
     QColor color = Qt::black;
     qreal size = 11;
-    qreal leading = 17;
-    qreal indent = 22;
-    qreal before = 0;
-    qreal after = 5;
+    ParagraphLayout paragraph;
     Qt::Alignment alignment = Qt::AlignJustify;
     bool bold = false;
     bool italic = false;
@@ -71,6 +70,7 @@ int styleIdOf(const QTextBlock& block);
 QMap<int, StyleSettings> documentStyles(const QTextDocument& document);
 StyleSettings styleSettings(const QTextDocument& document, int id);
 QTextCharFormat characterFormat(const StyleSettings& settings);
+bool isParagraphLayoutValid(const StyleSettings& settings);
 QString styleLatex(int id, const StyleSettings& settings);
 void saveStyle(QTextDocument& document, int id, const StyleSettings& settings);
 void clearStyle(QTextCursor cursor, const QString& wordStyleId = {});

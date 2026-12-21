@@ -91,8 +91,14 @@ QByteArray encodeStyles(const QMap<int, StyleSettings>& styles)
     QJsonArray entries;
     for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
         const auto& s = it.value();
-        entries.append(QJsonArray{it.key(), s.name, int(s.base), s.chineseFont, s.latinFont, s.color.name(),
-            s.size, s.leading, s.indent, s.before, s.after, int(s.alignment), s.bold, s.italic, s.underline});
+        const auto& p = s.paragraph;
+        QJsonArray entry{it.key(), s.name, int(s.base), s.chineseFont, s.latinFont, s.color.name(),
+            s.size, p.line.value, p.indent.value, p.before.value, p.after.value, int(s.alignment), s.bold, s.italic, s.underline};
+        if (!p.usesLegacyFormat()) {
+            entry.append(QJsonArray{int(p.line.rule), int(p.indentKind), int(p.indent.unit), int(p.before.unit),
+                int(p.after.unit), p.left.value, int(p.left.unit), p.right.value, int(p.right.unit)});
+        }
+        entries.append(entry);
     }
     return QJsonDocument(entries).toJson(QJsonDocument::Compact);
 }
@@ -109,14 +115,30 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
     QMap<int, StyleSettings> result;
     for (const auto value : json.array()) {
         const auto a = value.toArray();
-        if (a.size() != 15) {
+        if (a.size() != 15 && (a.size() != 16 || !a[15].isArray() || a[15].toArray().size() != 9)) {
             return {};
         }
         const int id = a[0].toInt(-1);
         const int base = a[2].toInt(-1);
+        ParagraphLayout p;
+        p.line.value = a[7].toDouble(-1);
+        p.indent.value = a[8].toDouble(-1);
+        p.indentKind = p.indent.value == 0 ? IndentKind::None : IndentKind::FirstLine;
+        p.before.value = a[9].toDouble(-1);
+        p.after.value = a[10].toDouble(-1);
+        if (a.size() == 16) {
+            const auto units = a[15].toArray();
+            p.line.rule = LineRule(units[0].toInt(-1));
+            p.indentKind = IndentKind(units[1].toInt(-1));
+            p.indent.unit = LengthUnit(units[2].toInt(-1));
+            p.before.unit = LengthUnit(units[3].toInt(-1));
+            p.after.unit = LengthUnit(units[4].toInt(-1));
+            p.left = {units[5].toDouble(-1), LengthUnit(units[6].toInt(-1))};
+            p.right = {units[7].toDouble(-1), LengthUnit(units[8].toInt(-1))};
+        }
         const StyleSettings s{a[1].toString(), static_cast<Style>(base), a[3].toString(), a[4].toString(),
-            QColor(a[5].toString()), a[6].toDouble(), a[7].toDouble(), a[8].toDouble(), a[9].toDouble(),
-            a[10].toDouble(), Qt::Alignment(a[11].toInt()), a[12].toBool(), a[13].toBool(), a[14].toBool()};
+            QColor(a[5].toString()), a[6].toDouble(), p, Qt::Alignment(a[11].toInt()),
+            a[12].toBool(), a[13].toBool(), a[14].toBool()};
         const bool fonts = QStringList{QStringLiteral("SimSun"), QStringLiteral("SimHei"), QStringLiteral("KaiTi")}.contains(s.chineseFont)
             && QStringList{QStringLiteral("Times New Roman"), QStringLiteral("Arial"), QStringLiteral("Georgia")}.contains(s.latinFont);
         const bool alignment = s.alignment == Qt::AlignLeft || s.alignment == Qt::AlignRight
@@ -124,8 +146,7 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
         if (base < 0 || base >= int(definitions.size()) || id < 0 || id > CustomStyleStart + 255
             || (id < CustomStyleStart && id != base) || result.contains(id)
             || s.name.trimmed().isEmpty() || s.name.size() > 40 || !fonts || !alignment || !s.color.isValid()
-            || s.size < 8 || s.size > 32 || s.leading < s.size || s.leading > 72
-            || s.indent < 0 || s.indent > 72 || s.before < 0 || s.before > 48 || s.after < 0 || s.after > 48) {
+            || s.size < 8 || s.size > 32 || !isParagraphLayoutValid(s)) {
             return {};
         }
         result.insert(id, s);
@@ -246,6 +267,38 @@ qreal paragraphLineHeight(Style style, const QTextCharFormat& text)
     return qMax(qreal(definition(style).lineHeight), headingHeight) * 4.0 / 3.0;
 }
 
+struct ParagraphMetrics {
+    qreal baseline;
+    qreal left;
+    qreal right;
+    qreal firstLine;
+    qreal before;
+    qreal after;
+};
+
+ParagraphMetrics paragraphMetrics(const StyleSettings& settings)
+{
+    const auto& p = settings.paragraph;
+    qreal baseline = p.line.value;
+    if (p.line.rule != LineRule::Exact) {
+        constexpr int designSize = 1000;
+        auto font = characterFormat(settings).font();
+        font.setPixelSize(designSize);
+        font.setFamilies({settings.latinFont});
+        const QFontMetricsF latin(font);
+        font.setFamilies({settings.chineseFont});
+        const QFontMetricsF chinese(font);
+        const qreal single = std::max(latin.lineSpacing(), chinese.lineSpacing()) * settings.size / designSize;
+        baseline = p.line.baseline(single);
+    }
+    const auto horizontal = [&](ParagraphLength length) { return length.points(0, settings.size); };
+    const qreal indent = p.indentKind == IndentKind::None ? 0.0 : horizontal(p.indent);
+    const bool hanging = p.indentKind == IndentKind::Hanging;
+    const qreal listMargin = settings.base == Style::ListParagraph ? 18 : 0;
+    return {baseline, horizontal(p.left) + listMargin + (hanging ? indent : 0), horizontal(p.right),
+        hanging ? -indent : indent, p.before.points(baseline, settings.size), p.after.points(baseline, settings.size)};
+}
+
 void setParagraphTopMargin(QTextBlockFormat& format, qreal before, qreal leading, const QTextCharFormat& text)
 {
     const bool beginsPaper = format.pageBreakPolicy().testFlag(QTextFormat::PageBreak_AlwaysBefore);
@@ -294,12 +347,17 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setProperty(StyleId, id < 0 ? int(style) : id);
     format.setAlignment(settings ? settings->alignment : spec.alignment);
-    const auto leading = settings ? settings->leading * 4.0 / 3.0 : paragraphLineHeight(style, charFormat);
-    setParagraphTopMargin(format, settings ? settings->before : spec.spaceBefore, leading, charFormat);
-    format.setBottomMargin((settings ? settings->after : spec.spaceAfter) * 4.0 / 3.0);
-    format.setTextIndent((settings ? settings->indent : (style == Style::Body ? 22 : 0)) * 4.0 / 3.0);
-    format.setLeftMargin(style == Style::ListParagraph ? 24 : 0);
-    format.setLineHeight(leading, settings ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight);
+    const auto metrics = settings ? paragraphMetrics(*settings)
+        : ParagraphMetrics{paragraphLineHeight(style, charFormat) * 0.75, style == Style::ListParagraph ? 18.0 : 0.0,
+            0, style == Style::Body ? 22.0 : 0.0, qreal(spec.spaceBefore), qreal(spec.spaceAfter)};
+    const bool exact = settings && settings->paragraph.line.rule == LineRule::Exact;
+    const qreal leading = metrics.baseline * 4.0 / 3.0;
+    setParagraphTopMargin(format, metrics.before, leading, charFormat);
+    format.setBottomMargin(metrics.after * 4.0 / 3.0);
+    format.setTextIndent(metrics.firstLine * 4.0 / 3.0);
+    format.setLeftMargin(metrics.left * 4.0 / 3.0);
+    format.setRightMargin(metrics.right * 4.0 / 3.0);
+    format.setLineHeight(leading, exact ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight);
     cursor.setBlockFormat(format);
     cursor.setBlockCharFormat(charFormat);
 
@@ -579,10 +637,11 @@ StyleSettings styleSettings(const QTextDocument& document, int id)
     result.chineseFont = font.fontFamilies().toStringList().value(1, QStringLiteral("SimSun"));
     result.color = font.foreground().color();
     result.size = font.fontPointSize();
-    result.leading = paragraphLineHeight(style, font) * 0.75;
-    result.indent = style == Style::Body ? 22 : 0;
-    result.before = spec.spaceBefore;
-    result.after = spec.spaceAfter;
+    result.paragraph.line.value = paragraphLineHeight(style, font) * 0.75;
+    result.paragraph.indentKind = style == Style::Body ? IndentKind::FirstLine : IndentKind::None;
+    result.paragraph.indent.value = style == Style::Body ? 22 : 0;
+    result.paragraph.before.value = spec.spaceBefore;
+    result.paragraph.after.value = spec.spaceAfter;
     result.alignment = spec.alignment;
     return result;
 }
@@ -600,6 +659,19 @@ QTextCharFormat characterFormat(const StyleSettings& settings)
     return format;
 }
 
+bool isParagraphLayoutValid(const StyleSettings& settings)
+{
+    const auto& p = settings.paragraph;
+    if (!p.isValid()) {
+        return false;
+    }
+    const auto page = pageLayout();
+    const auto points = [&](ParagraphLength length) { return length.points(0, settings.size); };
+    const qreal special = p.indentKind == IndentKind::None ? 0 : points(p.indent);
+    const qreal listMargin = settings.base == Style::ListParagraph ? 18 : 0;
+    return points(p.left) + points(p.right) + special + listMargin + settings.size < page.width - 2 * page.margin;
+}
+
 QString styleLatex(int id, const StyleSettings& s)
 {
     QString alignment;
@@ -608,22 +680,33 @@ QString styleLatex(int id, const StyleSettings& s)
     if (s.alignment == Qt::AlignHCenter) alignment = QStringLiteral("\\centering");
     const auto list = s.base == Style::Checklist ? QStringLiteral("\\item") : QString{};
     const auto text = s.underline ? QStringLiteral("\\CJKunderline{#1}") : QStringLiteral("#1");
+    const auto metrics = paragraphMetrics(s);
+    const bool legacy = s.paragraph.usesLegacyFormat();
+    QString margins;
+    if (legacy && s.base == Style::ListParagraph) {
+        margins = QStringLiteral("\\setlength{\\leftskip}{18bp}");
+    } else if (metrics.left != 0 || metrics.right != 0) {
+        margins = QStringLiteral("\\advance\\leftskip by %1bp\\relax\\advance\\rightskip by %2bp\\relax")
+            .arg(metrics.left).arg(metrics.right);
+    }
+    const auto lineGlue = legacy ? QStringLiteral("\\lineskiplimit=-20bp\\relax")
+        : s.paragraph.line.rule == LineRule::Exact ? QStringLiteral("\\lineskiplimit=-\\maxdimen\\relax")
+        : QStringLiteral("\\lineskiplimit=0bp\\lineskip=0bp\\relax");
     return QStringLiteral(
         "\\expandafter\\newfontfamily\\csname MedleyLatin%1\\endcsname{%2}\n"
         "\\setCJKfamilyfont{MedleyCJK%1}[AutoFakeBold=2,AutoFakeSlant=0.2]{%3}\n"
         "\\expandafter\\newcommand\\csname MedleyFormat%1\\endcsname[1]{%\n"
         "  \\par\\addvspace{%5bp}%4\\begingroup\n"
         "  \\csname MedleyLatin%1\\endcsname\\CJKfamily{MedleyCJK%1}\n"
-        "  \\fontsize{%6bp}{%7bp}\\selectfont\\lineskiplimit=-20bp\\relax\n"
+        "  \\fontsize{%6bp}{%7bp}\\selectfont%16\n"
         "  %8\\color[HTML]{%9}%10%11\\setlength{\\parindent}{%12bp}%\n"
         "  %15%\n"
         "  \\leavevmode %13\\par\\endgroup\\addvspace{%14bp}}\n")
-        .arg(id).arg(s.latinFont, s.chineseFont, list).arg(s.before).arg(s.size).arg(s.leading)
+        .arg(id).arg(s.latinFont, s.chineseFont, list).arg(metrics.before).arg(s.size).arg(metrics.baseline)
         .arg(alignment, s.color.name().sliced(1).toUpper(),
              s.bold ? QStringLiteral("\\bfseries") : QString{},
              s.italic ? QStringLiteral("\\itshape") : QString{})
-        .arg(s.indent).arg(text).arg(s.after)
-        .arg(s.base == Style::ListParagraph ? QStringLiteral("\\setlength{\\leftskip}{18bp}") : QString{});
+        .arg(metrics.firstLine).arg(text).arg(metrics.after).arg(margins, lineGlue);
 }
 
 QString wordStyle(Style style)
@@ -715,8 +798,12 @@ void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
     const auto settings = styles.constFind(styleIdOf(block));
     const auto text = settings == styles.cend() ? regularFormat(style, headingStyle(*block.document()))
                                                : characterFormat(settings.value());
-    setParagraphTopMargin(format, settings == styles.cend() ? definition(style).spaceBefore : settings->before,
-        settings == styles.cend() ? paragraphLineHeight(style, text) : settings->leading * 4.0 / 3.0, text);
+    if (settings == styles.cend()) {
+        setParagraphTopMargin(format, definition(style).spaceBefore, paragraphLineHeight(style, text), text);
+    } else {
+        const auto metrics = paragraphMetrics(settings.value());
+        setParagraphTopMargin(format, metrics.before, metrics.baseline * 4.0 / 3.0, text);
+    }
 }
 
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
