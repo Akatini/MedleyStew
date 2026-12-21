@@ -25,7 +25,7 @@ public:
     QWidget* pdfControls() const;
 
     void setActive(bool active);
-    void setSourceEditing(bool enabled);
+    void setSourceEditing(bool enabled, bool scrollSync);
     void setSourceLine(int line);
     void setSourceZoom(int steps);
     void setPageMode(PageMode mode);

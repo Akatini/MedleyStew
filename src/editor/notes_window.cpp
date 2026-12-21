@@ -373,9 +373,11 @@ NotesWindow::NotesWindow(QWidget* parent)
         updatePagePosition();
     });
     connect(reviewPane_, &ReviewPane::editorPageRequested, paperView_, &PaperView::showPage);
-    connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
+    connect(followEditor, &QCheckBox::toggled, reviewPane_, [this](bool enabled) {
+        reviewPane_->setScrollSync(enabled && !sourceMode_);
+    });
     const auto zoom = [this, compare, followEditor, zoomEditor](int steps) {
-        if (previewOpen_ && (!compare->isChecked() || !followEditor->isChecked())) {
+        if (previewOpen_ && (!followEditor->isEnabled() || !followEditor->isChecked())) {
             const auto* focus = QApplication::focusWidget();
             if (!compare->isChecked() || focus == reviewPane_ || reviewPane_->isAncestorOf(focus)
                 || reviewPane_->pdfControls()->isAncestorOf(focus)) {
@@ -429,8 +431,8 @@ NotesWindow::NotesWindow(QWidget* parent)
             layoutTab->setChecked(false);
             stylesTab->setChecked(false);
         }
-        followEditor->setEnabled(comparing);
-        reviewPane_->setSourceEditing(sourceMode_);
+        followEditor->setEnabled(comparing && !sourceMode_);
+        reviewPane_->setSourceEditing(sourceMode_, !sourceMode_ && followEditor->isChecked());
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(previewOpen_);
         updateCommands();
@@ -558,6 +560,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         QWidget#reviewTools QPushButton:hover, QPushButton#reviewRetry:hover { background: #eaf1ec; }
         QWidget#reviewTools QPushButton { padding: 5px 7px; }
         QWidget#reviewTools QCheckBox { spacing: 3px; font-size: 13px; }
+        QCheckBox#reviewScrollSync:disabled { color: #77847e; }
         QPushButton#reviewPreviousPage:hover, QPushButton#reviewNextPage:hover { background: #e3ede7; }
         QPushButton#reviewPreviousPage:disabled, QPushButton#reviewNextPage:disabled { color: #77847e; }
         QSpinBox#reviewPageNumber {

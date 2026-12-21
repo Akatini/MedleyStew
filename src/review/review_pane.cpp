@@ -147,12 +147,13 @@ void ReviewPane::setActive(bool active)
     }
 }
 
-void ReviewPane::setSourceEditing(bool enabled)
+void ReviewPane::setSourceEditing(bool enabled, bool scrollSync)
 {
     if (sourceEditing_ == enabled) {
         return;
     }
     sourceEditing_ = enabled;
+    scrollSync_ = scrollSync;
     updateZoomMode();
     updatePageControls();
     refresh(true);
