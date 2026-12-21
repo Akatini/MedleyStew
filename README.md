@@ -19,6 +19,6 @@ cmake --build build
 .\bin\MedleyStew.exe
 ```
 
-Windows 上，`cmake --build` 会编译程序，并通过 CMake 的部署目标把可执行文件和运行依赖放进 `bin/`。构建文件留在 `build/`。配置时找到的 Tectonic 也会部署到 `bin/`，可用 `-DMEDLEYSTEW_TECTONIC_EXECUTABLE=<路径>` 指定它。
+构建配置集中在根目录的 `CMakeLists.txt`。Windows 上，`cmake --build` 会编译程序，并把可执行文件和运行依赖部署到 `bin/`。构建文件留在 `build/`。配置时找到的 Tectonic 也会部署到 `bin/`，可用 `-DMEDLEYSTEW_TECTONIC_EXECUTABLE=<路径>` 指定它。
 
 编辑区即时显示段落样式，页面断行和分页以 LaTeX 导出的 PDF 为准。使用默认样式，以 [单栏 Word 版式样稿](experiments/simple-word/README.md) 对照应用生成的 LaTeX。原稿均为 10 行，首段增加同一句话后均为 11 行。忽略空格后各行文字一致，基线最大相差约 0.7 PDF pt。中英混排字距和行尾标点仍有横向差异。

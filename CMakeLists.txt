@@ -4,17 +4,72 @@ project(MedleyStew VERSION 0.1.0 LANGUAGES CXX)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 qt_standard_project_setup()
 
-add_subdirectory(src)
+qt_add_executable(MedleyStew WIN32
+    src/main.cpp
+    src/notes_window.cpp
+    src/notes_window.h
+    src/note_styles.cpp
+    src/note_styles.h
+)
+qt_add_resources(MedleyStew example
+    PREFIX "/"
+    BASE assets
+    FILES assets/example.tex
+)
+qt_add_resources(MedleyStew latex_template
+    PREFIX "/"
+    BASE experiments/simple-word
+    FILES experiments/simple-word/sample-style.sty
+)
+
+target_compile_features(MedleyStew PRIVATE cxx_std_20)
+target_link_libraries(MedleyStew PRIVATE Qt6::Widgets)
+
+if(MSVC)
+    target_compile_options(MedleyStew PRIVATE /utf-8)
+endif()
 
 if(WIN32)
+    install(TARGETS MedleyStew RUNTIME DESTINATION ".")
+    qt_generate_deploy_script(
+        TARGET MedleyStew
+        OUTPUT_SCRIPT qt_deploy_script
+        CONTENT [=[
+            set(QT_DEPLOY_BIN_DIR ".")
+            set(QT_DEPLOY_PLUGINS_DIR ".")
+            qt_deploy_runtime_dependencies(
+                EXECUTABLE "$<TARGET_FILE:MedleyStew>"
+                GENERATE_QT_CONF
+                NO_OVERWRITE
+                NO_TRANSLATIONS
+            )
+        ]=]
+    )
+    install(SCRIPT "${qt_deploy_script}")
+
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        get_filename_component(mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        find_file(MEDLEYSTEW_MINGW_GCC_RUNTIME
+            NAMES libgcc_s_seh-1.dll libgcc_s_dw2-1.dll libgcc_s_sjlj-1.dll
+            PATHS "${mingw_bin}" NO_DEFAULT_PATH REQUIRED)
+        find_file(MEDLEYSTEW_MINGW_CPP_RUNTIME NAMES libstdc++-6.dll
+            PATHS "${mingw_bin}" NO_DEFAULT_PATH REQUIRED)
+        find_file(MEDLEYSTEW_MINGW_THREAD_RUNTIME NAMES libwinpthread-1.dll
+            PATHS "${mingw_bin}" NO_DEFAULT_PATH REQUIRED)
+        install(FILES "${MEDLEYSTEW_MINGW_GCC_RUNTIME}" "${MEDLEYSTEW_MINGW_CPP_RUNTIME}"
+            "${MEDLEYSTEW_MINGW_THREAD_RUNTIME}" DESTINATION ".")
+    endif()
+
+    find_program(MEDLEYSTEW_TECTONIC_EXECUTABLE NAMES tectonic)
+    if(MEDLEYSTEW_TECTONIC_EXECUTABLE)
+        install(PROGRAMS "${MEDLEYSTEW_TECTONIC_EXECUTABLE}" DESTINATION "." RENAME tectonic.exe)
+    endif()
+
     set(MEDLEYSTEW_RUN_DIR "${PROJECT_SOURCE_DIR}/bin" CACHE PATH
         "Directory for the runnable Windows build")
-    set(deployment_image "${PROJECT_BINARY_DIR}/deploy/$<CONFIG>/image")
     add_custom_target(MedleyStewDeploy ALL
         COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}"
-            --config "$<CONFIG>" --prefix "${deployment_image}"
-        COMMAND "${CMAKE_COMMAND}" "-DSTAGE=${deployment_image}" "-DDESTINATION=${MEDLEYSTEW_RUN_DIR}"
-            -P "${PROJECT_SOURCE_DIR}/cmake/PublishWindowsBuild.cmake"
+            --config "$<CONFIG>" --prefix "${MEDLEYSTEW_RUN_DIR}"
         DEPENDS MedleyStew
         COMMENT "Deploying MedleyStew to ${MEDLEYSTEW_RUN_DIR}"
         VERBATIM
