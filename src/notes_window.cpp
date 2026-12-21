@@ -292,7 +292,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     });
     connect(compare, &QCheckBox::toggled, this, updateWorkspace);
     connect(returnToEditor, &QPushButton::clicked, this, [reviewTab] { reviewTab->setChecked(false); });
-    connect(editor_, &QTextEdit::textChanged, reviewPane_, &ReviewPane::noteChanged);
+    connect(editor_, &QTextEdit::textChanged, this, [this] {
+        reviewPane_->noteChanged(editor_->textCursor().blockNumber());
+    });
 
     auto* footer = new QWidget(frame);
     footer->setObjectName("footer");
@@ -346,11 +348,18 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPushButton#styleCard:focus { border: 2px solid #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
-        QWidget#reviewTools QPushButton, QPushButton#reviewRetry {
+        QWidget#reviewTools QPushButton, QPushButton#reviewRetry,
+        QPushButton#reviewPreviousPage, QPushButton#reviewNextPage {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
         QWidget#reviewTools QPushButton:hover, QPushButton#reviewRetry:hover { background: #eaf1ec; }
+        QPushButton#reviewPreviousPage:hover, QPushButton#reviewNextPage:hover { background: #e3ede7; }
+        QPushButton#reviewPreviousPage:disabled, QPushButton#reviewNextPage:disabled { color: #77847e; }
+        QSpinBox#reviewPageNumber {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 4px; padding: 3px 5px; min-width: 54px;
+        }
         QWidget#reviewTools QPushButton:checked { background: #deece4; color: #244b3f; }
         QWidget#reviewTools QPushButton:focus, QPushButton#reviewRetry:focus { border-color: #528475; }
         QWidget#reviewPdfPanel { background: #f4f7f4; }
@@ -474,6 +483,7 @@ bool NotesWindow::saveNote(bool choosePath)
     name_ = QFileInfo(path).completeBaseName();
     editor_->document()->setModified(false);
     updateTitle();
+    reviewPane_->noteSaved();
     return true;
 }
 

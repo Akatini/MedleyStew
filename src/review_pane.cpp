@@ -2,6 +2,7 @@
 #include "latex_compiler.h"
 #include "note_styles.h"
 
+#include <QBuffer>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,15 +13,26 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStackedLayout>
 #include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <utility>
+
+struct ReviewPane::PdfSnapshot
+{
+    QBuffer buffer;
+    QPdfDocument document;
+};
+
 ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     : QWidget(parent), document_(document), sourceView_(new QPlainTextEdit(this)),
-      pdfDocument_(new QPdfDocument(this)), pdfView_(new QPdfView(this)),
-      pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
+      pdfView_(new QPdfView(this)), pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
+      previousPage_(new QPushButton(tr("上一页"), this)), pageNumber_(new QSpinBox(this)),
+      nextPage_(new QPushButton(tr("下一页"), this)),
       pages_(new QStackedLayout(this)), compiler_(new LatexCompiler(this)), debounce_(new QTimer(this))
 {
     setObjectName("reviewPane");
@@ -48,8 +60,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     auto pdfPalette = pdfView_->palette();
     pdfPalette.setColor(QPalette::Dark, QColor("#eaf0ec"));
     pdfView_->setPalette(pdfPalette);
-    pdfView_->setDocument(pdfDocument_);
-    pdfView_->setPageMode(QPdfView::PageMode::MultiPage);
+    pdfView_->setPageMode(QPdfView::PageMode::SinglePage);
     pdfView_->setDocumentMargins(QMargins(18, 18, 18, 18));
     layout->addWidget(pdfView_, 1);
     auto* footer = new QHBoxLayout();
@@ -60,6 +71,24 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
     retry_->setObjectName("reviewRetry");
     retry_->hide();
     footer->addWidget(retry_);
+    previousPage_->setObjectName("reviewPreviousPage");
+    nextPage_->setObjectName("reviewNextPage");
+    pageNumber_->setObjectName("reviewPageNumber");
+    pageNumber_->setAccessibleName(tr("PDF 页码"));
+    pageNumber_->setToolTip(tr("输入页码，按回车跳转"));
+    pageNumber_->setAlignment(Qt::AlignCenter);
+    pageNumber_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    pageNumber_->setKeyboardTracking(false);
+    footer->addWidget(previousPage_);
+    footer->addWidget(pageNumber_);
+    footer->addWidget(nextPage_);
+    connect(previousPage_, &QPushButton::clicked, this,
+            [this] { showPage(pdfView_->pageNavigator()->currentPage() - 1); });
+    connect(nextPage_, &QPushButton::clicked, this,
+            [this] { showPage(pdfView_->pageNavigator()->currentPage() + 1); });
+    connect(pageNumber_, &QSpinBox::valueChanged, this, [this](int page) { showPage(page - 1); });
+    connect(pdfView_->pageNavigator(), &QPdfPageNavigator::currentPageChanged, this, &ReviewPane::updatePageControls);
+    updatePageControls();
     layout->addLayout(footer);
     pages_->addWidget(pdfPanel);
 
@@ -91,7 +120,6 @@ ReviewPane::ReviewPane(const QTextDocument& document, QWidget* parent)
 ReviewPane::~ReviewPane()
 {
     pdfView_->setDocument(nullptr);
-    pdfDocument_->close();
 }
 
 void ReviewPane::setActive(bool active)
@@ -130,9 +158,15 @@ void ReviewPane::setComparing(bool comparing)
     pdfView_->setZoomMode(comparing ? QPdfView::ZoomMode::FitToWidth : QPdfView::ZoomMode::FitInView);
 }
 
-void ReviewPane::noteChanged()
+void ReviewPane::noteChanged(int paragraph)
 {
+    editedParagraph_ = paragraph;
     refresh(false);
+}
+
+void ReviewPane::noteSaved()
+{
+    refresh(true);
 }
 
 void ReviewPane::refresh(bool immediate)
@@ -143,7 +177,7 @@ void ReviewPane::refresh(bool immediate)
     if (view_ == View::Source) {
         updateSource();
     } else {
-        const auto source = NoteStyles::toLatex(document_).toUtf8();
+        const auto source = NoteStyles::toLatex(document_, &paragraphLines_).toUtf8();
         if (source != desiredSource_ || immediate) {
             desiredSource_ = source;
             schedulePdf(immediate ? 0 : 250);
@@ -176,10 +210,10 @@ void ReviewPane::schedulePdf(int delay)
     pdfStatus_->setToolTip({});
     if (desiredSource_ == displayedSource_) {
         debounce_->stop();
-        pdfStatus_->setText(tr("共 %1 页").arg(pdfDocument_->pageCount()));
+        pdfStatus_->clear();
         return;
     }
-    pdfStatus_->setText(pdfDocument_->pageCount() == 0 ? tr("正在编译 LaTeX…") : tr("正在更新 PDF…"));
+    pdfStatus_->setText(shownPdf_ ? tr("正在更新 PDF…") : tr("正在编译 LaTeX…"));
     debounce_->start(delay);
 }
 
@@ -195,7 +229,9 @@ void ReviewPane::startPdf()
         return;
     }
     compilingSource_ = desiredSource_;
-    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview);
+    compilingParagraph_ = editedParagraph_;
+    const int sourceLine = paragraphLines_.value(compilingParagraph_, 0);
+    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview, sourceLine);
 }
 
 bool ReviewPane::acceptResult()
@@ -213,29 +249,70 @@ bool ReviewPane::acceptResult()
     return true;
 }
 
-void ReviewPane::finishPdf(const QByteArray& pdf)
+void ReviewPane::finishPdf(const QByteArray& pdf, const QList<int>& sourcePages)
 {
     if (!acceptResult()) {
         return;
     }
 
     auto* navigator = pdfView_->pageNavigator();
-    const int page = qMax(0, navigator->currentPage());
+    const int current = qMax(0, navigator->currentPage());
     const QPointF location = navigator->currentLocation();
-    pdfDocument_->close();
-    pdfBuffer_.close();
-    pdfBuffer_.setData(pdf);
-    pdfBuffer_.open(QIODevice::ReadOnly);
-    pdfDocument_->load(&pdfBuffer_);
-    if (pdfDocument_->status() != QPdfDocument::Status::Ready || pdfDocument_->pageCount() < 1) {
-        displayedSource_.clear();
+    auto snapshot = std::make_unique<PdfSnapshot>();
+    snapshot->buffer.setData(pdf);
+    snapshot->buffer.open(QIODevice::ReadOnly);
+    snapshot->document.load(&snapshot->buffer);
+    const int pageCount = snapshot->document.pageCount();
+    if (snapshot->document.status() != QPdfDocument::Status::Ready || pageCount < 1) {
         pdfStatus_->setText(tr("无法读取 PDF"));
         retry_->show();
         return;
     }
-    navigator->jump(qMin(page, pdfDocument_->pageCount() - 1), location);
+
+    int page = qMin(current, pageCount - 1);
+    if (editedParagraph_ >= 0 && editedParagraph_ == compilingParagraph_) {
+        const int fallback = page;
+        int distance = pageCount;
+        for (const auto mappedPage : sourcePages) {
+            if (mappedPage >= 0 && mappedPage < pageCount && qAbs(mappedPage - fallback) < distance) {
+                page = mappedPage;
+                distance = qAbs(mappedPage - fallback);
+            }
+        }
+    }
+
+    // Switch documents and select the target before Qt paints the first page.
+    pdfView_->setUpdatesEnabled(false);
+    auto previous = std::exchange(shownPdf_, std::move(snapshot));
+    pdfView_->setDocument(&shownPdf_->document);
+    pdfView_->pageNavigator()->jump(page, page == current ? location : QPointF{});
+    pdfView_->setUpdatesEnabled(true);
     displayedSource_ = compilingSource_;
+    editedParagraph_ = -1;
+    updatePageControls();
     schedulePdf();
+}
+
+void ReviewPane::showPage(int page)
+{
+    if (!shownPdf_ || page < 0 || page >= shownPdf_->document.pageCount()) {
+        return;
+    }
+    editedParagraph_ = -1;
+    pdfView_->pageNavigator()->jump(page, {});
+}
+
+void ReviewPane::updatePageControls()
+{
+    const int count = shownPdf_ ? shownPdf_->document.pageCount() : 0;
+    const int current = qBound(0, pdfView_->pageNavigator()->currentPage(), qMax(0, count - 1));
+    const QSignalBlocker blockSignals(pageNumber_);
+    pageNumber_->setRange(count > 0 ? 1 : 0, count);
+    pageNumber_->setValue(count > 0 ? current + 1 : 0);
+    pageNumber_->setSuffix(tr(" / %1").arg(count));
+    pageNumber_->setEnabled(count > 1);
+    previousPage_->setEnabled(current > 0);
+    nextPage_->setEnabled(current + 1 < count);
 }
 
 void ReviewPane::reset()
@@ -243,8 +320,9 @@ void ReviewPane::reset()
     sourceView_->clear();
     desiredSource_.clear();
     displayedSource_.clear();
-    pdfDocument_->close();
-    pdfBuffer_.close();
-    pdfBuffer_.setData({});
+    editedParagraph_ = -1;
+    pdfView_->setDocument(nullptr);
+    shownPdf_.reset();
+    updatePageControls();
     refresh(true);
 }

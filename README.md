@@ -15,9 +15,11 @@
 
 PDF 审阅和导出使用程序目录中的 `tex-runtime/bundle.zip`，支持当前内置笔记模板离线编译。预览编译超时会保留最近一次生成的 PDF，并提供重试入口。
 
+PDF 预览每次绘制当前页。全文重新分页后，预览会跟到刚编辑的段落所在页。也可以用上一页、下一页或页码跳转。手动翻页优先于当前正在进行的预览更新，保存笔记会立即触发尚未完成的更新。
+
 ## 构建
 
-需要 CMake 3.21 及以上、支持 C++20 的编译器，以及与编译器匹配的 Qt 6.5 及以上版本（Widgets 和 PDF Widgets）。Windows 上使用 MSYS2 的 UCRT64 环境时，Qt 软件包为 `mingw-w64-ucrt-x86_64-qt6-base` 和 `mingw-w64-ucrt-x86_64-qt6-pdf`。
+需要 CMake 3.21 及以上、支持 C++20 的编译器、zlib，以及与编译器匹配的 Qt 6.5 及以上版本（Widgets 和 PDF Widgets）。Windows 上使用 MSYS2 的 UCRT64 环境时，Qt 软件包为 `mingw-w64-ucrt-x86_64-qt6-base` 和 `mingw-w64-ucrt-x86_64-qt6-pdf`。
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
