@@ -74,18 +74,36 @@ NotesWindow::NotesWindow(QWidget* parent)
     menus->setNativeMenuBar(false);
     auto* fileMenu = menus->addMenu(tr("文件"));
     auto* editMenu = menus->addMenu(tr("编辑"));
-    auto* pageMenu = menus->addMenu(tr("页面"));
 
+    auto* layoutTab = new QPushButton(tr("布局"), header);
+    layoutTab->setObjectName("layoutTab");
+    layoutTab->setCheckable(true);
     auto* stylesTab = new QPushButton(tr("样式"), header);
     stylesTab->setObjectName("stylesTab");
     stylesTab->setCheckable(true);
     auto* reviewTab = new QPushButton(tr("审阅"), header);
     reviewTab->setObjectName("reviewTab");
     reviewTab->setCheckable(true);
+    auto* toolTabs = new QButtonGroup(header);
+    toolTabs->setExclusive(false);
+    toolTabs->addButton(layoutTab);
+    toolTabs->addButton(stylesTab);
+    toolTabs->addButton(reviewTab);
+    connect(toolTabs, &QButtonGroup::buttonToggled, this, [toolTabs](QAbstractButton* active, bool checked) {
+        if (!checked) {
+            return;
+        }
+        for (auto* tab : toolTabs->buttons()) {
+            if (tab != active) {
+                tab->setChecked(false);
+            }
+        }
+    });
     editStatus_ = new QLabel(header);
     editStatus_->setObjectName("editStatus");
     editStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    headerLayout->addWidget(layoutTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(reviewTab, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
@@ -115,18 +133,33 @@ NotesWindow::NotesWindow(QWidget* parent)
     redo->setEnabled(false);
     editMenu->addSeparator();
     auto* editSource = editMenu->addAction(tr("编辑 LaTeX 源码…"), this, &NotesWindow::editLatex);
-    auto* insertBreak = pageMenu->addAction(tr("插入分页符"), this, [this] {
+    auto* removeBreak = editMenu->addAction(tr("移除段前分页符"), this, [this] {
+        NoteStyles::setPageBreak(editor_->textCursor(), false);
+        editor_->setFocus();
+    });
+    connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+
+    auto* layoutTools = new QWidget(frame);
+    layoutTools->setObjectName("layoutTools");
+    auto* layoutRow = new QHBoxLayout(layoutTools);
+    layoutRow->setContentsMargins(24, 12, 24, 12);
+    auto* breaksButton = new QPushButton(tr("分隔符"), layoutTools);
+    breaksButton->setObjectName("layoutBreaks");
+    auto* breaksMenu = new QMenu(breaksButton);
+    auto* insertBreak = breaksMenu->addAction(tr("分页符"), this, [this] {
         editor_->setTextCursor(NoteStyles::insertPageBreak(editor_->textCursor()));
         editor_->setFocus();
         editor_->ensureCursorVisible();
     });
     insertBreak->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
+    insertBreak->setShortcutVisibleInContextMenu(true);
     addAction(insertBreak);
-    auto* removeBreak = pageMenu->addAction(tr("移除段前分页符"), this, [this] {
-        NoteStyles::setPageBreak(editor_->textCursor(), false);
-        editor_->setFocus();
-    });
-    connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+    breaksButton->setMenu(breaksMenu);
+    layoutRow->addWidget(breaksButton);
+    layoutRow->addStretch();
+    layout->addWidget(layoutTools);
+    layoutTools->hide();
+    connect(layoutTab, &QPushButton::toggled, layoutTools, &QWidget::setVisible);
 
     auto* formatting = new QWidget(frame);
     formatting->setObjectName("styleGallery");
@@ -324,8 +357,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         paperView_->changeZoom(steps);
     };
-    auto* zoomIn = pageMenu->addAction(tr("放大"), this, [zoom] { zoom(1); });
-    auto* zoomOut = pageMenu->addAction(tr("缩小"), this, [zoom] { zoom(-1); });
+    auto* zoomIn = new QAction(tr("放大"), this);
+    auto* zoomOut = new QAction(tr("缩小"), this);
+    connect(zoomIn, &QAction::triggered, this, [zoom] { zoom(1); });
+    connect(zoomOut, &QAction::triggered, this, [zoom] { zoom(-1); });
     zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal),
                           QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Equal)});
     zoomOut->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
@@ -359,18 +394,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setActive(reviewing);
         updateCommands();
     };
-    connect(reviewTab, &QPushButton::toggled, this, [=, this](bool reviewing) {
-        if (reviewing) {
-            stylesTab->setChecked(false);
-        }
+    connect(reviewTab, &QPushButton::toggled, this, [this, updateWorkspace](bool reviewing) {
         updateWorkspace();
         if (!reviewing) {
             editor_->setFocus();
-        }
-    });
-    connect(stylesTab, &QPushButton::toggled, this, [reviewTab](bool expanded) {
-        if (expanded) {
-            reviewTab->setChecked(false);
         }
     });
     connect(compare, &QCheckBox::toggled, this, updateWorkspace);
@@ -418,19 +445,31 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QPushButton#stylesTab, QPushButton#reviewTab, QPushButton#returnToEditor,
+        QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab, QPushButton#returnToEditor,
         QPushButton#createStyle, QPushButton#clearStyle {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QPushButton#stylesTab:hover, QPushButton#reviewTab:hover,
+        QPushButton#layoutTab:hover, QPushButton#stylesTab:hover, QPushButton#reviewTab:hover,
         QPushButton#returnToEditor:hover, QPushButton#createStyle:hover, QPushButton#clearStyle:hover {
             background: #eaf1ec;
         }
-        QPushButton#stylesTab:checked, QPushButton#reviewTab:checked { background: #deece4; color: #244b3f; }
-        QPushButton#stylesTab:focus, QPushButton#reviewTab:focus,
+        QPushButton#layoutTab:checked, QPushButton#stylesTab:checked, QPushButton#reviewTab:checked {
+            background: #deece4; color: #244b3f;
+        }
+        QPushButton#layoutTab:focus, QPushButton#stylesTab:focus, QPushButton#reviewTab:focus,
         QPushButton#returnToEditor:focus, QPushButton#createStyle:focus, QPushButton#clearStyle:focus {
             border-color: #528475;
+        }
+        QWidget#layoutTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QPushButton#layoutBreaks {
+            background: #fffefa; border: 1px solid #dbe4de;
+            border-radius: 6px; padding: 6px 24px 6px 10px; font-size: 13px;
+        }
+        QPushButton#layoutBreaks:hover { background: #eaf1ec; }
+        QPushButton#layoutBreaks:focus { border-color: #528475; }
+        QPushButton#layoutBreaks::menu-indicator {
+            subcontrol-origin: padding; subcontrol-position: right center; right: 7px;
         }
         QWidget#styleGallery { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
         QFrame#styleStrip { background: #ffffff; border: 1px solid #dbe4de; border-radius: 6px; }
