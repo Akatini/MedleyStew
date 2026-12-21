@@ -1,5 +1,7 @@
 #pragma once
 
+#include "latex/latex_compiler.h"
+
 #include <QList>
 #include <QWidget>
 
@@ -13,10 +15,11 @@ class QStackedLayout;
 class QSpinBox;
 class QTextDocument;
 class QTimer;
-class LatexCompiler;
 
 class ReviewPane final : public QWidget
 {
+    Q_OBJECT
+
 public:
     enum class View { Source, Pdf };
     enum class PageMode { SinglePage, Continuous };
@@ -28,27 +31,35 @@ public:
     void setView(View view);
     void setPageMode(PageMode mode);
     void setComparing(bool comparing);
-    void followEditorPage(int page);
-    void noteChanged(int paragraph);
+    void setScrollSync(bool enabled);
+    void followEditorScroll(int offset);
+    void noteChanged();
     void noteSaved();
     void reset();
+
+signals:
+    void previewPaperSizeChanged(const QSize& size);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    struct PdfSnapshot;
+
     void updateSource();
     void refresh(bool immediate);
     void schedulePdf(int delay = 250);
     void startPdf();
     bool acceptResult();
-    void finishPdf(const QByteArray& pdf, const QList<int>& sourcePages);
+    void finishPdf(const QByteArray& pdf, const LatexLinePositions& positions);
+    void mapPdfLines(PdfSnapshot& snapshot, const LatexLinePositions& positions) const;
+    void syncPreviewPosition();
+    QSize pdfPageSize(int page) const;
+    int pdfPageTop(int page) const;
     int currentPage() const;
     void showPage(int page, bool startAtBottom = false);
     void updateZoomMode();
     void updatePageControls();
-
-    struct PdfSnapshot;
 
     const QTextDocument& document_;
     QPlainTextEdit* sourceView_;
@@ -71,8 +82,7 @@ private:
     PageMode pageMode_ = PageMode::SinglePage;
     bool active_ = false;
     bool comparing_ = false;
+    bool scrollSync_ = false;
     int wheelTurnDelta_ = 0;
-    int editorPage_ = 1;
-    int editedParagraph_ = -1;
-    int compilingParagraph_ = -1;
+    int editorScroll_ = 0;
 };

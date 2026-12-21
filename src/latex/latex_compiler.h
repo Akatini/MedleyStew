@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QList>
 #include <QProcess>
@@ -7,6 +8,13 @@
 #include <QTimer>
 
 #include <memory>
+
+struct LatexLinePosition {
+    int page;
+    qreal baseline;
+};
+
+using LatexLinePositions = QHash<int, QList<LatexLinePosition>>;
 
 class LatexCompiler final : public QObject
 {
@@ -20,11 +28,11 @@ public:
     ~LatexCompiler() override;
 
     bool isRunning() const;
-    void compile(const QByteArray& source, Job job, int sourceLine = 0);
+    void compile(const QByteArray& source, Job job, const QList<int>& sourceLines = {});
     void cancel();
 
 signals:
-    void ready(const QByteArray& pdf, const QList<int>& sourcePages);
+    void ready(const QByteArray& pdf, const LatexLinePositions& positions);
     void failed(LatexCompiler::Error error, const QString& message);
     void cancelled();
 
@@ -35,7 +43,7 @@ private:
     std::unique_ptr<QTemporaryDir> job_;
     QProcess process_;
     QTimer deadline_;
-    int sourceLine_ = 0;
+    QList<int> sourceLines_;
     bool cancelling_ = false;
     bool timedOut_ = false;
 };

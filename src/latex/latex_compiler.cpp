@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -42,40 +43,77 @@ QByteArray readSyncTex(const QString& path)
     return status == Z_STREAM_END ? source : QByteArray{};
 }
 
-QList<int> pagesForSourceLine(const QString& syncTexPath, int sourceLine)
+int takeNumber(QByteArrayView& record)
 {
-    const QByteArray syncTex = readSyncTex(syncTexPath);
-    QByteArray match;
-    QList<int> pages;
+    if (record.isEmpty()) {
+        return 0;
+    }
+    int value = 0;
+    const auto end = record.data() + record.size();
+    const auto [next, error] = std::from_chars(record.data(), end, value);
+    record = error == std::errc{} && next != end ? record.sliced(next - record.data() + 1) : QByteArrayView{};
+    return value;
+}
+
+LatexLinePositions readLinePositions(const QString& path, const QList<int>& sourceLines)
+{
+    const auto syncTex = readSyncTex(path);
+    const QSet<int> tracked(sourceLines.begin(), sourceLines.end());
+    LatexLinePositions positions;
+    int noteTag = 0;
     int sheet = 0;
-    // SyncTeX sheet records enclose the horizontal boxes for a physical PDF page.
+    int depth = 0;
+    int baseline = 0;
+    int sourceLine = 0;
+    int unit = 1;
+    int magnification = 1000;
+    int offset = 0;
+    constexpr qreal ScaledPointToPdfPoint = 72.0 / (72.27 * 65536);
     for (qsizetype first = 0; first < syncTex.size();) {
         const qsizetype newline = syncTex.indexOf('\n', first);
-        const auto record = QByteArrayView(syncTex).sliced(first,
+        auto record = QByteArrayView(syncTex).sliced(first,
             (newline < 0 ? syncTex.size() : newline) - first).trimmed();
         first = newline < 0 ? syncTex.size() : newline + 1;
         if (record.startsWith("Input:")) {
-            const auto split = record.indexOf(':', 6);
-            if (split > 6 && QFileInfo(QString::fromUtf8(record.sliced(split + 1))).fileName() == "note.tex") {
-                match = record.sliced(6, split - 6).toByteArray() + ',' + QByteArray::number(sourceLine);
+            record = record.sliced(6);
+            const int tag = takeNumber(record);
+            if (QFileInfo(QString::fromUtf8(record)).fileName() == "note.tex") {
+                noteTag = tag;
             }
+        } else if (record.startsWith("Unit:")) {
+            record = record.sliced(5);
+            unit = takeNumber(record);
+        } else if (record.startsWith("Magnification:")) {
+            record = record.sliced(14);
+            magnification = takeNumber(record);
+        } else if (record.startsWith("Y Offset:")) {
+            record = record.sliced(9);
+            offset = takeNumber(record);
         } else if (record.startsWith('{')) {
-            const auto start = record.data() + 1;
-            if (std::from_chars(start, record.data() + record.size(), sheet).ec != std::errc{}) {
-                sheet = 0;
-            }
+            record = record.sliced(1);
+            sheet = takeNumber(record);
+            depth = 0;
         } else if (record.startsWith('}')) {
             sheet = 0;
-        } else if (sheet > 0 && !match.isEmpty() && record.size() > match.size() + 1
-                   && (record.front() == '(' || record.front() == 'h')
-                   && record.sliced(1).startsWith(match)
-                   && (record[match.size() + 1] == ':' || record[match.size() + 1] == ',')) {
-            if (pages.isEmpty() || pages.last() != sheet - 1) {
-                pages.append(sheet - 1);
+        } else if (sheet > 0 && record.startsWith('(')) {
+            if (++depth != 1) {
+                continue;
             }
+            record = record.sliced(1);
+            const int tag = takeNumber(record);
+            const int line = takeNumber(record);
+            takeNumber(record);
+            const int y = takeNumber(record);
+            const int width = takeNumber(record);
+            const int height = takeNumber(record);
+            baseline = y;
+            sourceLine = tag == noteTag && tracked.contains(line) && width > 0 && height > 0 ? line : 0;
+        } else if (sheet > 0 && record.startsWith(')') && depth > 0 && --depth == 0 && sourceLine > 0) {
+            const qreal y = (baseline * qreal(unit) * magnification / 1000 + offset) * ScaledPointToPdfPoint;
+            positions[sourceLine].append({sheet - 1, y});
         }
     }
-    return pages;
+    return positions;
 }
 
 }
@@ -109,7 +147,7 @@ bool LatexCompiler::isRunning() const
     return job_ != nullptr;
 }
 
-void LatexCompiler::compile(const QByteArray& source, Job job, int sourceLine)
+void LatexCompiler::compile(const QByteArray& source, Job job, const QList<int>& sourceLines)
 {
     if (isRunning()) {
         return;
@@ -149,7 +187,7 @@ void LatexCompiler::compile(const QByteArray& source, Job job, int sourceLine)
     };
     if (job != Job::Export) {
         arguments.append({QStringLiteral("--reruns"), QStringLiteral("0")});
-        if (sourceLine > 0) {
+        if (!sourceLines.isEmpty()) {
             arguments.append(QStringLiteral("--synctex"));
         }
     }
@@ -157,7 +195,7 @@ void LatexCompiler::compile(const QByteArray& source, Job job, int sourceLine)
 
     cancelling_ = false;
     timedOut_ = false;
-    sourceLine_ = job == Job::Preview ? sourceLine : 0;
+    sourceLines_ = job == Job::Preview ? sourceLines : QList<int>{};
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("TECTONIC_CACHE_DIR"), runtime.filePath(QStringLiteral("cache")));
     process_.setProcessEnvironment(environment);
@@ -213,10 +251,10 @@ void LatexCompiler::finish(int exitCode, QProcess::ExitStatus exitStatus)
         fail(Error::Compile, tr("未能读取编译生成的 PDF。"));
         return;
     }
-    const auto sourcePages = sourceLine_ > 0
-        ? pagesForSourceLine(job_->filePath(QStringLiteral("note.synctex.gz")), sourceLine_) : QList<int>{};
+    const auto positions = sourceLines_.isEmpty() ? LatexLinePositions{}
+        : readLinePositions(job_->filePath(QStringLiteral("note.synctex.gz")), sourceLines_);
     job_.reset();
-    emit ready(pdf, sourcePages);
+    emit ready(pdf, positions);
 }
 
 void LatexCompiler::fail(Error error, const QString& message)

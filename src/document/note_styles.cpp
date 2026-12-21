@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QFile>
 #include <QFont>
+#include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -104,8 +105,33 @@ QTextCharFormat regularFormat(Style style, const HeadingStyle& heading)
     format.setFontFamilies({QStringLiteral("Times New Roman"),
                             style == Style::Heading ? heading.font : QString::fromLatin1(spec.cjkFont)});
     format.setFontPointSize(style == Style::Heading ? heading.size : spec.size);
+    format.setFontHintingPreference(QFont::PreferNoHinting);
+    if (style == Style::Body) {
+        // Account for Qt's whole-pixel font size and the shrinkable glue in the TeX body style.
+        const qreal bodyPixels = spec.size * 4.0 / 3.0;
+        format.setFontLetterSpacingType(QFont::PercentageSpacing);
+        format.setFontLetterSpacing(100.0 * (bodyPixels - 0.1) / qRound(bodyPixels));
+    }
     format.setForeground(QColor(QString::fromLatin1(spec.color)));
     return format;
+}
+
+qreal paragraphLineHeight(Style style, const QTextCharFormat& text)
+{
+    const qreal headingHeight = style == Style::Heading ? text.fontPointSize() + 4.0 : 0.0;
+    return qMax(qreal(definition(style).lineHeight), headingHeight) * 4.0 / 3.0;
+}
+
+void setParagraphTopMargin(QTextBlockFormat& format, Style style, const QTextCharFormat& text)
+{
+    const bool beginsPaper = format.pageBreakPolicy().testFlag(QTextFormat::PageBreak_AlwaysBefore);
+    if (beginsPaper) {
+        const QFontMetricsF metrics(text.font());
+        const qreal baseline = qMax(paragraphLineHeight(style, text), metrics.height()) - metrics.descent();
+        format.setTopMargin(qMax(0.0, pageLayout().firstBaseline * 4.0 / 3.0 - baseline));
+    } else {
+        format.setTopMargin(definition(style).spaceBefore * 4.0 / 3.0);
+    }
 }
 
 void setStyle(QTextBlock block, Style style, const HeadingStyle& heading)
@@ -131,11 +157,10 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading)
     QTextBlockFormat format = block.blockFormat();
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setAlignment(spec.alignment);
-    format.setTopMargin(spec.spaceBefore * 4.0 / 3.0);
+    setParagraphTopMargin(format, style, charFormat);
     format.setBottomMargin(spec.spaceAfter * 4.0 / 3.0);
     format.setTextIndent(style == Style::Body ? 22 * 4.0 / 3.0 : 0);
-    format.setLineHeight(qMax(spec.lineHeight, style == Style::Heading ? heading.size + 4 : 0)
-                             * 4.0 / 3.0, QTextBlockFormat::MinimumHeight);
+    format.setLineHeight(paragraphLineHeight(style, charFormat), QTextBlockFormat::MinimumHeight);
     cursor.setBlockFormat(format);
     cursor.setBlockCharFormat(charFormat);
 
@@ -340,7 +365,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
         }
         Paragraph paragraph{spec->style, {}, std::exchange(pendingBreak, false)};
         line = line.sliced(QLatin1StringView(spec->command).size() + 1);
-        if (!readRuns(line, paragraph.runs) || !line.isEmpty()) {
+        if (!readRuns(line, paragraph.runs) || (!line.isEmpty() && !(inList && line == u"\\par"))) {
             return std::nullopt;
         }
         paragraphs.append(paragraph);
@@ -404,6 +429,8 @@ void setPageBreak(QTextCursor cursor, bool enabled)
     if (policy.testFlag(QTextFormat::PageBreak_AlwaysBefore) != enabled) {
         policy.setFlag(QTextFormat::PageBreak_AlwaysBefore, enabled);
         format.setPageBreakPolicy(policy);
+        const auto style = styleOf(cursor.block());
+        setParagraphTopMargin(format, style, regularFormat(style, headingStyle(*cursor.document())));
         cursor.setBlockFormat(format);
     }
 }
@@ -516,7 +543,12 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         if (style == Style::Body && block.text().isEmpty()) {
             result += QStringLiteral("\\ArchiveBlank{}\n");
         } else {
-            result += QString::fromLatin1(definition(style).command) + u'{' + blockContent(block) + QStringLiteral("}\n");
+            result += QString::fromLatin1(definition(style).command) + u'{' + blockContent(block) + u'}';
+            if (style == Style::Checklist) {
+                // End the paragraph on the item's source line for SyncTeX.
+                result += QStringLiteral("\\par");
+            }
+            result += u'\n';
         }
         ++line;
     }

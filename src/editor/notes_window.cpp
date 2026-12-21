@@ -230,6 +230,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     compare->setObjectName("reviewCompare");
     compare->setChecked(true);
     previewOptions->addWidget(compare);
+    auto* followEditor = new QCheckBox(tr("跟随编辑"), reviewTools);
+    followEditor->setObjectName("reviewScrollSync");
+    followEditor->setToolTip(tr("滚动左侧编辑区时，右侧预览跟随到对应位置"));
+    previewOptions->addWidget(followEditor);
 
     auto* divider = new QFrame(reviewTools);
     divider->setObjectName("reviewDivider");
@@ -253,6 +257,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     workspace->setHandleWidth(5);
     workspace->addWidget(paperView_);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
+    connect(reviewPane_, &ReviewPane::previewPaperSizeChanged, paperView_, &PaperView::setPreviewPaperSize);
     connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
         const bool source = sourceReview->isChecked();
         reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
@@ -262,6 +267,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setPageMode(scrolledPages->isChecked() ? ReviewPane::PageMode::Continuous
                                                            : ReviewPane::PageMode::SinglePage);
     });
+    connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
     workspace->addWidget(reviewPane_);
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
@@ -285,6 +291,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewTools->setVisible(reviewing);
         paperView_->setVisible(!reviewing || comparing);
         pagePosition_->setVisible(!reviewing || comparing);
+        followEditor->setEnabled(comparing);
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(reviewing);
         if (comparing) {
@@ -309,9 +316,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     });
     connect(compare, &QCheckBox::toggled, this, updateWorkspace);
     connect(returnToEditor, &QPushButton::clicked, this, [reviewTab] { reviewTab->setChecked(false); });
-    connect(editor_, &QTextEdit::textChanged, this, [this] {
-        reviewPane_->noteChanged(editor_->textCursor().blockNumber());
-    });
+    connect(editor_, &QTextEdit::textChanged, reviewPane_, &ReviewPane::noteChanged);
 
     auto* footer = new QWidget(frame);
     footer->setObjectName("footer");
@@ -331,6 +336,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
     connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &NotesWindow::updatePagePosition);
+    connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, reviewPane_, &ReviewPane::followEditorScroll);
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
 
@@ -381,6 +387,8 @@ NotesWindow::NotesWindow(QWidget* parent)
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
         QWidget#reviewTools QPushButton:hover, QPushButton#reviewRetry:hover { background: #eaf1ec; }
+        QWidget#reviewTools QPushButton { padding: 5px 7px; }
+        QWidget#reviewTools QCheckBox { spacing: 3px; font-size: 13px; }
         QPushButton#reviewPreviousPage:hover, QPushButton#reviewNextPage:hover { background: #e3ede7; }
         QPushButton#reviewPreviousPage:disabled, QPushButton#reviewNextPage:disabled { color: #77847e; }
         QSpinBox#reviewPageNumber {
@@ -702,9 +710,6 @@ void NotesWindow::updatePagePosition()
     const int page = editor_->visiblePage();
     pagePosition_->setText(tr("第 %1 页，共 %2 页")
         .arg(page).arg(qMax(1, editor_->document()->pageCount())));
-    if (editor_->hasFocus()) {
-        reviewPane_->followEditorPage(page);
-    }
 }
 
 void NotesWindow::closeEvent(QCloseEvent* event)
