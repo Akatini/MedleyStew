@@ -51,7 +51,7 @@ public:
     std::optional<ParagraphLength> length() const
     {
         static const QRegularExpression expression(
-            QStringLiteral(R"(^\s*([\d.,]+)\s*(磅|pt|行|字符|字|厘米|cm)?\s*$)"),
+            QStringLiteral(R"(^\s*([+-]?[\d.,]+)\s*(磅|pt|行|字符|字|厘米|cm)?\s*$)"),
             QRegularExpression::CaseInsensitiveOption);
         const auto match = expression.match(text());
         bool valid = false;
@@ -161,6 +161,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     auto settings = NoteStyles::styleSettings(document, sampleId);
     settings.name = creating ? tr("新样式") : names.value(id);
     if (creating) {
+        settings.sourceWordId.clear();
         settings.chineseFont = QStringLiteral("SimSun");
         settings.latinFont = QStringLiteral("Times New Roman");
     }
@@ -205,7 +206,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     layout->addLayout(identity);
     auto* name = new QLineEdit(settings.name, &dialog);
     name->setObjectName("styleNameInput");
-    name->setMaxLength(40);
+    name->setMaxLength(253);
     identity->addRow(tr("名称"), name);
     QComboBox* base = nullptr;
     if (creating) {
@@ -280,7 +281,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     };
     auto* textFields = new QGridLayout;
     textFields->setVerticalSpacing(3);
-    auto* size = addDimension(8, 32);
+    auto* size = addDimension(4, 96);
     auto* color = new QPushButton(&dialog);
     color->setAccessibleName(tr("文字颜色"));
     color->setMinimumHeight(size->sizeHint().height());
@@ -435,6 +436,12 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     };
     auto showSettings = [&] {
         loading = true;
+        if (chinese->findData(settings.chineseFont) < 0) {
+            chinese->addItem(settings.chineseFont, settings.chineseFont);
+        }
+        if (latin->findText(settings.latinFont) < 0) {
+            latin->addItem(settings.latinFont);
+        }
         chinese->setCurrentIndex(chinese->findData(settings.chineseFont));
         latin->setCurrentText(settings.latinFont);
         size->setValue(settings.size);
@@ -589,6 +596,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
             const auto chosen = NoteStyles::styleSettings(document, base->currentData().toInt());
             const auto currentName = name->text();
             settings = chosen;
+            settings.sourceWordId.clear();
             showSettings();
             lastChoice = lineMode->currentIndex();
             if (chosen.paragraph.line.rule == LineRule::Multiple) {

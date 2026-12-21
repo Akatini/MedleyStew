@@ -44,7 +44,7 @@ qt_add_resources(MedleyStew latex_template
 qt_add_resources(MedleyStew style_profiles
     PREFIX "/styles"
     BASE styles
-    FILES styles/archive.json
+    FILES styles/archive.json styles/ced-journal.json
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)

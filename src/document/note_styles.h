@@ -50,6 +50,8 @@ struct StyleSettings {
     bool bold = false;
     bool italic = false;
     bool underline = false;
+    int outlineLevel = 0;
+    QString sourceWordId;
     bool operator==(const StyleSettings&) const = default;
 };
 
@@ -68,9 +70,13 @@ struct PageLayout {
 Style styleOf(const QTextBlock& block);
 int styleIdOf(const QTextBlock& block);
 QMap<int, StyleSettings> documentStyles(const QTextDocument& document);
+const QMap<int, StyleSettings>& journalStyles();
+bool usesJournalStyles(const QMap<int, StyleSettings>& styles);
+void loadJournal(QTextDocument& document, const QString& text = {});
 StyleSettings styleSettings(const QTextDocument& document, int id);
 QTextCharFormat characterFormat(const StyleSettings& settings);
 bool isParagraphLayoutValid(const StyleSettings& settings);
+bool isStyleFontName(const QString& name);
 QString styleLatex(int id, const StyleSettings& settings);
 void saveStyle(QTextDocument& document, int id, const StyleSettings& settings);
 void clearStyle(QTextCursor cursor, const QString& wordStyleId = {});
@@ -80,7 +86,8 @@ QString wordStyleOf(const QTextBlock& block);
 std::optional<Style> fromWordStyle(QStringView id);
 QString wordListNumbering();
 QList<Run> runsOf(const QTextBlock& block);
-void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs);
+void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs,
+                    const QMap<int, StyleSettings>& styles = {});
 HeadingStyle headingStyle(const QTextDocument& document);
 PageLayout pageLayout();
 void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format);

@@ -2,6 +2,8 @@
 
 #include <QtMinMax>
 
+#include <cmath>
+
 namespace NoteStyles {
 
 qreal ParagraphLength::points(qreal singleLine, qreal characterWidth) const
@@ -32,9 +34,10 @@ bool ParagraphLayout::isValid() const
             || (length.unit == LengthUnit::Points && length.value >= 0 && length.value <= 720);
     };
     const auto indentation = [](ParagraphLength length) {
-        return (length.unit == LengthUnit::Characters && length.value >= 0 && length.value <= 100)
-            || (length.unit == LengthUnit::Centimeters && length.value >= 0 && length.value <= 30)
-            || (length.unit == LengthUnit::Points && length.value >= 0 && length.value <= 720);
+        const auto amount = std::abs(length.value);
+        return (length.unit == LengthUnit::Characters && amount <= 100)
+            || (length.unit == LengthUnit::Centimeters && amount <= 30)
+            || (length.unit == LengthUnit::Points && amount <= 720);
     };
     const bool validLine = (line.rule == LineRule::Multiple && line.value >= 0.06 && line.value <= 20)
         || (line.rule == LineRule::AtLeast && line.value >= 0 && line.value <= 720)
@@ -42,7 +45,7 @@ bool ParagraphLayout::isValid() const
     const bool validIndent = indentKind == IndentKind::None || indentKind == IndentKind::FirstLine
         || indentKind == IndentKind::Hanging;
     return validLine && validIndent && spacing(before) && spacing(after)
-        && indentation(left) && indentation(right) && indentation(indent);
+        && indentation(left) && indentation(right) && indentation(indent) && indent.value >= 0;
 }
 
 bool ParagraphLayout::usesLegacyFormat() const

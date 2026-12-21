@@ -94,9 +94,16 @@ QByteArray encodeStyles(const QMap<int, StyleSettings>& styles)
         const auto& p = s.paragraph;
         QJsonArray entry{it.key(), s.name, int(s.base), s.chineseFont, s.latinFont, s.color.name(),
             s.size, p.line.value, p.indent.value, p.before.value, p.after.value, int(s.alignment), s.bold, s.italic, s.underline};
-        if (!p.usesLegacyFormat()) {
-            entry.append(QJsonArray{int(p.line.rule), int(p.indentKind), int(p.indent.unit), int(p.before.unit),
-                int(p.after.unit), p.left.value, int(p.left.unit), p.right.value, int(p.right.unit)});
+        if (!p.usesLegacyFormat() || s.outlineLevel != 0 || !s.sourceWordId.isEmpty()) {
+            QJsonArray options{int(p.line.rule), int(p.indentKind), int(p.indent.unit), int(p.before.unit),
+                int(p.after.unit), p.left.value, int(p.left.unit), p.right.value, int(p.right.unit)};
+            if (s.outlineLevel != 0 || !s.sourceWordId.isEmpty()) {
+                options.append(s.outlineLevel);
+            }
+            if (!s.sourceWordId.isEmpty()) {
+                options.append(s.sourceWordId);
+            }
+            entry.append(options);
         }
         entries.append(entry);
     }
@@ -115,7 +122,8 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
     QMap<int, StyleSettings> result;
     for (const auto value : json.array()) {
         const auto a = value.toArray();
-        if (a.size() != 15 && (a.size() != 16 || !a[15].isArray() || a[15].toArray().size() != 9)) {
+        const auto units = a.size() == 16 ? a[15].toArray() : QJsonArray{};
+        if (a.size() != 15 && (units.size() < 9 || units.size() > 11)) {
             return {};
         }
         const int id = a[0].toInt(-1);
@@ -127,7 +135,6 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
         p.before.value = a[9].toDouble(-1);
         p.after.value = a[10].toDouble(-1);
         if (a.size() == 16) {
-            const auto units = a[15].toArray();
             p.line.rule = LineRule(units[0].toInt(-1));
             p.indentKind = IndentKind(units[1].toInt(-1));
             p.indent.unit = LengthUnit(units[2].toInt(-1));
@@ -138,15 +145,16 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
         }
         const StyleSettings s{a[1].toString(), static_cast<Style>(base), a[3].toString(), a[4].toString(),
             QColor(a[5].toString()), a[6].toDouble(), p, Qt::Alignment(a[11].toInt()),
-            a[12].toBool(), a[13].toBool(), a[14].toBool()};
-        const bool fonts = QStringList{QStringLiteral("SimSun"), QStringLiteral("SimHei"), QStringLiteral("KaiTi")}.contains(s.chineseFont)
-            && QStringList{QStringLiteral("Times New Roman"), QStringLiteral("Arial"), QStringLiteral("Georgia")}.contains(s.latinFont);
+            a[12].toBool(), a[13].toBool(), a[14].toBool(), units.size() >= 10 ? units[9].toInt(-1) : 0,
+            units.size() == 11 ? units[10].toString() : QString{}};
+        const bool fonts = isStyleFontName(s.chineseFont) && isStyleFontName(s.latinFont);
         const bool alignment = s.alignment == Qt::AlignLeft || s.alignment == Qt::AlignRight
             || s.alignment == Qt::AlignHCenter || s.alignment == Qt::AlignJustify;
         if (base < 0 || base >= int(definitions.size()) || id < 0 || id > CustomStyleStart + 255
-            || (id < CustomStyleStart && id != base) || result.contains(id)
-            || s.name.trimmed().isEmpty() || s.name.size() > 40 || !fonts || !alignment || !s.color.isValid()
-            || s.size < 8 || s.size > 32 || !isParagraphLayoutValid(s)) {
+            || (id < CustomStyleStart && id != base && id != int(Style::Body)) || result.contains(id)
+            || s.name.trimmed().isEmpty() || s.name.size() > 253 || !fonts || !alignment || !s.color.isValid()
+            || s.size < 4 || s.size > 96 || s.outlineLevel < 0 || s.outlineLevel > 9 || s.sourceWordId.size() > 253
+            || !isParagraphLayoutValid(s)) {
             return {};
         }
         result.insert(id, s);
@@ -347,6 +355,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setProperty(StyleId, id < 0 ? int(style) : id);
     format.setAlignment(settings ? settings->alignment : spec.alignment);
+    format.setHeadingLevel(settings ? settings->outlineLevel : 0);
     const auto metrics = settings ? paragraphMetrics(*settings)
         : ParagraphMetrics{paragraphLineHeight(style, charFormat) * 0.75, style == Style::ListParagraph ? 18.0 : 0.0,
             0, style == Style::Body ? 22.0 : 0.0, qreal(spec.spaceBefore), qreal(spec.spaceAfter)};
@@ -429,7 +438,8 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
         }
     }
     if (paragraphs.isEmpty()) {
-        setStyle(cursor.block(), Style::Body, heading);
+        const auto body = styles.constFind(int(Style::Body));
+        setStyle(cursor.block(), Style::Body, heading, int(Style::Body), body == styles.cend() ? nullptr : &body.value());
     }
     cursor.endEditBlock();
     if (!keepHistory) {
@@ -566,7 +576,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
                 line.at(close + 1) != u'{' || inList != (settings->base == Style::Checklist)) {
                 return std::nullopt;
             }
-            Paragraph paragraph{settings->base, {}, std::exchange(pendingBreak, false), {}, id};
+            Paragraph paragraph{settings->base, {}, std::exchange(pendingBreak, false), settings->sourceWordId, id};
             line = line.sliced(close + 2);
             if (!readRuns(line, paragraph.runs) || !line.isEmpty()) {
                 return std::nullopt;
@@ -621,6 +631,75 @@ int styleIdOf(const QTextBlock& block)
 QMap<int, StyleSettings> documentStyles(const QTextDocument& document)
 {
     return decodeStyles(document.rootFrame()->frameFormat().property(StyleLibrary).toByteArray()).value_or(QMap<int, StyleSettings>{});
+}
+
+bool isStyleFontName(const QString& name)
+{
+    static const QRegularExpression valid(QStringLiteral(R"(^[\p{L}\p{N} ._()\-]{1,96}$)"));
+    return valid.match(name).hasMatch();
+}
+
+const QMap<int, StyleSettings>& journalStyles()
+{
+    static const auto styles = [] {
+        QMap<int, StyleSettings> result;
+        const auto entries = QJsonDocument::fromJson(resourceText(QStringLiteral(":/styles/ced-journal.json")).toUtf8()).array();
+        for (const auto& entry : entries) {
+            const auto data = entry.toObject();
+            StyleSettings setting;
+            setting.name = data.value("name").toString();
+            setting.chineseFont = data.value("font").toString();
+            setting.size = data.value("size").toDouble();
+            setting.bold = data.value("bold").toBool();
+            setting.outlineLevel = data.value("level").toInt();
+            const auto align = data.value("align").toString();
+            setting.alignment = align == u"center" ? Qt::AlignHCenter : align == u"justify" ? Qt::AlignJustify : Qt::AlignLeft;
+            auto& p = setting.paragraph;
+            p.line = data.contains("multiple") ? LineSpacing{LineRule::Multiple, data.value("multiple").toDouble()}
+                                             : LineSpacing{LineRule::Exact, data.value("line").toDouble()};
+            p.indentKind = data.contains("indentChars") ? IndentKind::FirstLine
+                : data.contains("hanging") ? IndentKind::Hanging : IndentKind::None;
+            p.indent = data.contains("indentChars") ? ParagraphLength{data.value("indentChars").toDouble(), LengthUnit::Characters}
+                                                  : ParagraphLength{data.value("hanging").toDouble()};
+            p.before.value = data.value("before").toDouble();
+            p.after.value = data.value("after").toDouble();
+            result.insert(data.value("id").toInt(), setting);
+        }
+        return result;
+    }();
+    return styles;
+}
+
+bool usesJournalStyles(const QMap<int, StyleSettings>& styles)
+{
+    for (auto it = journalStyles().cbegin(); it != journalStyles().cend(); ++it) {
+        const auto found = styles.constFind(it.key());
+        if (found == styles.cend() || !found->sourceWordId.isEmpty()) {
+            return false;
+        }
+    }
+    return !styles.isEmpty();
+}
+
+namespace {
+
+QList<Paragraph> plainParagraphs(const QString& text)
+{
+    QList<Paragraph> paragraphs;
+    for (auto line : text.split(u'\n')) {
+        if (line.endsWith(u'\r')) {
+            line.chop(1);
+        }
+        paragraphs.append(Paragraph{Style::Body, {Run{line}}});
+    }
+    return paragraphs;
+}
+
+}
+
+void loadJournal(QTextDocument& document, const QString& text)
+{
+    populate(document, plainParagraphs(text), {}, false, journalStyles());
 }
 
 StyleSettings styleSettings(const QTextDocument& document, int id)
@@ -755,9 +834,9 @@ QList<Run> runsOf(const QTextBlock& block)
     return result;
 }
 
-void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs)
+void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs, const QMap<int, StyleSettings>& styles)
 {
-    populate(document, paragraphs, {});
+    populate(document, paragraphs, {}, false, styles);
 }
 
 HeadingStyle headingStyle(const QTextDocument& document)
@@ -823,7 +902,7 @@ void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId, int
          block.isValid() && block.position() <= end; block = block.next()) {
         setStyle(block, style, heading, id, settings == styles.cend() ? nullptr : &settings.value());
         auto format = block.blockFormat();
-        format.setProperty(WordStyle, wordStyleId);
+        format.setProperty(WordStyle, wordStyleId.isEmpty() && settings != styles.cend() ? settings->sourceWordId : wordStyleId);
         QTextCursor(block).setBlockFormat(format);
     }
     cursor.endEditBlock();
@@ -834,6 +913,9 @@ void saveStyle(QTextDocument& document, int id, const StyleSettings& settings)
     auto styles = documentStyles(document);
     if (id < 0) {
         id = CustomStyleStart;
+        if (styles.size() >= 256) {
+            return;
+        }
         while (styles.contains(id)) {
             ++id;
         }
@@ -865,22 +947,15 @@ void clearStyle(QTextCursor cursor, const QString& wordStyleId)
         if (reset.hasSelection()) {
             reset.setCharFormat(QTextCharFormat{});
         }
-        applyStyle(reset, Style::Body, wordStyleId);
+        const auto body = styleSettings(*reset.document(), int(Style::Body));
+        applyStyle(reset, body.base, wordStyleId, int(Style::Body));
     }
     cursor.endEditBlock();
 }
 
 void loadPlainText(QTextDocument& document, const QString& text)
 {
-    QList<Paragraph> paragraphs;
-    for (const auto& line : text.split(u'\n')) {
-        QString content = line;
-        if (content.endsWith(u'\r')) {
-            content.chop(1);
-        }
-        paragraphs.append(Paragraph{Style::Body, {Run{content}}});
-    }
-    populate(document, paragraphs, {});
+    populate(document, plainParagraphs(text), {});
 }
 
 bool loadExample(QTextDocument& document)
@@ -901,7 +976,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     QString result = latexPreamble();
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         const auto style = styleOf(block);
-        if (style > Style::Checklist || wordStyleOf(block) != wordStyle(style)) {
+        const auto setting = styles.constFind(styleIdOf(block));
+        if ((setting == styles.cend() || setting->sourceWordId.isEmpty())
+            && (style > Style::Checklist || wordStyleOf(block) != wordStyle(style))) {
             result += builtInLatexStyles();
             break;
         }

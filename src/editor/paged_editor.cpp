@@ -17,6 +17,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QTextList>
 #include <QToolTip>
 
 #include <algorithm>
@@ -356,10 +357,11 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         }
     }
 
-    const auto style = NoteStyles::styleOf(cursor.block());
+    const auto block = cursor.block();
     const bool enter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
                        && !event->modifiers().testFlag(Qt::ShiftModifier);
-    const bool bodyOnEnter = style != NoteStyles::Style::Body && style != NoteStyles::Style::Checklist;
+    const bool bodyOnEnter = !block.textList()
+        && (NoteStyles::styleOf(block) != NoteStyles::Style::Body || block.blockFormat().headingLevel() > 0);
     if (!enter || (!beginsPage && !bodyOnEnter)) {
         QTextEdit::keyPressEvent(event);
         return;
@@ -372,7 +374,8 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     if (next.blockNumber() != previousBlock && next.atBlockStart()) {
         pageBreak.setBefore(next, false);
         if (bodyOnEnter) {
-            NoteStyles::applyStyle(next, NoteStyles::Style::Body);
+            const auto body = NoteStyles::styleSettings(*document(), int(NoteStyles::Style::Body));
+            NoteStyles::applyStyle(next, body.base, {}, int(NoteStyles::Style::Body));
         }
         setTextCursor(next);
     }
