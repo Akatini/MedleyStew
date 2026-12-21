@@ -362,7 +362,7 @@ void ReviewPane::startPdf()
         return;
     }
     compilingSource_ = desiredSource_;
-    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview);
+    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview, resources_);
 }
 
 bool ReviewPane::acceptResult()
@@ -612,9 +612,13 @@ void ReviewPane::updatePageControls()
     nextPage_->setEnabled(current + 1 < count);
 }
 
-void ReviewPane::reset()
+void ReviewPane::reset(const MedleyResources& resources)
 {
+    compiler_->cancel();
+    debounce_->stop();
+    resources_ = resources;
     desiredSource_.clear();
+    compilingSource_.clear();
     displayedSource_.clear();
     wheelTurnDelta_ = 0;
     pdfView_->setDocument(nullptr);

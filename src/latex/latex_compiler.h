@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/medley_file.h"
+
 #include <QMap>
 #include <QObject>
 #include <QProcess>
@@ -20,7 +22,7 @@ public:
     ~LatexCompiler() override;
 
     bool isRunning() const;
-    void compile(const QByteArray& source, Job job);
+    void compile(const QByteArray& source, Job job, const MedleyResources& resources = {});
     void cancel();
 
 signals:

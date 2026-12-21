@@ -93,7 +93,7 @@ bool LatexCompiler::isRunning() const
     return job_ != nullptr;
 }
 
-void LatexCompiler::compile(const QByteArray& source, Job job)
+void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResources& resources)
 {
     if (isRunning()) {
         return;
@@ -125,6 +125,24 @@ void LatexCompiler::compile(const QByteArray& source, Job job)
     if (!writeError.isEmpty()) {
         fail(Error::Compile, writeError);
         return;
+    }
+    if (!MedleyFile::canStoreResources(resources)) {
+        fail(Error::Compile, tr("文档资源的路径或大小不符合 .medley 格式要求。"));
+        return;
+    }
+    for (auto it = resources.cbegin(); it != resources.cend(); ++it) {
+        const auto path = job_->filePath(it.key());
+        if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+            fail(Error::Compile, tr("无法创建 LaTeX 资源目录。"));
+            return;
+        }
+        QFile resource(path);
+        if (!resource.open(QIODevice::WriteOnly) || resource.write(it.value()) != it.value().size() || !resource.flush()) {
+            const auto error = resource.errorString();
+            resource.close();
+            fail(Error::Compile, error);
+            return;
+        }
     }
 
     QStringList arguments{

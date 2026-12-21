@@ -10,6 +10,8 @@ qt_add_executable(MedleyStew WIN32
     src/app/main.cpp
     src/document/document_break.cpp
     src/document/document_break.h
+    src/document/medley_file.cpp
+    src/document/medley_file.h
     src/document/note_styles.cpp
     src/document/note_styles.h
     src/document/paragraph_layout.cpp

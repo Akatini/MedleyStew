@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/medley_file.h"
+
 #include <QList>
 #include <QMainWindow>
 #include <QString>
@@ -87,5 +89,6 @@ private:
     // Source text already represented by the page document.
     QString sourceBase_;
     bool sourceMode_ = false;
+    MedleyResources resources_;
     std::unique_ptr<WordNote> wordNote_;
 };

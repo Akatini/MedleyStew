@@ -669,6 +669,7 @@ void NotesWindow::createNote()
 {
     if (confirmClose()) {
         wordNote_.reset();
+        resources_.clear();
         NoteStyles::loadJournal(*editor_->document());
         finishLoad({}, tr("未命名笔记"));
     }
@@ -677,7 +678,7 @@ void NotesWindow::createNote()
 void NotesWindow::openNote()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("打开笔记"), path_,
-        tr("可编辑文档 (*.docx *.tex *.txt);;Word 文档 (*.docx);;LaTeX 笔记 (*.tex);;文本笔记 (*.txt)"));
+        tr("可编辑文档 (*.medley *.docx *.tex *.txt);;MedleyStew 文档 (*.medley);;Word 文档 (*.docx);;LaTeX 笔记 (*.tex);;文本笔记 (*.txt)"));
     if (path.isEmpty() || !confirmClose()) {
         return;
     }
@@ -687,13 +688,15 @@ void NotesWindow::openNote()
         QMessageBox::warning(this, tr("无法打开笔记"), file.errorString());
         return;
     }
-    const QByteArray bytes = file.readAll();
+    const QFileInfo info(path);
+    const auto extension = info.suffix().toLower();
+    const bool packaged = extension == QStringLiteral("medley");
+    const QByteArray bytes = packaged ? file.read(MedleyFile::MaxArchiveSize + 1) : file.readAll();
     if (file.error() != QFileDevice::NoError) {
         QMessageBox::warning(this, tr("无法打开笔记"), file.errorString());
         return;
     }
-    const QFileInfo info(path);
-    if (info.suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0) {
+    if (extension == QStringLiteral("docx")) {
         QString error;
         auto word = WordNote::open(bytes, *editor_->document(), error);
         if (!word) {
@@ -701,6 +704,7 @@ void NotesWindow::openNote()
             return;
         }
         wordNote_ = std::move(word);
+        resources_.clear();
         finishLoad(path, info.completeBaseName());
         if (wordNote_->hasUnmappedContent()) {
             QMessageBox::information(this, tr("已打开 Word 原稿"),
@@ -708,15 +712,28 @@ void NotesWindow::openNote()
         }
         return;
     }
-    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-    const QString text = decoder.decode(bytes);
-    if (decoder.hasError()) {
-        QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择 UTF-8 编码的文本文件。"));
-        return;
+    QString text;
+    if (packaged) {
+        QString error;
+        auto note = MedleyFile::open(bytes, error);
+        if (!note) {
+            QMessageBox::warning(this, tr("无法打开笔记"), error);
+            return;
+        }
+        text = std::move(note->source);
+        resources_ = std::move(note->resources);
+    } else {
+        QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+        text = decoder.decode(bytes);
+        if (decoder.hasError()) {
+            QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择 UTF-8 编码的文本文件。"));
+            return;
+        }
+        resources_.clear();
     }
 
     wordNote_.reset();
-    if (info.suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+    if (!packaged && extension != QStringLiteral("tex")) {
         NoteStyles::loadJournal(*editor_->document(), text);
         finishLoad(path, info.completeBaseName());
         return;
@@ -735,12 +752,23 @@ void NotesWindow::openNote()
 bool NotesWindow::saveNote(bool choosePath)
 {
     QString path = path_;
-    bool saveWord = wordNote_ && QFileInfo(path).suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0;
-    if (choosePath || (!saveWord && QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0)) {
+    auto extension = QFileInfo(path).suffix().toLower();
+    const bool hasResources = !resources_.isEmpty();
+    const bool canSaveWord = wordNote_ && !hasResources;
+    if (choosePath || (extension != QStringLiteral("medley")
+        && (hasResources || (extension != QStringLiteral("tex") && !(canSaveWord && extension == QStringLiteral("docx")))))) {
         const QString folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
+        const QString medleyFilter = tr("MedleyStew 文档 (*.medley)");
         const QString latexFilter = tr("LaTeX 笔记 (*.tex)");
         const QString wordFilter = tr("Word 原稿 (*.docx)");
-        QFileDialog dialog(this, tr("保存笔记"), folder, saveWord ? wordFilter + QStringLiteral(";;") + latexFilter : latexFilter);
+        QStringList filters{medleyFilter};
+        if (!hasResources) {
+            filters.append(latexFilter);
+        }
+        if (canSaveWord) {
+            filters.prepend(wordFilter);
+        }
+        QFileDialog dialog(this, tr("保存笔记"), folder, filters.join(QStringLiteral(";;")));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.selectFile(name_);
         if (dialog.exec() != QDialog::Accepted) {
@@ -748,32 +776,41 @@ bool NotesWindow::saveNote(bool choosePath)
         }
         path = dialog.selectedFiles().first();
         if (QFileInfo(path).suffix().isEmpty()) {
-            path += dialog.selectedNameFilter() == wordFilter ? QStringLiteral(".docx") : QStringLiteral(".tex");
+            const auto filter = dialog.selectedNameFilter();
+            path += filter == wordFilter ? QStringLiteral(".docx")
+                  : filter == latexFilter ? QStringLiteral(".tex") : QStringLiteral(".medley");
         }
-        saveWord = wordNote_ && QFileInfo(path).suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0;
-        if (!saveWord && QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
-            QMessageBox::warning(this, tr("无法保存笔记"), tr("请选择与保存格式对应的文件扩展名。"));
-            return false;
-        }
+        extension = QFileInfo(path).suffix().toLower();
     }
 
+    const bool saveWord = canSaveWord && extension == QStringLiteral("docx");
+    const bool saveMedley = extension == QStringLiteral("medley");
+    if (!saveMedley && !saveWord && (hasResources || extension != QStringLiteral("tex"))) {
+        QMessageBox::warning(this, tr("无法保存笔记"), hasResources ? tr("含有资源的文档请保存为 .medley。")
+            : tr("请选择与保存格式对应的文件扩展名。"));
+        return false;
+    }
     QString error;
     if (!saveWord && wordNote_ && wordNote_->hasUnmappedContent()) {
-        QMessageBox::warning(this, tr("无法另存为 LaTeX"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+        QMessageBox::warning(this, tr("无法转换原稿"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
         return false;
     }
     if (saveWord && !applySourceToPage()) {
         return false;
     }
-    const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error) : latexForOutput().toUtf8();
-    if (saveWord && bytes.isEmpty()) {
-        QMessageBox::warning(this, tr("无法保存笔记"), error);
-        return false;
-    }
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
-        QMessageBox::warning(this, tr("无法保存笔记"), file.errorString());
-        return false;
+    if (saveMedley) {
+        if (!MedleyFile{latexForOutput(), resources_}.save(path, error)) {
+            QMessageBox::warning(this, tr("无法保存笔记"), error);
+            return false;
+        }
+    } else {
+        const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error) : latexForOutput().toUtf8();
+        QSaveFile file(path);
+        if ((saveWord && bytes.isEmpty()) || !file.open(QIODevice::WriteOnly)
+            || file.write(bytes) != bytes.size() || !file.commit()) {
+            QMessageBox::warning(this, tr("无法保存笔记"), error.isEmpty() ? file.errorString() : error);
+            return false;
+        }
     }
 
     path_ = path;
@@ -884,7 +921,7 @@ void NotesWindow::exportPdf()
         error = details;
         progress.accept();
     });
-    QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export); });
+    QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export, resources_); });
     if (progress.exec() != QDialog::Accepted) {
         return;
     }
@@ -947,7 +984,7 @@ void NotesWindow::finishLoad(const QString& path, const QString& name, const QSt
     updateCount();
     updateStyleGallery();
     updatePagePosition();
-    reviewPane_->reset();
+    reviewPane_->reset(resources_);
     focusEditor();
 }
 
@@ -1060,7 +1097,7 @@ bool NotesWindow::applySourceToPage()
     if (!NoteStyles::fromLatex(candidate, source, false, &upgradedSource)
         || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != upgradedSource.trimmed()) {
         QMessageBox::information(this, tr("保留 LaTeX 源码"),
-            tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .tex。"));
+            tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .medley。"));
         return false;
     }
 

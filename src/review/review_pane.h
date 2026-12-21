@@ -36,7 +36,7 @@ public:
     void changeZoom(int steps);
     void noteChanged();
     void noteSaved();
-    void reset();
+    void reset(const MedleyResources& resources);
 
 signals:
     void editorZoomRequested(int steps);
@@ -80,6 +80,7 @@ private:
     QByteArray desiredSource_;
     QByteArray compilingSource_;
     QByteArray displayedSource_;
+    MedleyResources resources_;
     PageMode pageMode_ = PageMode::Continuous;
     bool active_ = false;
     bool comparing_ = false;
