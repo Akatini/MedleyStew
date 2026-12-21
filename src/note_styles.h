@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QTextCursor>
 
@@ -25,7 +26,7 @@ void applyStyle(QTextCursor cursor, Style style);
 void updateHeadingStyle(QTextDocument& document, const HeadingStyle& style);
 void loadPlainText(QTextDocument& document, const QString& text);
 bool loadExample(QTextDocument& document);
-QString toLatex(const QTextDocument& document);
+QString toLatex(const QTextDocument& document, QList<int>* paragraphLines = nullptr);
 bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false);
 
 }

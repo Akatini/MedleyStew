@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(MedleyStew VERSION 0.1.0 LANGUAGES CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PdfWidgets)
+find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
 
 qt_add_executable(MedleyStew WIN32
@@ -27,7 +28,7 @@ qt_add_resources(MedleyStew latex_template
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)
-target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets)
+target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets ZLIB::ZLIB)
 
 if(MSVC)
     target_compile_options(MedleyStew PRIVATE /utf-8)

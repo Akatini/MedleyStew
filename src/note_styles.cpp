@@ -413,7 +413,7 @@ bool loadExample(QTextDocument& document)
     return true;
 }
 
-QString toLatex(const QTextDocument& document)
+QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
 {
     const auto heading = headingStyle(document);
     QString result = latexPreamble() + QStringLiteral(
@@ -422,6 +422,10 @@ QString toLatex(const QTextDocument& document)
         "\\renewcommand\\ArchiveHeadingSize{%2bp}\n\n"
         "\\begin{document}\n").arg(heading.font).arg(heading.size);
 
+    int line = static_cast<int>(result.count(u'\n')) + 1;
+    if (paragraphLines) {
+        paragraphLines->clear();
+    }
     bool inList = false;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         const auto style = styleOf(block);
@@ -429,12 +433,17 @@ QString toLatex(const QTextDocument& document)
             inList = style == Style::Checklist;
             result += inList ? QStringLiteral("\\begin{ArchiveChecklist}\n")
                              : QStringLiteral("\\end{ArchiveChecklist}\n");
+            ++line;
+        }
+        if (paragraphLines) {
+            paragraphLines->append(line);
         }
         if (style == Style::Body && block.text().isEmpty()) {
             result += QStringLiteral("\\ArchiveBlank{}\n");
         } else {
             result += QString::fromLatin1(definition(style).command) + u'{' + blockContent(block) + QStringLiteral("}\n");
         }
+        ++line;
     }
     if (inList) {
         result += QStringLiteral("\\end{ArchiveChecklist}\n");
