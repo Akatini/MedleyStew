@@ -1,14 +1,18 @@
 #pragma once
 
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 #include <memory>
 
 class QButtonGroup;
 class QCloseEvent;
+class QGridLayout;
 class QLabel;
+class QMenu;
 class PagedEditor;
 class PaperView;
+class QPushButton;
 class ReviewPane;
 class WordNote;
 
@@ -31,6 +35,7 @@ private:
     void finishLoad(const QString& path, const QString& name);
     void editHeadingStyle();
     void editLatex();
+    void applySelectedStyle(int id);
     void updateTitle();
     void updateCount();
     void updateStyleGallery();
@@ -40,6 +45,10 @@ private:
     PaperView* paperView_ = nullptr;
     ReviewPane* reviewPane_ = nullptr;
     QButtonGroup* styleCards_ = nullptr;
+    QMenu* styleMenu_ = nullptr;
+    QGridLayout* styleGrid_ = nullptr;
+    QList<QPushButton*> compactStyleCards_;
+    QList<int> visibleStyleIds_;
     QLabel* editStatus_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QLabel* pagePosition_ = nullptr;

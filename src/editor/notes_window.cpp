@@ -22,6 +22,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
@@ -33,7 +34,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
-#include <QScrollArea>
 #include <QSpinBox>
 #include <QStringDecoder>
 #include <QTextBlock>
@@ -41,7 +41,9 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 using NoteStyles::Style;
 
@@ -127,30 +129,36 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* formatting = new QWidget(frame);
     formatting->setObjectName("styleGallery");
-    auto* panel = new QVBoxLayout(formatting);
-    panel->setContentsMargins(24, 10, 24, 8);
-    panel->setSpacing(6);
-    auto* strip = new QScrollArea(formatting);
-    strip->setFrameShape(QFrame::NoFrame);
-    strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    strip->setWidgetResizable(true);
-    strip->setFixedHeight(81);
-    auto* cards = new QWidget(strip);
-    auto* gallery = new QHBoxLayout(cards);
-    gallery->setContentsMargins(0, 0, 0, 0);
-    gallery->setSpacing(7);
-    strip->setWidget(cards);
+    auto* panel = new QHBoxLayout(formatting);
+    panel->setContentsMargins(24, 8, 24, 8);
+    auto* strip = new QFrame(formatting);
+    strip->setObjectName("styleStrip");
+    auto* gallery = new QHBoxLayout(strip);
+    gallery->setContentsMargins(3, 3, 0, 3);
+    gallery->setSpacing(2);
     panel->addWidget(strip);
+    panel->addStretch();
+
+    styleMenu_ = new QMenu(strip);
+    styleMenu_->setObjectName("allStyles");
+    styleMenu_->setAttribute(Qt::WA_NoMouseReplay);
+    auto* menuContents = new QWidget(styleMenu_);
+    auto* popupLayout = new QVBoxLayout(menuContents);
+    popupLayout->setContentsMargins(4, 4, 4, 4);
+    styleGrid_ = new QGridLayout;
+    styleGrid_->setSpacing(4);
+    popupLayout->addLayout(styleGrid_);
+    auto* menuAction = new QWidgetAction(styleMenu_);
+    menuAction->setDefaultWidget(menuContents);
+    styleMenu_->addAction(menuAction);
     styleCards_ = new QButtonGroup(formatting);
     styleCards_->setExclusive(false);
-    auto addStyleCard = [&](Style style, const QString& label) {
-        auto* card = new QPushButton(formatting);
+    auto createStyleCard = [&](QWidget* parent, Style style, const QString& label) {
+        auto* card = new QPushButton(parent);
         card->setObjectName("styleCard");
         card->setAccessibleName(label);
         card->setCheckable(true);
-        card->setFixedHeight(64);
-        card->setMinimumWidth(70);
-        card->setMaximumWidth(112);
+        card->setFixedSize(96, 54);
         auto* content = new QVBoxLayout(card);
         content->setContentsMargins(4, 3, 4, 4);
         content->setSpacing(0);
@@ -167,8 +175,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         name->setAlignment(Qt::AlignCenter);
         content->addWidget(sample, 1);
         content->addWidget(name);
-        styleCards_->addButton(card, static_cast<int>(style));
-        gallery->addWidget(card, 1);
+        return card;
+    };
+    auto addStyleCard = [&](Style style, const QString& label) {
+        styleCards_->addButton(createStyleCard(menuContents, style, label), static_cast<int>(style));
     };
     addStyleCard(Style::Body, tr("正文"));
     addStyleCard(Style::Title, tr("标题"));
@@ -183,25 +193,41 @@ NotesWindow::NotesWindow(QWidget* parent)
     addStyleCard(Style::Quote, tr("引用"));
     addStyleCard(Style::IntenseQuote, tr("明显引用"));
     addStyleCard(Style::ListParagraph, tr("列表段落"));
-    gallery->addStretch();
-    auto* settings = new QHBoxLayout();
-    auto* headingSettings = new QPushButton(tr("编辑小标题样式"), formatting);
+    for (int index = 0; index < 3; ++index) {
+        auto* card = createStyleCard(strip, Style::Body, {});
+        gallery->addWidget(card);
+        compactStyleCards_.append(card);
+        connect(card, &QPushButton::clicked, this, [this, card] {
+            applySelectedStyle(card->property("styleId").toInt());
+        });
+    }
+    auto* more = new QToolButton(strip);
+    more->setObjectName("moreStyles");
+    more->setAccessibleName(tr("更多样式"));
+    more->setToolTip(tr("更多样式"));
+    more->setArrowType(Qt::DownArrow);
+    more->setFixedSize(27, 54);
+    gallery->addWidget(more);
+    connect(more, &QToolButton::clicked, this, [this, strip] {
+        styleMenu_->popup(strip->mapToGlobal(strip->rect().bottomLeft() + QPoint(0, 1)));
+    });
+
+    auto* headingSettings = new QPushButton(tr("编辑小标题样式"), menuContents);
     headingSettings->setObjectName("headingSettings");
-    connect(headingSettings, &QPushButton::clicked, this, &NotesWindow::editHeadingStyle);
-    settings->addWidget(headingSettings);
-    settings->addStretch();
-    panel->addLayout(settings);
+    connect(headingSettings, &QPushButton::clicked, this, [this] {
+        styleMenu_->hide();
+        editHeadingStyle();
+    });
+    popupLayout->addWidget(headingSettings, 0, Qt::AlignLeft);
     layout->addWidget(formatting);
     formatting->hide();
     connect(stylesTab, &QPushButton::toggled, formatting, &QWidget::setVisible);
-    connect(styleCards_, &QButtonGroup::idClicked, this, [this](int id) {
-        auto cursor = editor_->textCursor();
-        const auto style = static_cast<Style>(id);
-        NoteStyles::applyStyle(cursor, style, wordNote_ ? wordNote_->styleForApplication(style) : QString{});
-        editor_->setTextCursor(cursor);
-        editor_->setFocus();
-        updateStyleGallery();
+    connect(stylesTab, &QPushButton::toggled, this, [this](bool visible) {
+        if (!visible) {
+            styleMenu_->hide();
+        }
     });
+    connect(styleCards_, &QButtonGroup::idClicked, this, &NotesWindow::applySelectedStyle);
 
     editor_->setObjectName("noteEditor");
     editor_->setAccessibleName(tr("笔记正文"));
@@ -417,10 +443,19 @@ NotesWindow::NotesWindow(QWidget* parent)
             border-color: #528475;
         }
         QWidget#styleGallery { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QFrame#styleStrip { background: #ffffff; border: 1px solid #dbe4de; border-radius: 6px; }
+        QToolButton#moreStyles {
+            background: #f8faf8; border: 0; border-left: 1px solid #dbe4de;
+            border-top-right-radius: 5px; border-bottom-right-radius: 5px;
+        }
+        QToolButton#moreStyles:hover, QToolButton#moreStyles:pressed { background: #eaf1ec; }
+        QToolButton#moreStyles:focus { border: 1px solid #528475; }
         QPushButton#styleCard { background: #ffffff; border: 1px solid #dbe4de; border-radius: 6px; }
+        QFrame#styleStrip QPushButton#styleCard { border-color: transparent; }
         QPushButton#styleCard:hover { background: #f0f6f2; border-color: #819d8e; }
         QPushButton#styleCard:checked { background: #e5f1e9; border-color: #528475; }
         QPushButton#styleCard:focus { border: 2px solid #528475; }
+        QFrame#styleStrip QPushButton#styleCard:focus { border-color: #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
         QLabel#reviewGroupLabel, QLabel#reviewPageIndicator { color: #506962; font-size: 12px; }
@@ -784,6 +819,17 @@ void NotesWindow::editLatex()
     dialog.exec();
 }
 
+void NotesWindow::applySelectedStyle(int id)
+{
+    styleMenu_->hide();
+    auto cursor = editor_->textCursor();
+    const auto style = static_cast<Style>(id);
+    NoteStyles::applyStyle(cursor, style, wordNote_ ? wordNote_->styleForApplication(style) : QString{});
+    editor_->setTextCursor(cursor);
+    editor_->setFocus();
+    updateStyleGallery();
+}
+
 void NotesWindow::updateStyleGallery()
 {
     const auto cursor = editor_->textCursor();
@@ -798,11 +844,26 @@ void NotesWindow::updateStyleGallery()
             }
         }
     }
+    QList<int> availableIds;
     for (auto* card : styleCards_->buttons()) {
         const auto cardStyle = static_cast<Style>(styleCards_->id(card));
         const bool available = !wordNote_ || cardStyle == Style::Body || wordNote_->containsStyle(cardStyle) || cardStyle == style;
-        card->setVisible(available);
         card->setChecked(!mixed && cardStyle == style);
+        if (available) {
+            availableIds.append(static_cast<int>(cardStyle));
+        }
+    }
+    if (availableIds != visibleStyleIds_) {
+        for (auto* card : styleCards_->buttons()) {
+            styleGrid_->removeWidget(card);
+            card->hide();
+        }
+        for (int index = 0; index < availableIds.size(); ++index) {
+            auto* card = styleCards_->button(availableIds.at(index));
+            styleGrid_->addWidget(card, index / 4, index % 4);
+            card->show();
+        }
+        visibleStyleIds_ = availableIds;
     }
     auto* headingCard = styleCards_->button(static_cast<int>(Style::Heading));
     const auto headingLabel = wordNote_ && wordNote_->styleForApplication(Style::Heading) == u"Heading1" ? tr("标题 1") : tr("小标题");
@@ -813,6 +874,42 @@ void NotesWindow::updateStyleGallery()
     auto font = NoteStyles::previewFormat(Style::Heading, NoteStyles::headingStyle(*editor_->document())).font();
     font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
     sample->setFont(font);
+
+    QList<int> quickIds;
+    for (const auto common : {Style::Body, Style::Heading, Style::Title}) {
+        if (availableIds.contains(static_cast<int>(common))) {
+            quickIds.append(static_cast<int>(common));
+        }
+    }
+    for (int id : availableIds) {
+        if (quickIds.size() == compactStyleCards_.size()) {
+            break;
+        }
+        if (!quickIds.contains(id)) {
+            quickIds.append(id);
+        }
+    }
+    if (!mixed && !quickIds.isEmpty() && !quickIds.contains(static_cast<int>(style))) {
+        quickIds.last() = static_cast<int>(style);
+    }
+    for (int index = 0; index < compactStyleCards_.size(); ++index) {
+        auto* card = compactStyleCards_.at(index);
+        card->setVisible(index < quickIds.size());
+        if (index >= quickIds.size()) {
+            continue;
+        }
+        const int id = quickIds.at(index);
+        const auto* original = styleCards_->button(id);
+        const auto* originalSample = original->findChild<QLabel*>("styleSample");
+        auto* quickSample = card->findChild<QLabel*>("styleSample");
+        card->setProperty("styleId", id);
+        card->setAccessibleName(original->accessibleName());
+        card->setChecked(original->isChecked());
+        quickSample->setFont(originalSample->font());
+        quickSample->setText(originalSample->text());
+        quickSample->setStyleSheet(originalSample->styleSheet());
+        card->findChild<QLabel*>("styleName")->setText(original->accessibleName());
+    }
 }
 
 void NotesWindow::updateTitle()
