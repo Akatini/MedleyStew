@@ -31,6 +31,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -1221,11 +1222,20 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
     }
     if (expandedStyles_->isVisible() && !styleDialogActive_) {
         const bool inside = inStrip || widget == expandedStyles_ || expandedStyles_->isAncestorOf(widget);
-        const bool realFocus = type == QEvent::FocusIn
-            && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason
-            && static_cast<QFocusEvent*>(event)->reason() != Qt::ActiveWindowFocusReason;
-        if (!inside && (type == QEvent::MouseButtonPress || realFocus)) {
-            setStyleListExpanded(false);
+        if (type == QEvent::MouseButtonPress) {
+            // A card can ignore a right press, so Qt also delivers it to its parents.
+            const auto point = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            const bool overStyles = widget->window() == this
+                && (styleStrip_->rect().contains(styleStrip_->mapFromGlobal(point))
+                    || expandedStyles_->rect().contains(expandedStyles_->mapFromGlobal(point)));
+            if (!inside && !overStyles) {
+                setStyleListExpanded(false);
+            }
+        } else if (!inside && type == QEvent::FocusIn) {
+            const auto reason = static_cast<QFocusEvent*>(event)->reason();
+            if (reason != Qt::MouseFocusReason && reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason) {
+                setStyleListExpanded(false);
+            }
         } else if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
             setStyleListExpanded(false);
             moreStyles_->setFocus();
