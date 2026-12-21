@@ -2,12 +2,15 @@ cmake_minimum_required(VERSION 3.21)
 project(MedleyStew VERSION 0.1.0 LANGUAGES CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PdfWidgets)
+find_package(libzip CONFIG REQUIRED)
 qt_standard_project_setup()
 
 qt_add_executable(MedleyStew WIN32
     src/app/main.cpp
     src/document/note_styles.cpp
     src/document/note_styles.h
+    src/document/word_note.cpp
+    src/document/word_note.h
     src/editor/notes_window.cpp
     src/editor/notes_window.h
     src/editor/paged_editor.cpp
@@ -25,12 +28,17 @@ qt_add_resources(MedleyStew example
 qt_add_resources(MedleyStew latex_template
     PREFIX "/"
     BASE experiments/simple-word
-    FILES experiments/simple-word/sample-style.sty
+    FILES experiments/simple-word/sample-style.sty experiments/simple-word/sample.docx
+)
+qt_add_resources(MedleyStew style_profiles
+    PREFIX "/styles"
+    BASE styles
+    FILES styles/archive.json
 )
 
 target_compile_features(MedleyStew PRIVATE cxx_std_20)
 target_include_directories(MedleyStew PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets)
+target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets libzip::zip)
 
 if(MSVC)
     target_compile_options(MedleyStew PRIVATE /utf-8)

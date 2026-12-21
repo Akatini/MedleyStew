@@ -1,0 +1,12 @@
+{
+  "styles": {
+    "body": { "latex": "\\ArchiveText", "word": "Normal" },
+    "title": { "latex": "\\ArchiveTitle", "word": "ArchiveTitle" },
+    "subtitle": { "latex": "\\ArchiveSubtitle", "word": "ArchiveSubtitle" },
+    "heading.level1": { "latex": "\\ArchiveHeading", "word": "ArchiveHeading" },
+    "note": { "latex": "\\ArchiveNote", "word": "ArchiveNote" },
+    "list.numbered": { "latex": "\\item", "word": "ArchiveChecklist" }
+  },
+  "latexList": "ArchiveChecklist",
+  "wordListNumbering": "10"
+}

@@ -2,6 +2,7 @@
 
 #include "paged_editor.h"
 #include "document/note_styles.h"
+#include "document/word_note.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
 
@@ -14,6 +15,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -100,6 +102,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     addCommand(fileMenu, tr("保存"), QKeySequence::Save, [this] { saveNote(); });
     addCommand(fileMenu, tr("另存为"), QKeySequence::SaveAs, [this] { saveNote(true); });
     fileMenu->addSeparator();
+    fileMenu->addAction(tr("按模板导出 DOCX…"), this, &NotesWindow::exportWord);
     fileMenu->addAction(tr("导出 PDF…"), this, &NotesWindow::exportPdf);
     auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] { editor_->undo(); });
     auto* redo = addCommand(editMenu, tr("重做"), QKeySequence::Redo, [this] { editor_->redo(); });
@@ -438,9 +441,12 @@ NotesWindow::NotesWindow(QWidget* parent)
     }
 }
 
+NotesWindow::~NotesWindow() = default;
+
 void NotesWindow::createNote()
 {
     if (confirmClose()) {
+        wordNote_.reset();
         NoteStyles::loadPlainText(*editor_->document(), {});
         finishLoad({}, tr("未命名笔记"));
     }
@@ -449,7 +455,7 @@ void NotesWindow::createNote()
 void NotesWindow::openNote()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("打开笔记"), path_,
-                                                     tr("MedleyStew 笔记 (*.tex);;文本笔记 (*.txt)"));
+        tr("可编辑文档 (*.docx *.tex *.txt);;Word 文档 (*.docx);;LaTeX 笔记 (*.tex);;文本笔记 (*.txt)"));
     if (path.isEmpty() || !confirmClose()) {
         return;
     }
@@ -464,6 +470,22 @@ void NotesWindow::openNote()
         QMessageBox::warning(this, tr("无法打开笔记"), file.errorString());
         return;
     }
+    const QFileInfo info(path);
+    if (info.suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0) {
+        QString error;
+        auto word = WordNote::open(bytes, *editor_->document(), error);
+        if (!word) {
+            QMessageBox::warning(this, tr("无法打开 Word 文档"), error);
+            return;
+        }
+        wordNote_ = std::move(word);
+        finishLoad(path, info.completeBaseName());
+        if (wordNote_->hasUnmappedContent()) {
+            QMessageBox::information(this, tr("已打开 Word 原稿"),
+                tr("有些样式或对象目前只能保留在 Word 原稿中，编辑区只显示可识别的正文。"));
+        }
+        return;
+    }
     QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
     const QString text = decoder.decode(bytes);
     if (decoder.hasError()) {
@@ -471,7 +493,6 @@ void NotesWindow::openNote()
         return;
     }
 
-    const QFileInfo info(path);
     if (info.suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) == 0) {
         if (!NoteStyles::fromLatex(*editor_->document(), text)) {
             QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择该版本 MedleyStew 保存的 LaTeX 笔记。"));
@@ -480,41 +501,91 @@ void NotesWindow::openNote()
     } else {
         NoteStyles::loadPlainText(*editor_->document(), text);
     }
+    wordNote_.reset();
     finishLoad(path, info.completeBaseName());
 }
 
 bool NotesWindow::saveNote(bool choosePath)
 {
     QString path = path_;
-    if (choosePath || QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+    bool saveWord = wordNote_ && QFileInfo(path).suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0;
+    if (choosePath || (!saveWord && QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0)) {
         const QString folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
-        QFileDialog dialog(this, tr("保存笔记"), folder, tr("MedleyStew 笔记 (*.tex)"));
+        const QString latexFilter = tr("LaTeX 笔记 (*.tex)");
+        const QString wordFilter = tr("Word 原稿 (*.docx)");
+        QFileDialog dialog(this, tr("保存笔记"), folder, saveWord ? wordFilter + QStringLiteral(";;") + latexFilter : latexFilter);
         dialog.setAcceptMode(QFileDialog::AcceptSave);
-        dialog.setDefaultSuffix(QStringLiteral("tex"));
-        dialog.selectFile(name_ + QStringLiteral(".tex"));
+        dialog.selectFile(name_);
         if (dialog.exec() != QDialog::Accepted) {
             return false;
         }
         path = dialog.selectedFiles().first();
-        if (QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
-            QMessageBox::warning(this, tr("无法保存笔记"), tr("笔记需要使用 .tex 文件扩展名。"));
+        if (QFileInfo(path).suffix().isEmpty()) {
+            path += dialog.selectedNameFilter() == wordFilter ? QStringLiteral(".docx") : QStringLiteral(".tex");
+        }
+        saveWord = wordNote_ && QFileInfo(path).suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) == 0;
+        if (!saveWord && QFileInfo(path).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0) {
+            QMessageBox::warning(this, tr("无法保存笔记"), tr("请选择与保存格式对应的文件扩展名。"));
             return false;
         }
     }
 
+    QString error;
+    if (!saveWord && wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::warning(this, tr("无法另存为 LaTeX"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+        return false;
+    }
+    const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error)
+                                      : NoteStyles::toLatex(*editor_->document()).toUtf8();
+    if (bytes.isEmpty()) {
+        QMessageBox::warning(this, tr("无法保存笔记"), error);
+        return false;
+    }
     QSaveFile file(path);
-    const QByteArray bytes = NoteStyles::toLatex(*editor_->document()).toUtf8();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         QMessageBox::warning(this, tr("无法保存笔记"), file.errorString());
         return false;
     }
 
     path_ = path;
+    if (!saveWord) {
+        wordNote_.reset();
+    }
     name_ = QFileInfo(path).completeBaseName();
     editor_->document()->setModified(false);
     updateTitle();
     reviewPane_->noteSaved();
     return true;
+}
+
+void NotesWindow::exportWord()
+{
+    if (wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::warning(this, tr("无法按模板导出"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+        return;
+    }
+    const auto suggested = QFileInfo(path_).dir().filePath(name_ + QStringLiteral("-Word.docx"));
+    auto path = QFileDialog::getSaveFileName(this, tr("按模板导出 DOCX"), suggested, tr("Word 文档 (*.docx)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (QFileInfo(path).suffix().isEmpty()) {
+        path += QStringLiteral(".docx");
+    }
+    if (QFileInfo(path).suffix().compare(QStringLiteral("docx"), Qt::CaseInsensitive) != 0) {
+        QMessageBox::warning(this, tr("无法导出 Word 文档"), tr("请选择 .docx 文件扩展名。"));
+        return;
+    }
+    if (!path_.isEmpty() && QFileInfo(path) == QFileInfo(path_)) {
+        QMessageBox::warning(this, tr("无法导出 Word 文档"), tr("请选择新文件，以保留已打开的原稿。"));
+        return;
+    }
+    QString error;
+    const auto bytes = WordNote::exportWithTemplate(*editor_->document(), error);
+    QSaveFile file(path);
+    if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        QMessageBox::warning(this, tr("无法导出 Word 文档"), bytes.isEmpty() ? error : file.errorString());
+    }
 }
 
 void NotesWindow::exportPdf()

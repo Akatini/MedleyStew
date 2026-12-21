@@ -14,6 +14,20 @@ namespace NoteStyles {
 
 enum class Style { Body, Title, Subtitle, Heading, Note, Checklist };
 
+struct Run {
+    QString text;
+    bool bold = false;
+    bool italic = false;
+    bool highlight = false;
+    bool operator==(const Run&) const = default;
+};
+
+struct Paragraph {
+    Style style = Style::Body;
+    QList<Run> runs;
+    bool pageBreak = false;
+};
+
 struct HeadingStyle {
     QString font = QStringLiteral("SimHei");
     int size = 14;
@@ -27,6 +41,11 @@ struct PageLayout {
 };
 
 Style styleOf(const QTextBlock& block);
+QString wordStyle(Style style);
+std::optional<Style> fromWordStyle(QStringView id);
+QString wordListNumbering();
+QList<Run> runsOf(const QTextBlock& block);
+void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs);
 HeadingStyle headingStyle(const QTextDocument& document);
 PageLayout pageLayout();
 bool hasPageBreak(const QTextBlock& block);

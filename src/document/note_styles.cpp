@@ -4,6 +4,8 @@
 #include <QFile>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -24,7 +26,7 @@ constexpr int HeadingSize = QTextFormat::UserProperty + 3;
 
 struct Definition {
     Style style;
-    const char* command;
+    const char* id;
     const char* cjkFont;
     int size;
     int lineHeight;
@@ -35,25 +37,12 @@ struct Definition {
 };
 
 const std::array definitions{
-    Definition{Style::Body, "\\ArchiveText", "SimSun", 11, 17, 0, 5, Qt::AlignJustify, "#000000"},
-    Definition{Style::Title, "\\ArchiveTitle", "SimHei", 21, 28, 0, 8, Qt::AlignHCenter, "#000000"},
-    Definition{Style::Subtitle, "\\ArchiveSubtitle", "SimSun", 10, 16, 0, 9, Qt::AlignHCenter, "#526476"},
-    Definition{Style::Heading, "\\ArchiveHeading", "SimHei", 14, 21, 11, 3, Qt::AlignLeft, "#245678"},
-    Definition{Style::Note, "\\ArchiveNote", "SimSun", 10, 16, 10, 0, Qt::AlignRight, "#526476"},
-    Definition{Style::Checklist, "\\item", "SimSun", 11, 17, 0, 2, Qt::AlignLeft, "#000000"},
-};
-
-struct Run {
-    QString text;
-    bool bold = false;
-    bool italic = false;
-    bool highlight = false;
-};
-
-struct Paragraph {
-    Style style = Style::Body;
-    QList<Run> runs;
-    bool pageBreak = false;
+    Definition{Style::Body, "body", "SimSun", 11, 17, 0, 5, Qt::AlignJustify, "#000000"},
+    Definition{Style::Title, "title", "SimHei", 21, 28, 0, 8, Qt::AlignHCenter, "#000000"},
+    Definition{Style::Subtitle, "subtitle", "SimSun", 10, 16, 0, 9, Qt::AlignHCenter, "#526476"},
+    Definition{Style::Heading, "heading.level1", "SimHei", 14, 21, 11, 3, Qt::AlignLeft, "#245678"},
+    Definition{Style::Note, "note", "SimSun", 10, 16, 10, 0, Qt::AlignRight, "#526476"},
+    Definition{Style::Checklist, "list.numbered", "SimSun", 11, 17, 0, 2, Qt::AlignLeft, "#000000"},
 };
 
 struct Escape {
@@ -83,6 +72,23 @@ QString resourceText(const QString& path)
         return {};
     }
     return QString::fromUtf8(file.readAll());
+}
+
+const QJsonObject& profile()
+{
+    static const auto data = QJsonDocument::fromJson(resourceText(QStringLiteral(":/styles/archive.json")).toUtf8()).object();
+    return data;
+}
+
+QString styleMapping(Style style, QLatin1StringView format)
+{
+    return profile().value(QLatin1StringView("styles")).toObject()
+        .value(QLatin1StringView(definition(style).id)).toObject().value(format).toString();
+}
+
+QString listBoundary(QLatin1StringView command)
+{
+    return command + u'{' + profile().value(QLatin1StringView("latexList")).toString() + u'}';
 }
 
 const QString& latexPreamble()
@@ -256,17 +262,15 @@ QString escapedText(const QString& text)
 QString blockContent(const QTextBlock& block)
 {
     QString result;
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-        const auto fragment = it.fragment();
-        const auto format = fragment.charFormat();
-        QString text = escapedText(fragment.text());
-        if (format.fontWeight() >= QFont::Bold) {
+    for (const auto& run : runsOf(block)) {
+        QString text = escapedText(run.text);
+        if (run.bold) {
             text = QStringLiteral("\\textbf{") + text + u'}';
         }
-        if (format.fontItalic()) {
+        if (run.italic) {
             text = QStringLiteral("\\textit{") + text + u'}';
         }
-        if (format.boolProperty(Highlight)) {
+        if (run.highlight) {
             text = QStringLiteral("\\ArchiveHighlight{") + text + u'}';
         }
         result += text;
@@ -333,6 +337,8 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
 std::optional<QList<Paragraph>> readBody(QStringView body)
 {
     QList<Paragraph> paragraphs;
+    const QString listStart = listBoundary(QLatin1StringView("\\begin"));
+    const QString listEnd = listBoundary(QLatin1StringView("\\end"));
     bool inList = false;
     bool pendingBreak = false;
     for (auto line : body.split(u'\n')) {
@@ -344,11 +350,11 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
             pendingBreak = true;
             continue;
         }
-        if (line == u"\\begin{ArchiveChecklist}" && !inList) {
+        if (line == listStart && !inList) {
             inList = true;
             continue;
         }
-        if (line == u"\\end{ArchiveChecklist}" && inList) {
+        if (line == listEnd && inList) {
             inList = false;
             continue;
         }
@@ -357,14 +363,14 @@ std::optional<QList<Paragraph>> readBody(QStringView body)
             continue;
         }
         const auto spec = std::find_if(definitions.begin(), definitions.end(), [line](const Definition& item) {
-            const QLatin1StringView command(item.command);
+            const auto command = styleMapping(item.style, QLatin1StringView("latex"));
             return line.startsWith(command) && line.size() > command.size() && line[command.size()] == u'{';
         });
         if (spec == definitions.end() || inList != (spec->style == Style::Checklist)) {
             return std::nullopt;
         }
         Paragraph paragraph{spec->style, {}, std::exchange(pendingBreak, false)};
-        line = line.sliced(QLatin1StringView(spec->command).size() + 1);
+        line = line.sliced(styleMapping(spec->style, QLatin1StringView("latex")).size() + 1);
         if (!readRuns(line, paragraph.runs) || (!line.isEmpty() && !(inList && line == u"\\par"))) {
             return std::nullopt;
         }
@@ -383,6 +389,42 @@ Style styleOf(const QTextBlock& block)
     const auto value = block.blockFormat().intProperty(ParagraphStyle);
     return value >= 0 && value < static_cast<int>(Style::Checklist)
         ? static_cast<Style>(value) : Style::Body;
+}
+
+QString wordStyle(Style style)
+{
+    return styleMapping(style, QLatin1StringView("word"));
+}
+
+std::optional<Style> fromWordStyle(QStringView id)
+{
+    for (const auto& spec : definitions) {
+        if (id == wordStyle(spec.style)) {
+            return spec.style;
+        }
+    }
+    return std::nullopt;
+}
+
+QString wordListNumbering()
+{
+    return profile().value(QLatin1StringView("wordListNumbering")).toString();
+}
+
+QList<Run> runsOf(const QTextBlock& block)
+{
+    QList<Run> result;
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const auto fragment = it.fragment();
+        const auto format = fragment.charFormat();
+        result.append({fragment.text(), format.fontWeight() >= QFont::Bold, format.fontItalic(), format.boolProperty(Highlight)});
+    }
+    return result;
+}
+
+void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs)
+{
+    populate(document, paragraphs, {});
 }
 
 HeadingStyle headingStyle(const QTextDocument& document)
@@ -524,7 +566,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         const auto style = styleOf(block);
         if (style != Style::Checklist && inList) {
-            result += QStringLiteral("\\end{ArchiveChecklist}\n");
+            result += listBoundary(QLatin1StringView("\\end")) + u'\n';
             inList = false;
             ++line;
         }
@@ -533,7 +575,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             ++line;
         }
         if (style == Style::Checklist && !inList) {
-            result += QStringLiteral("\\begin{ArchiveChecklist}\n");
+            result += listBoundary(QLatin1StringView("\\begin")) + u'\n';
             inList = true;
             ++line;
         }
@@ -543,7 +585,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         if (style == Style::Body && block.text().isEmpty()) {
             result += QStringLiteral("\\ArchiveBlank{}\n");
         } else {
-            result += QString::fromLatin1(definition(style).command) + u'{' + blockContent(block) + u'}';
+            result += styleMapping(style, QLatin1StringView("latex")) + u'{' + blockContent(block) + u'}';
             if (style == Style::Checklist) {
                 // End the paragraph on the item's source line for SyncTeX.
                 result += QStringLiteral("\\par");
@@ -553,7 +595,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         ++line;
     }
     if (inList) {
-        result += QStringLiteral("\\end{ArchiveChecklist}\n");
+        result += listBoundary(QLatin1StringView("\\end")) + u'\n';
     }
     return result + QStringLiteral("\\end{document}\n");
 }
