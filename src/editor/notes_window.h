@@ -7,14 +7,16 @@
 
 class QButtonGroup;
 class QCloseEvent;
+class QFrame;
 class QGridLayout;
 class QLabel;
 class LatexSourceEditor;
-class QMenu;
 class PagedEditor;
 class PaperView;
 class QPushButton;
 class ReviewPane;
+class QScrollArea;
+class QToolButton;
 class WordNote;
 
 class NotesWindow final : public QMainWindow
@@ -29,6 +31,7 @@ signals:
     void editorModeChanged();
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -52,6 +55,9 @@ private:
     void updateTitle();
     void updateCount();
     void updateStyleGallery();
+    void updateCompactStyles();
+    void positionExpandedStyles();
+    void setStyleListExpanded(bool expanded);
     void updatePagePosition();
 
     PagedEditor* editor_;
@@ -59,10 +65,19 @@ private:
     PaperView* paperView_ = nullptr;
     ReviewPane* reviewPane_ = nullptr;
     QButtonGroup* styleCards_ = nullptr;
-    QMenu* styleMenu_ = nullptr;
+    QFrame* styleStrip_ = nullptr;
+    QFrame* expandedStyles_ = nullptr;
+    QScrollArea* styleList_ = nullptr;
+    QToolButton* moreStyles_ = nullptr;
     QGridLayout* styleGrid_ = nullptr;
     QList<QPushButton*> compactStyleCards_;
     QList<int> visibleStyleIds_;
+    QList<int> compactStyleOrder_;
+    int compactStyleOffset_ = 0;
+    int styleWheelRemainder_ = 0;
+    bool styleWheelInPixels_ = false;
+    bool browsingCompactStyles_ = false;
+    bool styleDialogActive_ = false;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* sourceModeButton_ = nullptr;
     QLabel* characterCount_ = nullptr;

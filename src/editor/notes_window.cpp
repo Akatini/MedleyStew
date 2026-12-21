@@ -25,6 +25,7 @@
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
@@ -34,10 +35,12 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QWheelEvent>
 #include <QStringDecoder>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -46,7 +49,6 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QWidgetAction>
 
 #include <algorithm>
 
@@ -200,6 +202,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* panel = new QHBoxLayout(formatting);
     panel->setContentsMargins(24, 8, 24, 8);
     auto* strip = new QFrame(formatting);
+    styleStrip_ = strip;
     strip->setObjectName("styleStrip");
     auto* gallery = new QHBoxLayout(strip);
     gallery->setContentsMargins(3, 3, 0, 3);
@@ -207,13 +210,13 @@ NotesWindow::NotesWindow(QWidget* parent)
     panel->addWidget(strip);
     panel->addStretch();
 
-    styleMenu_ = new QMenu(strip);
-    styleMenu_->setObjectName("allStyles");
-    styleMenu_->setAttribute(Qt::WA_NoMouseReplay);
-    auto* menuContents = new QWidget(styleMenu_);
-    auto* popupLayout = new QVBoxLayout(menuContents);
+    expandedStyles_ = new QFrame(frame);
+    expandedStyles_->setObjectName("allStyles");
+    expandedStyles_->hide();
+    auto* popupLayout = new QVBoxLayout(expandedStyles_);
     popupLayout->setContentsMargins(4, 4, 4, 4);
-    auto* styleList = new QScrollArea(menuContents);
+    auto* styleList = new QScrollArea(expandedStyles_);
+    styleList_ = styleList;
     styleList->setObjectName("styleList");
     styleList->setFrameShape(QFrame::NoFrame);
     styleList->setWidgetResizable(true);
@@ -226,10 +229,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     styleGrid_->setSpacing(4);
     styleGrid_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     styleList->setWidget(styleGridContent);
+    styleGridContent->setObjectName("styleGridContent");
     popupLayout->addWidget(styleList);
-    auto* menuAction = new QWidgetAction(styleMenu_);
-    menuAction->setDefaultWidget(menuContents);
-    styleMenu_->addAction(menuAction);
     styleCards_ = new QButtonGroup(formatting);
     styleCards_->setExclusive(false);
     for (int index = 0; index < 3; ++index) {
@@ -241,27 +242,26 @@ NotesWindow::NotesWindow(QWidget* parent)
         });
     }
     auto* more = new QToolButton(strip);
+    moreStyles_ = more;
     more->setObjectName("moreStyles");
     more->setAccessibleName(tr("更多样式"));
     more->setToolTip(tr("更多样式"));
     more->setArrowType(Qt::DownArrow);
     more->setFixedSize(27, 54);
     gallery->addWidget(more);
-    connect(more, &QToolButton::clicked, this, [this, strip] {
-        styleMenu_->popup(strip->mapToGlobal(strip->rect().bottomLeft() + QPoint(0, 1)));
+    connect(more, &QToolButton::clicked, this, [this] {
+        setStyleListExpanded(expandedStyles_->isHidden());
     });
 
-    auto* createStyle = new QPushButton(tr("创建样式…"), menuContents);
+    auto* createStyle = new QPushButton(tr("创建样式…"), expandedStyles_);
     createStyle->setObjectName("createStyle");
     connect(createStyle, &QPushButton::clicked, this, [this] {
         editStyle(-1);
     });
-    auto* clearStyle = new QPushButton(tr("清除样式"), menuContents);
+    auto* clearStyle = new QPushButton(tr("清除样式"), expandedStyles_);
     clearStyle->setObjectName("clearStyle");
     connect(clearStyle, &QPushButton::clicked, this, [this] {
-        styleMenu_->hide();
         NoteStyles::clearStyle(editor_->textCursor());
-        editor_->setFocus();
     });
     auto* styleActions = new QHBoxLayout;
     styleActions->addWidget(createStyle);
@@ -273,10 +273,16 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(stylesTab, &QPushButton::toggled, formatting, &QWidget::setVisible);
     connect(stylesTab, &QPushButton::toggled, this, [this](bool visible) {
         if (!visible) {
-            styleMenu_->hide();
+            setStyleListExpanded(false);
         }
     });
     connect(styleCards_, &QButtonGroup::idClicked, this, &NotesWindow::applySelectedStyle);
+    qApp->installEventFilter(this);
+    connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive && !styleDialogActive_) {
+            setStyleListExpanded(false);
+        }
+    });
 
     editor_->setObjectName("noteEditor");
     editor_->setAccessibleName(tr("笔记正文"));
@@ -537,6 +543,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QWidget#styleGallery { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
         QFrame#styleStrip { background: #ffffff; border: 1px solid #dbe4de; border-radius: 6px; }
+        QFrame#allStyles { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 6px; }
+        QWidget#styleGridContent { background: #f4f7f4; }
         QToolButton#moreStyles {
             background: #f8faf8; border: 0; border-left: 1px solid #dbe4de;
             border-top-right-radius: 5px; border-bottom-right-radius: 5px;
@@ -623,7 +631,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     finishLoad({}, tr("未命名笔记"));
 }
 
-NotesWindow::~NotesWindow() = default;
+NotesWindow::~NotesWindow()
+{
+    qApp->removeEventFilter(this);
+}
 
 void NotesWindow::createNote()
 {
@@ -885,7 +896,7 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
     connect(card, &QWidget::customContextMenuRequested, this, [this, card](const QPoint& point) {
         const int id = card->property("styleId").toInt();
         const auto position = card->mapToGlobal(point);
-        styleMenu_->hide();
+        const QScopedValueRollback editingStyle(styleDialogActive_, true);
         QMenu menu(this);
         auto* modify = menu.addAction(tr("修改样式…"));
         if (menu.exec(position) == modify) {
@@ -897,7 +908,7 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
 
 void NotesWindow::editStyle(int id)
 {
-    styleMenu_->hide();
+    const QScopedValueRollback editingStyle(styleDialogActive_, true);
     auto& document = *editor_->document();
     QMap<int, QString> names;
     for (int visible : visibleStyleIds_) {
@@ -911,7 +922,9 @@ void NotesWindow::editStyle(int id)
         NoteStyles::saveStyle(document, id, *settings);
         updateStyleGallery();
     }
-    editor_->setFocus();
+    if (expandedStyles_->isHidden()) {
+        editor_->setFocus();
+    }
 }
 
 void NotesWindow::switchEditor(bool source)
@@ -1014,12 +1027,13 @@ void NotesWindow::focusEditor()
 
 void NotesWindow::applySelectedStyle(int id)
 {
-    styleMenu_->hide();
     auto cursor = editor_->textCursor();
     const auto style = NoteStyles::styleSettings(*editor_->document(), id).base;
     NoteStyles::applyStyle(cursor, style, {}, id);
     editor_->setTextCursor(cursor);
-    editor_->setFocus();
+    if (expandedStyles_->isHidden()) {
+        editor_->setFocus();
+    }
     updateStyleGallery();
 }
 
@@ -1097,37 +1111,46 @@ void NotesWindow::updateStyleGallery()
             styleGrid_->addWidget(card, index / 4, index % 4);
             card->show();
         }
-        auto* list = styleMenu_->findChild<QScrollArea*>("styleList");
-        const int rows = (availableIds.size() + 3) / 4;
-        list->setFixedHeight(qMin(360, qMax(1, rows) * 54 + qMax(0, rows - 1) * 4));
+        compactStyleOffset_ = 0;
+        styleWheelRemainder_ = 0;
+        browsingCompactStyles_ = false;
         visibleStyleIds_ = availableIds;
     }
-    QList<int> quickIds;
+    compactStyleOrder_.clear();
     if (!wordNote_) {
         for (int id : {0, 100, 111}) {
             if (styles.contains(id)) {
-                quickIds.append(id);
+                compactStyleOrder_.append(id);
             }
         }
     }
     for (int id : availableIds) {
-        if (quickIds.size() == compactStyleCards_.size()) {
-            break;
-        }
-        if (!quickIds.contains(id)) {
-            quickIds.append(id);
+        if (!compactStyleOrder_.contains(id)) {
+            compactStyleOrder_.append(id);
         }
     }
-    if (!mixed && !quickIds.isEmpty() && availableIds.contains(selected) && !quickIds.contains(selected)) {
-        quickIds.last() = selected;
+    if (!mixed && !browsingCompactStyles_ && !compactStyleOrder_.isEmpty()) {
+        const qsizetype index = compactStyleOrder_.indexOf(selected);
+        if (index >= compactStyleCards_.size()) {
+            compactStyleOrder_.swapItemsAt(compactStyleCards_.size() - 1, index);
+        }
     }
+    updateCompactStyles();
+    if (expandedStyles_->isVisible()) {
+        positionExpandedStyles();
+    }
+}
+
+void NotesWindow::updateCompactStyles()
+{
     for (int index = 0; index < compactStyleCards_.size(); ++index) {
         auto* card = compactStyleCards_.at(index);
-        card->setVisible(index < quickIds.size());
-        if (index >= quickIds.size()) {
+        const int position = compactStyleOffset_ + index;
+        card->setVisible(position < compactStyleOrder_.size());
+        if (position >= compactStyleOrder_.size()) {
             continue;
         }
-        const int id = quickIds.at(index);
+        const int id = compactStyleOrder_.at(position);
         const auto* original = styleCards_->button(id);
         const auto* originalSample = original->findChild<QLabel*>("styleSample");
         auto* quickSample = card->findChild<QLabel*>("styleSample");
@@ -1140,6 +1163,87 @@ void NotesWindow::updateStyleGallery()
         card->setToolTip(original->accessibleName());
         card->findChild<QLabel*>("styleName")->setText(original->findChild<QLabel*>("styleName")->text());
     }
+}
+
+void NotesWindow::positionExpandedStyles()
+{
+    const QPoint anchor = styleStrip_->mapTo(centralWidget(), QPoint(0, styleStrip_->height()));
+    const int rows = (visibleStyleIds_.size() + 3) / 4;
+    const int wantedHeight = qMin(360, qMax(1, rows) * 54 + qMax(0, rows - 1) * 4);
+    styleList_->setFixedHeight(qMin(wantedHeight, qMax(54, centralWidget()->height() - anchor.y() - 44)));
+    expandedStyles_->adjustSize();
+    const int x = qBound(0, anchor.x(), qMax(0, centralWidget()->width() - expandedStyles_->width()));
+    expandedStyles_->move(x, anchor.y());
+    expandedStyles_->raise();
+}
+
+void NotesWindow::setStyleListExpanded(bool expanded)
+{
+    if (expanded) {
+        positionExpandedStyles();
+    }
+    expandedStyles_->setVisible(expanded);
+    moreStyles_->setArrowType(expanded ? Qt::UpArrow : Qt::DownArrow);
+    const QString label = expanded ? tr("收起样式") : tr("更多样式");
+    moreStyles_->setToolTip(label);
+    moreStyles_->setAccessibleName(label);
+}
+
+bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    const auto type = event->type();
+    if (type != QEvent::Wheel && type != QEvent::MouseButtonPress && type != QEvent::FocusIn
+        && type != QEvent::KeyPress && type != QEvent::Resize) {
+        return QMainWindow::eventFilter(watched, event);
+    }
+    auto* widget = qobject_cast<QWidget*>(watched);
+    if (!widget) {
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    const bool inStrip = widget == styleStrip_ || styleStrip_->isAncestorOf(widget);
+    if (type == QEvent::Wheel && inStrip && expandedStyles_->isHidden()) {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        if (wheel->modifiers() == Qt::NoModifier && compactStyleOrder_.size() > compactStyleCards_.size()) {
+            const bool pixels = !wheel->pixelDelta().isNull();
+            if (pixels != styleWheelInPixels_ || wheel->phase() == Qt::ScrollBegin) {
+                styleWheelRemainder_ = 0;
+                styleWheelInPixels_ = pixels;
+            }
+            const auto delta = pixels ? wheel->pixelDelta() : wheel->angleDelta();
+            const int threshold = pixels ? 40 : 120;
+            styleWheelRemainder_ += delta.y() != 0 ? delta.y() : delta.x();
+            const int steps = styleWheelRemainder_ / threshold;
+            styleWheelRemainder_ %= threshold;
+            if (steps != 0) {
+                const int maximum = int(compactStyleOrder_.size() - compactStyleCards_.size());
+                browsingCompactStyles_ = true;
+                compactStyleOffset_ = qBound(0, compactStyleOffset_ - steps, maximum);
+                updateCompactStyles();
+            }
+            if (wheel->phase() == Qt::ScrollEnd) {
+                styleWheelRemainder_ = 0;
+            }
+            wheel->accept();
+            return true;
+        }
+    }
+    if (expandedStyles_->isVisible() && !styleDialogActive_) {
+        const bool inside = inStrip || widget == expandedStyles_ || expandedStyles_->isAncestorOf(widget);
+        const bool realFocus = type == QEvent::FocusIn
+            && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason
+            && static_cast<QFocusEvent*>(event)->reason() != Qt::ActiveWindowFocusReason;
+        if (!inside && (type == QEvent::MouseButtonPress || realFocus)) {
+            setStyleListExpanded(false);
+        } else if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            setStyleListExpanded(false);
+            moreStyles_->setFocus();
+            return true;
+        } else if (type == QEvent::Resize && widget == centralWidget()) {
+            positionExpandedStyles();
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void NotesWindow::updateTitle()
