@@ -32,9 +32,13 @@ private:
 
 class PaperView final : public QGraphicsView
 {
+    Q_OBJECT
+
 public:
     explicit PaperView(PagedEditor* editor, QWidget* parent = nullptr);
-    void setPreviewPaperSize(const QSize& size);
+
+signals:
+    void paperScaleChanged(qreal scale);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -43,5 +47,4 @@ private:
     void fitPaper();
     PagedEditor* editor_;
     QGraphicsProxyWidget* proxy_;
-    QSize previewPaperSize_;
 };

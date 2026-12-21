@@ -26,19 +26,18 @@ public:
 
     explicit ReviewPane(const QTextDocument& document, QWidget* parent = nullptr);
     ~ReviewPane() override;
+    QWidget* pdfControls() const;
 
     void setActive(bool active);
     void setView(View view);
     void setPageMode(PageMode mode);
     void setComparing(bool comparing);
+    void setEditorPaperScale(qreal scale);
     void setScrollSync(bool enabled);
     void followEditorScroll(int offset);
     void noteChanged();
     void noteSaved();
     void reset();
-
-signals:
-    void previewPaperSizeChanged(const QSize& size);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -51,8 +50,7 @@ private:
     void schedulePdf(int delay = 250);
     void startPdf();
     bool acceptResult();
-    void finishPdf(const QByteArray& pdf, const LatexLinePositions& positions);
-    void mapPdfLines(PdfSnapshot& snapshot, const LatexLinePositions& positions) const;
+    void finishPdf(const QByteArray& pdf);
     void syncPreviewPosition();
     QSize pdfPageSize(int page) const;
     int pdfPageTop(int page) const;
@@ -64,6 +62,7 @@ private:
     const QTextDocument& document_;
     QPlainTextEdit* sourceView_;
     QPdfView* pdfView_;
+    QWidget* pdfControls_;
     QLabel* pdfStatus_;
     QPushButton* retry_;
     QPushButton* previousPage_;
@@ -83,6 +82,7 @@ private:
     bool active_ = false;
     bool comparing_ = false;
     bool scrollSync_ = false;
+    qreal editorPaperScale_ = 1.0;
     int wheelTurnDelta_ = 0;
     int editorScroll_ = 0;
 };

@@ -31,7 +31,6 @@
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QStringDecoder>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -251,13 +250,16 @@ NotesWindow::NotesWindow(QWidget* parent)
     reviewLayout->addWidget(returnToEditor, 0, Qt::AlignBottom);
     layout->addWidget(reviewTools);
 
-    auto* workspace = new QSplitter(Qt::Horizontal, frame);
+    auto* workspace = new QWidget(frame);
     workspace->setObjectName("reviewWorkspace");
-    workspace->setChildrenCollapsible(false);
-    workspace->setHandleWidth(5);
-    workspace->addWidget(paperView_);
+    auto* columns = new QHBoxLayout(workspace);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(5);
+    paperView_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    columns->addWidget(paperView_, 1);
     reviewPane_ = new ReviewPane(*editor_->document(), workspace);
-    connect(reviewPane_, &ReviewPane::previewPaperSizeChanged, paperView_, &PaperView::setPreviewPaperSize);
+    reviewPane_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    connect(paperView_, &PaperView::paperScaleChanged, reviewPane_, &ReviewPane::setEditorPaperScale);
     connect(reviewChoices, &QButtonGroup::buttonClicked, reviewPane_, [this, sourceReview, pageModePanel] {
         const bool source = sourceReview->isChecked();
         reviewPane_->setView(source ? ReviewPane::View::Source : ReviewPane::View::Pdf);
@@ -268,7 +270,7 @@ NotesWindow::NotesWindow(QWidget* parent)
                                                            : ReviewPane::PageMode::SinglePage);
     });
     connect(followEditor, &QCheckBox::toggled, reviewPane_, &ReviewPane::setScrollSync);
-    workspace->addWidget(reviewPane_);
+    columns->addWidget(reviewPane_, 1);
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
     reviewTools->hide();
@@ -294,10 +296,6 @@ NotesWindow::NotesWindow(QWidget* parent)
         followEditor->setEnabled(comparing);
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(reviewing);
-        if (comparing) {
-            const int half = (workspace->width() - workspace->handleWidth()) / 2;
-            workspace->setSizes({half, half});
-        }
         updateCommands();
     };
     connect(reviewTab, &QPushButton::toggled, this, [=, this](bool reviewing) {
@@ -328,6 +326,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     characterCount_ = new QLabel(footer);
     footerLayout->addWidget(pagePosition_);
     footerLayout->addStretch();
+    footerLayout->addWidget(reviewPane_->pdfControls());
     footerLayout->addWidget(characterCount_);
     layout->addWidget(footer);
     connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updateCount);
@@ -401,7 +400,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         QWidget#reviewPdfPanel { background: #f4f7f4; }
         QPdfView#reviewPdf { background: #eaf0ec; }
         QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
-        QSplitter#reviewWorkspace::handle { background: #e3e9e4; }
+        QWidget#reviewWorkspace { background: #e3e9e4; }
         QPlainTextEdit#reviewSource {
             background: #f4f7f4; color: #22342e; font-size: 14px;
             selection-background-color: #d8eae0; selection-color: #17352b;

@@ -215,24 +215,14 @@ void PaperView::resizeEvent(QResizeEvent* event)
     fitPaper();
 }
 
-void PaperView::setPreviewPaperSize(const QSize& size)
-{
-    if (previewPaperSize_ != size) {
-        previewPaperSize_ = size;
-        fitPaper();
-    }
-}
-
 void PaperView::fitPaper()
 {
     const int width = editor_->paperWidth() + editor_->verticalScrollBar()->sizeHint().width();
     const int height = editor_->pageStride();
-    qreal scale = qMin((viewport()->width() - 32.0) / width, qreal(viewport()->height()) / height);
-    if (previewPaperSize_.isValid()) {
-        scale = qMin(scale, qreal(previewPaperSize_.width()) / editor_->paperWidth());
-    }
-    scale = qBound(0.1, scale, 1.0);
+    const qreal scale = qBound(0.1, qMin((viewport()->width() - 32.0) / width,
+                                       qreal(viewport()->height()) / height), 1.0);
     editor_->resize(width, height);
     setSceneRect(proxy_->boundingRect());
     setTransform(QTransform::fromScale(scale, scale));
+    emit paperScaleChanged(scale);
 }
