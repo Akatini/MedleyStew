@@ -1,3 +1,4 @@
 documents/reference/*
 /bin/
 /build/
+/.vscode/
