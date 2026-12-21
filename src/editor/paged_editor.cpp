@@ -178,20 +178,22 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
 
 void PagedEditor::insertFromMimeData(const QMimeData* source)
 {
-    auto cursor = textCursor();
-    const auto first = document()->findBlock(cursor.selectionStart());
-    if (!NoteStyles::hasPageBreak(first) || !source->text().contains(u'\n')) {
+    if (!source->hasText()) {
         QTextEdit::insertFromMimeData(source);
         return;
     }
 
+    auto cursor = textCursor();
+    const auto first = document()->findBlock(cursor.selectionStart());
     cursor.beginEditBlock();
-    QTextEdit::insertFromMimeData(source);
-    const auto last = textCursor().block();
+    // A plain-text fragment can reset the inherited paragraph format after the first line.
+    cursor.insertText(source->text());
+    const auto last = cursor.block();
     for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
         NoteStyles::setPageBreak(QTextCursor(block), false);
     }
     cursor.endEditBlock();
+    setTextCursor(cursor);
 }
 
 PaperView::PaperView(PagedEditor* editor, QWidget* parent)
