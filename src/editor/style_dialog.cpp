@@ -236,6 +236,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     chinese->addItem(tr("宋体"), QStringLiteral("SimSun"));
     chinese->addItem(tr("黑体"), QStringLiteral("SimHei"));
     chinese->addItem(tr("楷体"), QStringLiteral("KaiTi"));
+    chinese->addItem(tr("华文行楷"), QStringLiteral("STXingkai"));
     textForm->addRow(tr("中文字体"), chinese);
     auto* latin = new StyleComboBox(&dialog);
     latin->addItems({QStringLiteral("Times New Roman"), QStringLiteral("Arial"), QStringLiteral("Georgia")});
