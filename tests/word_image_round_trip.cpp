@@ -353,6 +353,40 @@ void checkWrappedPictureDetail()
         QStringLiteral("The picture was drawn over its spacing"));
 }
 
+void checkWrappedPictureAfterPrecedingEdit(const QImage& pixels)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document, QStringLiteral("A preceding paragraph\n") + QString(480, u'a'));
+    document.setPageSize({794, 1123});
+    QTextCursor cursor(document.lastBlock());
+    const DocumentImage picture{QStringLiteral("images/float-position.png"), 60, Qt::AlignRight,
+        QSize(2292604, 1378319), 8, true};
+    picture.insert(cursor, pixels);
+    auto* layout = document.documentLayout();
+    auto* floating = document.rootFrame()->childFrames().first();
+    const auto geometry = [&] {
+        layout->documentSize();
+        const auto block = document.lastBlock();
+        const auto image = layout->frameBoundingRect(floating);
+        QList<qreal> lines;
+        for (int i = 0; i < block.layout()->lineCount(); ++i) {
+            const auto line = block.layout()->lineAt(i);
+            lines.append(block.layout()->position().y() + line.y() + line.ascent() - image.bottom());
+        }
+        return std::pair{image, lines};
+    };
+    const auto [original, lines] = geometry();
+    cursor = QTextCursor(document.firstBlock());
+    cursor.insertBlock(cursor.blockFormat(), cursor.blockCharFormat());
+    const auto [moved, movedLines] = geometry();
+    require(moved.top() > original.top() + 1 && lines == movedLines,
+        QStringLiteral("Inserting a line above a wrapped paragraph left its picture at the old vertical position"));
+    document.undo();
+    require(geometry() == std::pair{original, lines}, QStringLiteral("Undo left a wrapped picture at a stale position"));
+    document.redo();
+    require(geometry() == std::pair{moved, movedLines}, QStringLiteral("Redo left a wrapped picture at a stale position"));
+}
+
 void checkWordPictureLayout(const QImage& pixels, const QByteArray& imageBytes)
 {
     QTextDocument document;
@@ -464,6 +498,7 @@ int main(int argc, char** argv)
     checkOrphanImageMarker(pixels, imageBytes);
     checkWrappedPicture(pixels, imageBytes);
     checkWrappedPictureDetail();
+    checkWrappedPictureAfterPrecedingEdit(pixels);
     checkWordPictureLayout(pixels, imageBytes);
     for (int offset : {0, 158, 420}) checkPictureStyleCycles(pixels, offset);
     const auto input = makeWordFixture(temporary, imageBytes);

@@ -75,7 +75,9 @@ void trackFloatingFrames(QTextDocument& document)
     document.documentLayout();
     document.setProperty(tracking, true);
     QObject::connect(&document, &QTextDocument::contentsChange, &document,
-        [&document, previous = QList<QPointer<QTextFrame>>{}]() mutable {
+        [&document, previous = QList<QPointer<QTextFrame>>{}](int position, int, int added) mutable {
+            const auto changed = document.findBlock(position);
+            bool reflowFollowingText = false;
             for (const auto& frame : previous) {
                 if (frame && !frame->parentFrame()) {
                     // Qt can keep detached frames alive for undo and still reserve their cached width.
@@ -84,7 +86,16 @@ void trackFloatingFrames(QTextDocument& document)
             }
             previous.clear();
             for (auto* frame : document.rootFrame()->childFrames()) {
-                if (frame->frameFormat().position() != QTextFrameFormat::InFlow) previous.append(frame);
+                if (frame->frameFormat().position() == QTextFrameFormat::InFlow) continue;
+                previous.append(frame);
+                const int anchor = frame->firstPosition() - 1;
+                reflowFollowingText |= anchor >= changed.position();
+            }
+            const int end = document.characterCount();
+            if (reflowFollowingText && position + added < end) {
+                // Qt may move cached text lines after an edit without repositioning their floating images.
+                // Include the following blocks because they can wrap alongside the moved image.
+                document.markContentsDirty(position, end - position);
             }
         });
 }
