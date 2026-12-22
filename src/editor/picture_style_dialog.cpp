@@ -48,21 +48,17 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     int standaloneAlignment = int(initial.alignment);
     auto updateAlignment = [&] {
         const int mode = layout->currentData().toInt();
-        if (alignment->currentData().toInt() != 0) standaloneAlignment = alignment->currentData().toInt();
+        if (alignment->currentIndex() >= 0) standaloneAlignment = alignment->currentData().toInt();
         alignment->clear();
-        if (mode == ImageStyle::Inline) {
-            alignment->addItem(tr("随段落"), 0);
-        } else {
+        if (mode != ImageStyle::Inline) {
             alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
             if (mode == ImageStyle::Paragraph) alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
             alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
             const int selected = alignment->findData(standaloneAlignment);
             alignment->setCurrentIndex(selected >= 0 ? selected : alignment->count() - 1);
         }
-        alignment->setEnabled(mode != ImageStyle::Inline);
+        form.setRowVisible(alignment, mode != ImageStyle::Inline);
     };
-    QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, updateAlignment);
-    updateAlignment();
 
     auto* spacing = new QSpinBox(&dialog);
     spacing->setObjectName("pictureStyleSpacing");
@@ -91,11 +87,17 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
         }
         dialog.accept();
     });
+    QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, [&] {
+        updateAlignment();
+        form.activate();
+        dialog.resize(dialog.width(), dialog.sizeHint().height());
+    });
+    updateAlignment();
     dialog.resize(378, dialog.sizeHint().height());
     name->selectAll();
     if (dialog.exec() != QDialog::Accepted) {
         return {};
     }
     return ImageStyle{name->text().trimmed(), ImageStyle::Layout(layout->currentData().toInt()),
-        width->value(), Qt::Alignment(alignment->isEnabled() ? alignment->currentData().toInt() : standaloneAlignment), spacing->value()};
+        width->value(), Qt::Alignment(alignment->currentIndex() >= 0 ? alignment->currentData().toInt() : standaloneAlignment), spacing->value()};
 }
