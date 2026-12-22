@@ -1,4 +1,5 @@
 #include "review_pane.h"
+#include "editor/paged_editor.h"
 
 #include "document/note_styles.h"
 #include <QBuffer>
@@ -34,8 +35,8 @@ struct ReviewPane::PdfSnapshot
     QMap<int, int> sourcePages;
 };
 
-ReviewPane::ReviewPane(const QTextDocument& document, const QTextDocument& sourceDocument, QWidget* parent)
-    : QWidget(parent), document_(document), sourceDocument_(sourceDocument),
+ReviewPane::ReviewPane(const PagedEditor& editor, const QTextDocument& sourceDocument, QWidget* parent)
+    : QWidget(parent), editor_(editor), document_(*editor.document()), sourceDocument_(sourceDocument),
       pdfView_(new QPdfView(this)), pdfControls_(new QWidget(this)),
       pdfStatus_(new QLabel(this)), retry_(new QPushButton(tr("重试"), this)),
       previousPage_(new QPushButton(tr("上一页"), this)), pageNumber_(new QSpinBox(this)),
@@ -47,7 +48,7 @@ ReviewPane::ReviewPane(const QTextDocument& document, const QTextDocument& sourc
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     pdfView_->setObjectName("reviewPdf");
-    pdfView_->setAccessibleName(tr("LaTeX PDF 预览"));
+    pdfView_->setAccessibleName(tr("PDF 预览"));
     pdfView_->setFrameShape(QFrame::NoFrame);
     auto pdfPalette = pdfView_->palette();
     pdfPalette.setColor(QPalette::Dark, QColor("#eaf0ec"));
@@ -333,9 +334,15 @@ void ReviewPane::refresh(bool immediate)
     if (!active_) {
         return;
     }
-    const auto source = sourceEditing_
-        ? sourceDocument_.toRawText().replace(QChar::ParagraphSeparator, u'\n').toUtf8()
-        : NoteStyles::toLatex(document_).toUtf8();
+    QByteArray source;
+    if (sourceEditing_) {
+        source = sourceDocument_.toRawText().replace(QChar::ParagraphSeparator, u'\n').toUtf8();
+    } else if (NoteStyles::hasImages(document_)) {
+        // A page-layout preview is identified by the document revision, not by LaTeX source.
+        source = QByteArray(1, '\0') + QByteArray::number(document_.revision());
+    } else {
+        source = NoteStyles::toLatex(document_).toUtf8();
+    }
     if (source != desiredSource_ || immediate) {
         desiredSource_ = source;
         schedulePdf(immediate ? 0 : 250);
@@ -351,7 +358,7 @@ void ReviewPane::schedulePdf(int delay)
         pdfStatus_->clear();
         return;
     }
-    pdfStatus_->setText(shownPdf_ ? tr("正在更新 PDF…") : tr("正在编译 LaTeX…"));
+    pdfStatus_->setText(!shownPdf_ && !desiredSource_.startsWith('\0') ? tr("正在编译 LaTeX…") : tr("正在更新 PDF…"));
     debounce_->start(delay);
 }
 
@@ -367,7 +374,11 @@ void ReviewPane::startPdf()
         return;
     }
     compilingSource_ = desiredSource_;
-    compiler_->compile(compilingSource_, LatexCompiler::Job::Preview, resources_, entry_);
+    if (compilingSource_.startsWith('\0')) {
+        finishPdf(editor_.renderPdf(), {});
+    } else {
+        compiler_->compile(compilingSource_, LatexCompiler::Job::Preview, resources_, entry_);
+    }
 }
 
 bool ReviewPane::acceptResult()

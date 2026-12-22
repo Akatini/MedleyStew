@@ -10,6 +10,7 @@
 #include <memory>
 
 class QLabel;
+class PagedEditor;
 class QPdfView;
 class QPushButton;
 class QSpinBox;
@@ -21,7 +22,7 @@ class ReviewPane final : public QWidget
     Q_OBJECT
 
 public:
-    ReviewPane(const QTextDocument& document, const QTextDocument& sourceDocument, QWidget* parent = nullptr);
+    ReviewPane(const PagedEditor& editor, const QTextDocument& sourceDocument, QWidget* parent = nullptr);
     ~ReviewPane() override;
     QWidget* pdfControls() const;
 
@@ -66,6 +67,7 @@ private:
     void updateZoomMode();
     void updatePageControls();
 
+    const PagedEditor& editor_;
     const QTextDocument& document_;
     const QTextDocument& sourceDocument_;
     QPdfView* pdfView_;

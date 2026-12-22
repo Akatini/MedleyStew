@@ -24,6 +24,7 @@ public:
     void setPageMode(PageMode mode);
     void showPage(int page, bool startAtBottom = false);
     void resetPageLayout();
+    QByteArray renderPdf() const;
     void setBreakMarkersVisible(bool visible);
     QString breakMarkerLabelAt(const QPointF& position, QRect& bounds) const;
 

@@ -5,6 +5,7 @@
 #include "document/note_styles.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QBuffer>
 #include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsScene>
@@ -14,6 +15,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPdfWriter>
 #include <QScrollBar>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -212,6 +214,36 @@ void PagedEditor::applyPageSize()
     if (document()->pageSize() != size) {
         document()->setPageSize(size);
     }
+}
+
+QByteArray PagedEditor::renderPdf() const
+{
+    QBuffer output;
+    if (!output.open(QIODevice::WriteOnly)) return {};
+    {
+        QPdfWriter writer(&output);
+        writer.setResolution(96);
+        writer.setPageSize(QPageSize(QSizeF(paperWidth_, paperHeight_) / PixelsPerPoint, QPageSize::Point,
+            QString(), QPageSize::ExactMatch));
+        writer.setPageMargins({});
+        QPainter painter(&writer);
+        if (!painter.isActive()) return {};
+        const auto count = qMax(1, document()->pageCount());
+        auto* layout = document()->documentLayout();
+        for (int page = 0; page < count; ++page) {
+            if (page > 0 && !writer.newPage()) return {};
+            const QRectF paper(0, page * pageStride() + HalfGap, paperWidth_, paperHeight_);
+            QAbstractTextDocumentLayout::PaintContext context;
+            context.clip = paper;
+            painter.save();
+            painter.translate(-paper.topLeft());
+            painter.setClipRect(paper);
+            layout->draw(&painter, context);
+            painter.restore();
+        }
+        if (!painter.end()) return {};
+    }
+    return output.data();
 }
 
 void PagedEditor::extendPageScrollRange()

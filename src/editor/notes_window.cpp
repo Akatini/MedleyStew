@@ -529,7 +529,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     sourceEditor_->setTabChangesFocus(false);
     editorStack->addWidget(sourceEditor_);
     columns->addWidget(editorStack, 1);
-    reviewPane_ = new ReviewPane(*editor_->document(), *sourceEditor_->document(), workspace);
+    reviewPane_ = new ReviewPane(*editor_, *sourceEditor_->document(), workspace);
     reviewPane_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     connect(paperView_, &PaperView::paperViewportChanged, reviewPane_, &ReviewPane::setEditorViewport);
     const auto zoomEditor = [this](int steps) {
@@ -1351,24 +1351,28 @@ void NotesWindow::exportPdf()
         return;
     }
 
-    const auto source = latexForOutput().toUtf8();
     QByteArray pdf;
     QString error;
-    LatexCompiler compiler;
-    QProgressDialog progress(tr("正在用 LaTeX 排版…"), tr("取消"), 0, 0, this);
-    progress.setWindowTitle(tr("导出 PDF"));
-    progress.setMinimumDuration(0);
-    connect(&compiler, &LatexCompiler::ready, &progress, [&](const QByteArray& rendered) {
-        pdf = rendered;
-        progress.accept();
-    });
-    connect(&compiler, &LatexCompiler::failed, &progress, [&](LatexCompiler::Error, const QString& details) {
-        error = details;
-        progress.accept();
-    });
-    QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export, resources_, entry_); });
-    if (progress.exec() != QDialog::Accepted) {
-        return;
+    if (sourceMode_ || !NoteStyles::hasImages(*editor_->document())) {
+        const auto source = latexForOutput().toUtf8();
+        LatexCompiler compiler;
+        QProgressDialog progress(tr("正在用 LaTeX 排版…"), tr("取消"), 0, 0, this);
+        progress.setWindowTitle(tr("导出 PDF"));
+        progress.setMinimumDuration(0);
+        connect(&compiler, &LatexCompiler::ready, &progress, [&](const QByteArray& rendered) {
+            pdf = rendered;
+            progress.accept();
+        });
+        connect(&compiler, &LatexCompiler::failed, &progress, [&](LatexCompiler::Error, const QString& details) {
+            error = details;
+            progress.accept();
+        });
+        QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export, resources_, entry_); });
+        if (progress.exec() != QDialog::Accepted) {
+            return;
+        }
+    } else {
+        pdf = editor_->renderPdf();
     }
     if (pdf.isEmpty()) {
         showError(error);
