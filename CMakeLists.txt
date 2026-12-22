@@ -34,11 +34,16 @@ qt_add_executable(MedleyStew WIN32
     src/editor/style_dialog.h
     src/editor/paged_editor.cpp
     src/editor/paged_editor.h
+    src/editor/view_zoom.cpp
     src/editor/view_zoom.h
     src/latex/latex_compiler.cpp
     src/latex/latex_compiler.h
     src/review/review_pane.cpp
     src/review/review_pane.h
+    src/settings/settings_dialog.cpp
+    src/settings/settings_dialog.h
+    src/settings/user_settings.cpp
+    src/settings/user_settings.h
 )
 qt_add_resources(MedleyStew example
     PREFIX "/"

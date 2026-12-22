@@ -11,6 +11,7 @@
 #include "style_dialog.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
+#include "settings/settings_dialog.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
@@ -222,6 +223,11 @@ NotesWindow::NotesWindow(QWidget* parent)
     exportLatex->addAction(tr("ZIP 压缩包…"), this, [this] { exportLatexProject(true); });
     exportLatex->addAction(tr("文件夹…"), this, [this] { exportLatexProject(false); });
     fileMenu->addAction(tr("导出 PDF…"), this, &NotesWindow::exportPdf);
+    fileMenu->addSeparator();
+    fileMenu->addAction(tr("设置"), this, [this] {
+        SettingsDialog dialog(this);
+        dialog.exec();
+    });
     auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] {
         if (sourceMode_) {
             sourceEditor_->undo();

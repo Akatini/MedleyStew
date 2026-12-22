@@ -23,6 +23,8 @@ struct WheelMotion {
 
 class WheelInput {
 public:
+    bool accelerate(QObject* target, QWheelEvent& event);
+
     WheelMotion motion(const QWheelEvent& event)
     {
         const bool pixels = !event.pixelDelta().isNull();
@@ -51,6 +53,10 @@ public:
     }
 
 private:
+    QPointF pixelRemainder_;
+    QPointF angleRemainder_;
+    double acceleration_ = 1.0;
+    bool forwarding_ = false;
     int zoomDelta_ = 0;
     bool pixelZoom_ = false;
 };

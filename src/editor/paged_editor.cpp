@@ -497,7 +497,11 @@ bool PaperView::eventFilter(QObject* watched, QEvent* event)
         }
     }
     if (event->type() == QEvent::Wheel) {
-        const auto motion = wheelInput_.motion(*static_cast<QWheelEvent*>(event));
+        auto& wheel = *static_cast<QWheelEvent*>(event);
+        if (wheelInput_.accelerate(watched, wheel)) {
+            return true;
+        }
+        const auto motion = wheelInput_.motion(wheel);
         if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {
             changeZoom(motion.amount);
             return true;
@@ -507,7 +511,7 @@ bool PaperView::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
         if (pageMode_ == PageMode::SinglePage) {
-            const auto turn = wheelPageTurn(*static_cast<QWheelEvent*>(event), *editor_->verticalScrollBar(), wheelTurnDelta_);
+            const auto turn = wheelPageTurn(wheel, *editor_->verticalScrollBar(), wheelTurnDelta_);
             if (turn) {
                 if (*turn != 0) {
                     showPage(editor_->visiblePage() - 1 + *turn, *turn < 0);

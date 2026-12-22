@@ -120,7 +120,11 @@ void LatexSourceEditor::resizeEvent(QResizeEvent* event)
 bool LatexSourceEditor::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::Wheel) {
-        const auto motion = wheelInput_.motion(*static_cast<QWheelEvent*>(event));
+        auto& wheel = *static_cast<QWheelEvent*>(event);
+        if (wheelInput_.accelerate(watched, wheel)) {
+            return true;
+        }
+        const auto motion = wheelInput_.motion(wheel);
         if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {
             changeZoom(motion.amount);
             return true;

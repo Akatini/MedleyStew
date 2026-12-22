@@ -545,8 +545,11 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
         return QWidget::eventFilter(watched, event);
     }
 
-    const auto* wheel = static_cast<QWheelEvent*>(event);
-    const auto motion = wheelInput_.motion(*wheel);
+    auto& wheel = *static_cast<QWheelEvent*>(event);
+    if (wheelInput_.accelerate(watched, wheel)) {
+        return true;
+    }
+    const auto motion = wheelInput_.motion(wheel);
     const bool linked = comparing_ && scrollSync_;
     if (motion.kind == ViewZoom::WheelMotion::Kind::Zoom) {
         if (linked) {
@@ -570,7 +573,7 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
     }
 
     if (pageMode_ == PageMode::SinglePage) {
-        const auto turn = wheelPageTurn(*wheel, *pdfView_->verticalScrollBar(), wheelTurnDelta_);
+        const auto turn = wheelPageTurn(wheel, *pdfView_->verticalScrollBar(), wheelTurnDelta_);
         if (turn) {
             if (*turn != 0) {
                 showPage(navigationPage() + *turn, *turn < 0);
