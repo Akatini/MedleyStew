@@ -1,6 +1,6 @@
 #pragma once
 
-#include "note_styles.h"
+#include "document/note_styles.h"
 #include <QByteArray>
 #include <QString>
 

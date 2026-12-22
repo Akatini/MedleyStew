@@ -1,7 +1,7 @@
 #include "word_note.h"
-#include "document_break.h"
+#include "document/document_break.h"
 
-#include "note_styles.h"
+#include "document/note_styles.h"
 
 #include <QFile>
 #include <QFontDatabase>

@@ -5,7 +5,7 @@
 #include "document/document_break.h"
 #include "document/document_image.h"
 #include "document/note_styles.h"
-#include "document/word_note.h"
+#include "interchange/word/word_note.h"
 #include "style_dialog.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
