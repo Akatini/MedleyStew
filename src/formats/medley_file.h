@@ -3,6 +3,7 @@
 #include "formats/project_storage.h"
 
 #include <QList>
+#include <QJsonObject>
 
 #include <optional>
 
@@ -28,4 +29,5 @@ public:
     ProjectFiles resources;
     QString entry = QStringLiteral("main.tex");
     std::optional<MedleyWordOrigin> wordOrigin;
+    QJsonObject imageStyles;
 };

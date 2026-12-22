@@ -20,6 +20,7 @@ const auto MainTex = QStringLiteral("main.tex");
 const auto ProjectPrefix = QStringLiteral("project/");
 const auto WordDocument = QStringLiteral("word/original.docx");
 const auto WordParagraphs = QStringLiteral("word/paragraphs.json");
+const auto ImageStylesPart = QStringLiteral("styles/images.json");
 
 QString message(const char* text)
 {
@@ -28,7 +29,7 @@ QString message(const char* text)
 
 bool canWriteVersionOne(const MedleyFile& document)
 {
-    return !document.wordOrigin && document.entry == MainTex
+    return !document.wordOrigin && document.imageStyles.isEmpty() && document.entry == MainTex
         && std::all_of(document.resources.keyBegin(), document.resources.keyEnd(), MedleyFile::isResourcePath);
 }
 
@@ -97,7 +98,7 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
     const auto version = manifest.value("version").toInt();
     const auto entry = manifest.value("entry").toString();
     std::optional<MedleyWordOrigin> wordOrigin;
-    if (version == 3) {
+    if (version == 3 || (version == 4 && archive->contains(WordDocument))) {
         auto original = archive->take(WordDocument);
         const auto map = archive->take(WordParagraphs);
         if (original.isEmpty() || map.size() > MaxParagraphMap) {
@@ -117,6 +118,18 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
         }
         wordOrigin = MedleyWordOrigin{std::move(original), std::move(links)};
     }
+    QJsonObject imageStyles;
+    if (version == 4) {
+        const auto part = archive->take(ImageStylesPart);
+        if (part.isEmpty() || part.size() > MaxSource) {
+            return {};
+        }
+        const auto json = QJsonDocument::fromJson(part);
+        if (!json.isObject()) {
+            return {};
+        }
+        imageStyles = json.object();
+    }
     ProjectFiles files;
     if (version == 1) {
         if (entry != MainTex) {
@@ -128,7 +141,7 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
             }
         }
         files = std::move(*archive);
-    } else if (version == 2 || version == 3) {
+    } else if (version == 2 || version == 3 || version == 4) {
         for (auto it = archive->cbegin(); it != archive->cend(); ++it) {
             if (!it.key().startsWith(ProjectPrefix)) {
                 return {};
@@ -142,6 +155,7 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
     auto note = fromProject(std::move(files), entry, error);
     if (note) {
         note->wordOrigin = std::move(wordOrigin);
+        note->imageStyles = std::move(imageStyles);
     }
     return note;
 }
@@ -174,9 +188,18 @@ bool MedleyFile::save(const QString& path, QString& error) const
         files = std::move(project);
     }
     const auto manifest = QJsonDocument(QJsonObject{
-        {"format", QStringLiteral("MedleyStew")}, {"version", wordOrigin ? 3 : versionOne ? 1 : 2}, {"entry", entry}
+        {"format", QStringLiteral("MedleyStew")},
+        {"version", !imageStyles.isEmpty() ? 4 : wordOrigin ? 3 : versionOne ? 1 : 2}, {"entry", entry}
     }).toJson(QJsonDocument::Compact);
     files->insert(Manifest, manifest);
+    if (!imageStyles.isEmpty()) {
+        const auto styles = QJsonDocument(imageStyles).toJson(QJsonDocument::Compact);
+        if (styles.size() > MaxSource) {
+            error = message("图片样式记录超过 .medley 格式限制。");
+            return false;
+        }
+        files->insert(ImageStylesPart, styles);
+    }
     if (wordOrigin) {
         QJsonArray links;
         for (const int link : wordOrigin->paragraphLinks) {

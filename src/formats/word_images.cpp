@@ -54,6 +54,7 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
     QSize extent;
     QString relationship;
     bool inlineDrawing = false;
+    int spacing = 0;
     int depth = 1;
     while (depth > 0 && !xml.atEnd()) {
         xml.readNext();
@@ -63,6 +64,11 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
             ++depth;
             if (depth == 2 && xml.namespaceUri() == DrawingNs && xml.name() == u"inline") {
                 inlineDrawing = true;
+                const auto left = xml.attributes().value(u"distL").toInt();
+                const auto right = xml.attributes().value(u"distR").toInt();
+                if (left == right && left % DocumentImage::EmuPerPoint == 0) {
+                    spacing = qBound(0, left / DocumentImage::EmuPerPoint, 36);
+                }
             } else if (depth == 3 && xml.namespaceUri() == DrawingNs && xml.name() == u"extent") {
                 extent = {xml.attributes().value(u"cx").toInt(), xml.attributes().value(u"cy").toInt()};
             } else if (xml.namespaceUri() == GraphicsNs && xml.name() == u"blip") {
@@ -87,7 +93,7 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
     totalSize_ += bytes.size();
     resources_.insert(path, std::move(bytes));
     previews_.insert(path, std::move(preview));
-    return DocumentImage{path, 60, Qt::AlignHCenter, extent};
+    return DocumentImage{path, 60, Qt::AlignHCenter, extent, spacing};
 }
 
 const ProjectFiles& WordImageReader::resources() const { return resources_; }
@@ -135,9 +141,21 @@ bool WordImageWriter::write(QXmlStreamWriter& xml, const DocumentImage& image)
     xml.writeStartElement(QStringLiteral("w:drawing"));
     xml.writeStartElement(QStringLiteral("wp:inline"));
     xml.writeNamespace(QString(DrawingNs), QStringLiteral("wp"));
+    const auto gap = QString::number(image.spacing * DocumentImage::EmuPerPoint);
+    if (image.spacing > 0) {
+        xml.writeAttribute(QStringLiteral("distL"), gap);
+        xml.writeAttribute(QStringLiteral("distR"), gap);
+    }
     xml.writeEmptyElement(QStringLiteral("wp:extent"));
     xml.writeAttribute(QStringLiteral("cx"), width);
     xml.writeAttribute(QStringLiteral("cy"), height);
+    if (image.spacing > 0) {
+        xml.writeEmptyElement(QStringLiteral("wp:effectExtent"));
+        xml.writeAttribute(QStringLiteral("l"), gap);
+        xml.writeAttribute(QStringLiteral("t"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("r"), gap);
+        xml.writeAttribute(QStringLiteral("b"), QStringLiteral("0"));
+    }
     xml.writeEmptyElement(QStringLiteral("wp:docPr"));
     xml.writeAttribute(QStringLiteral("id"), QString::number(drawingId_));
     xml.writeAttribute(QStringLiteral("name"), label);

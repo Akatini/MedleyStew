@@ -56,6 +56,9 @@ private:
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name, const QString* rawSource = nullptr);
     void editStyle(int id);
+    void editImageStyle(int id);
+    void setPictureStyleCategory(bool pictures);
+    int selectedGalleryStyle() const;
     QPushButton* createStyleCard(QWidget* parent, const QString& label, bool numbered = false);
     void switchEditor(bool source);
     void setEditorMode(bool source);
@@ -93,6 +96,12 @@ private:
     bool browsingCompactStyles_ = false;
     bool styleDialogActive_ = false;
     QPushButton* pageModeButton_ = nullptr;
+    QPushButton* paragraphStylesButton_ = nullptr;
+    QPushButton* pictureStylesButton_ = nullptr;
+    QPushButton* modifyStyleButton_ = nullptr;
+    QPushButton* clearStyleButton_ = nullptr;
+    bool pictureStyleCategory_ = false;
+    bool styleTargetIsPicture_ = false;
     QPushButton* sourceModeButton_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QLabel* pagePosition_ = nullptr;

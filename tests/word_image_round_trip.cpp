@@ -1,4 +1,5 @@
 #include "document/document_image.h"
+#include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
@@ -88,6 +89,79 @@ QByteArray makeWordFixture(const QTemporaryDir& temporary, const QByteArray& ima
     return readFile(path);
 }
 
+void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& imageBytes)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document, QStringLiteral("Before after\nMore text"));
+    DocumentImage picture{QStringLiteral("images/style-test.png"), 30};
+    QTextCursor first(&document);
+    first.setPosition(7);
+    picture.insert(first, pixels);
+    NoteStyles::updateImageLineHeight(first.block());
+    const int firstPosition = first.position() - 1;
+    QTextCursor second(document.lastBlock());
+    second.movePosition(QTextCursor::EndOfBlock);
+    picture.insert(second, pixels);
+    const int secondPosition = second.position() - 1;
+
+    ImageStyle style{QStringLiteral("Custom linked picture"), ImageStyle::Inline, 27, Qt::AlignHCenter, 5};
+    const int id = ImageStyles::save(document, 0, style);
+    require(id > 0, QStringLiteral("Could not create picture style"));
+    auto firstImage = ImageStyles::apply(DocumentImage::selectAt(&document, firstPosition), id);
+    auto secondImage = ImageStyles::apply(DocumentImage::selectAt(&document, secondPosition), id);
+    require(ImageStyles::styleId(firstImage) == id && ImageStyles::styleId(secondImage) == id,
+        QStringLiteral("The pictures did not keep references to the shared style"));
+    require(document.blockCount() == 2 && NoteStyles::runsOf(firstImage.block()).size() == 3,
+        QStringLiteral("Inline image did not stay between the surrounding text"));
+
+    const auto format = DocumentImage::selectedFormat(firstImage);
+    auto custom = *DocumentImage::fromFormat(format);
+    custom.width = 34;
+    auto overridden = custom.format(pixels, firstImage.blockFormat(), &document);
+    ImageStyles::carryBinding(format, overridden, ImageStyles::Width);
+    firstImage.setCharFormat(overridden);
+    style.width = 43;
+    style.spacing = 8;
+    ImageStyles::save(document, id, style);
+    require(ImageStyles::current(firstImage).width == 34 && ImageStyles::current(secondImage).width == 43
+        && ImageStyles::current(firstImage).spacing == 8, QStringLiteral("Changing the style must keep picture overrides"));
+
+    MedleyFile note{NoteStyles::toLatex(document), {{picture.path, imageBytes}}};
+    note.imageStyles = ImageStyles::snapshot(document);
+    QString error;
+    const auto path = temporary.filePath(QStringLiteral("picture-styles.medley"));
+    require(note.save(path, error), error);
+    const auto reopened = MedleyFile::open(readFile(path), error);
+    require(reopened.has_value() && reopened->imageStyles == note.imageStyles, QStringLiteral("Picture styles were lost on save"));
+    QTextDocument restored;
+    require(NoteStyles::fromLatex(restored, reopened->source, false, nullptr, reopened->resources),
+        QStringLiteral("Could not load spaced inline images"));
+    ImageStyles::restore(restored, reopened->imageStyles);
+    require(NoteStyles::toLatex(restored) == note.source && ImageStyles::snapshot(restored) == note.imageStyles,
+        QStringLiteral("Reopening changed picture styles or effective layout"));
+    require(!note.source.contains(style.name), QStringLiteral("Picture preset name leaked into LaTeX"));
+
+    const auto output = WordNote::exportWithTemplate(restored, error, note.resources);
+    require(!output.isEmpty(), error);
+    QTextDocument exported;
+    const auto roundTrip = WordNote::open(output, exported, error);
+    require(bool(roundTrip), error);
+    const auto runs = NoteStyles::runsOf(exported.firstBlock());
+    require(runs.size() == 3 && runs.at(0).text == u"Before " && runs.at(1).image && runs.at(1).image->spacing == 8
+        && runs.at(2).text == u"after", QStringLiteral("Word did not keep the inline picture and its position"));
+
+    firstImage = DocumentImage::selectAt(&restored, firstPosition);
+    ImageStyles::clear(firstImage);
+    style.layout = ImageStyle::Paragraph;
+    style.spacing = 0;
+    ImageStyles::save(restored, id, style);
+    require(ImageStyles::styleId(firstImage) == 0 && ImageStyles::current(firstImage).spacing == 8,
+        QStringLiteral("Clearing the style must keep the current picture layout"));
+    require(DocumentImage::standalone(restored.lastBlock()).has_value()
+        && restored.lastBlock().blockFormat().boolProperty(DocumentImage::LegacyLayout),
+        QStringLiteral("The independent picture style did not create a picture paragraph"));
+}
+
 }
 
 int main(int argc, char** argv)
@@ -102,6 +176,7 @@ int main(int argc, char** argv)
     QBuffer buffer(&imageBytes);
     buffer.open(QIODevice::WriteOnly);
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
+    checkPictureStyles(temporary, pixels, imageBytes);
     const auto input = makeWordFixture(temporary, imageBytes);
 
     QString error;

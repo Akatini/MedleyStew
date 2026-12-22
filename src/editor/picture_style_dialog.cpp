@@ -1,0 +1,92 @@
+#include "picture_style_dialog.h"
+
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+
+std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& initial,
+    const ImageStyles::Library& existing, int id)
+{
+    const auto tr = [](const char* text) { return QCoreApplication::translate("PictureStyleDialog", text); };
+    QDialog dialog(parent);
+    dialog.setObjectName("pictureStyleDialog");
+    dialog.setWindowTitle(id > 0 ? tr("修改图片样式") : tr("创建图片样式"));
+    QFormLayout form(&dialog);
+
+    auto* name = new QLineEdit(id > 0 ? initial.name : QString{}, &dialog);
+    name->setObjectName("pictureStyleName");
+    name->setMaxLength(48);
+    form.addRow(tr("样式名称"), name);
+
+    auto* layout = new QComboBox(&dialog);
+    layout->setObjectName("pictureStyleLayout");
+    layout->addItem(tr("嵌入型 · 行内"), int(ImageStyle::Inline));
+    layout->addItem(tr("嵌入型 · 独立段落"), int(ImageStyle::Paragraph));
+    layout->setCurrentIndex(layout->findData(int(initial.layout)));
+    form.addRow(tr("布局"), layout);
+
+    auto* width = new QSpinBox(&dialog);
+    width->setObjectName("pictureStyleWidth");
+    width->setRange(1, 100);
+    width->setSuffix(QStringLiteral("%"));
+    width->setValue(initial.width);
+    form.addRow(tr("默认宽度（占正文）"), width);
+
+    auto* alignment = new QComboBox(&dialog);
+    alignment->setObjectName("pictureStyleAlignment");
+    alignment->addItem(tr("随段落"), 0);
+    alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
+    alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
+    alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
+    form.addRow(tr("对齐"), alignment);
+    int standaloneAlignment = int(initial.alignment);
+    auto updateAlignment = [&] {
+        const bool standalone = layout->currentData().toInt() == ImageStyle::Paragraph;
+        if (!standalone && alignment->currentData().toInt() != 0) standaloneAlignment = alignment->currentData().toInt();
+        alignment->setCurrentIndex(alignment->findData(standalone ? standaloneAlignment : 0));
+        alignment->setEnabled(standalone);
+    };
+    QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, updateAlignment);
+    updateAlignment();
+
+    auto* spacing = new QSpinBox(&dialog);
+    spacing->setObjectName("pictureStyleSpacing");
+    spacing->setRange(0, 36);
+    spacing->setSuffix(tr(" 磅"));
+    spacing->setValue(initial.spacing);
+    form.addRow(tr("与文字间距"), spacing);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    auto* save = buttons->button(QDialogButtonBox::Save);
+    save->setText(tr("保存"));
+    save->setEnabled(!name->text().trimmed().isEmpty());
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    form.addRow(buttons);
+    QObject::connect(name, &QLineEdit::textChanged, save, [save](const QString& text) {
+        save->setEnabled(!text.trimmed().isEmpty());
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        for (auto it = existing.cbegin(); it != existing.cend(); ++it) {
+            if (it.key() != id && it->name.compare(name->text().trimmed(), Qt::CaseInsensitive) == 0) {
+                QMessageBox::information(&dialog, dialog.windowTitle(), tr("已有同名图片样式。"));
+                name->setFocus();
+                return;
+            }
+        }
+        dialog.accept();
+    });
+    dialog.resize(378, dialog.sizeHint().height());
+    name->selectAll();
+    if (dialog.exec() != QDialog::Accepted) {
+        return {};
+    }
+    return ImageStyle{name->text().trimmed(), ImageStyle::Layout(layout->currentData().toInt()),
+        width->value(), Qt::Alignment(alignment->isEnabled() ? alignment->currentData().toInt() : standaloneAlignment), spacing->value()};
+}

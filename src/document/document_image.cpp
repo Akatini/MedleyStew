@@ -5,6 +5,7 @@
 
 #include <QBuffer>
 #include <QImageReader>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -17,6 +18,7 @@ namespace {
 constexpr int Width = QTextFormat::UserProperty + 20;
 constexpr int Alignment = QTextFormat::UserProperty + 21;
 constexpr int Extent = QTextFormat::UserProperty + 22;
+constexpr int Spacing = QTextFormat::UserProperty + 24;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
 
@@ -51,9 +53,12 @@ std::optional<DocumentImage> DocumentImage::fromFormat(const QTextCharFormat& fo
     if (!format.isImageFormat() || !format.hasProperty(Width)) {
         return {};
     }
-    const auto name = format.toImageFormat().name();
+    auto name = format.toImageFormat().name();
+    if (const auto query = name.indexOf(u'?'); query >= 0) {
+        name.truncate(query);
+    }
     return DocumentImage{name.mid(ImageScheme.size()), format.intProperty(Width),
-        Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize()};
+        Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize(), format.intProperty(Spacing)};
 }
 
 std::optional<DocumentImage> DocumentImage::standalone(const QTextBlock& block)
@@ -63,6 +68,25 @@ std::optional<DocumentImage> DocumentImage::standalone(const QTextBlock& block)
     }
     const auto fragment = block.begin().fragment();
     return fromFormat(fragment.charFormat());
+}
+
+QTextCursor DocumentImage::selectAt(QTextDocument* document, int position)
+{
+    QTextCursor cursor(document);
+    cursor.setPosition(position);
+    cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+    return cursor;
+}
+
+QTextCursor DocumentImage::currentSelection(QTextCursor cursor)
+{
+    if (!selectedFormat(cursor).name().isEmpty()) {
+        return cursor;
+    }
+    if (!cursor.hasSelection() && standalone(cursor.block())) {
+        return selectAt(cursor.document(), cursor.block().position());
+    }
+    return {};
 }
 
 QTextImageFormat DocumentImage::selectedFormat(const QTextCursor& cursor)
@@ -79,20 +103,44 @@ QTextImageFormat DocumentImage::selectedFormat(const QTextCursor& cursor)
 void DocumentImage::insert(QTextCursor& cursor, const QImage& image) const
 {
     cursor.document()->addResource(QTextDocument::ImageResource, QUrl(ImageScheme + path), image);
-    cursor.insertImage(format(image, cursor.blockFormat()));
+    cursor.insertImage(format(image, cursor.blockFormat(), cursor.document()));
 }
 
-QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockFormat& paragraph) const
+QImage DocumentImage::preview(const QTextDocument& document) const
+{
+    return document.resource(QTextDocument::ImageResource, QUrl(ImageScheme + path)).value<QImage>();
+}
+
+QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockFormat& paragraph, QTextDocument* document) const
 {
     const auto size = QSizeF(wordExtent(image)) / EmuPerPixel;
     const auto limit = displayLimit(paragraph);
-    const qreal scale = qMin(1.0, qMin(limit.width() / size.width(), limit.height() / size.height()));
+    const auto gap = qBound(0.0, spacing * 4.0 / 3.0, (limit.width() - 1) / 2);
+    const qreal scale = qMin(1.0, qMin((limit.width() - 2 * gap) / size.width(), limit.height() / size.height()));
+    auto name = ImageScheme + path;
+    const QSizeF display = size * scale;
+    if (gap > 0) {
+        const QSize canvas(qMax(1, qRound(display.width() + 2 * gap)), qMax(1, qRound(display.height())));
+        name += QStringLiteral("?preview=%1x%2-%3").arg(canvas.width()).arg(canvas.height()).arg(gap);
+        if (!document->resource(QTextDocument::ImageResource, QUrl(name)).isValid()) {
+            QImage padded(canvas, QImage::Format_ARGB32_Premultiplied);
+            padded.fill(Qt::transparent);
+            QPainter painter(&padded);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(QRectF(gap, 0, qMax(1.0, canvas.width() - 2 * gap), canvas.height()), image);
+            painter.end();
+            document->addResource(QTextDocument::ImageResource, QUrl(name), padded);
+        }
+    }
     QTextImageFormat format;
-    format.setName(ImageScheme + path);
-    format.setWidth(size.width() * scale);
-    format.setHeight(size.height() * scale);
+    format.setName(name);
+    format.setWidth(display.width() + 2 * gap);
+    format.setHeight(display.height());
     format.setProperty(Width, width);
     format.setProperty(Alignment, int(alignment));
+    if (spacing > 0) {
+        format.setProperty(Spacing, spacing);
+    }
     if (!extent.isEmpty()) {
         format.setProperty(Extent, extent);
     }
@@ -142,6 +190,13 @@ void DocumentImage::alignBlock(QTextCursor cursor) const
 
 QString DocumentImage::latex(bool standalone) const
 {
+    if (spacing > 0) {
+        auto plain = *this;
+        plain.spacing = 0;
+        return QStringLiteral("\\%1{%2}{%3}")
+            .arg(standalone ? QStringLiteral("MedleyImageSpacing") : QStringLiteral("MedleyPictureSpacing"))
+            .arg(spacing).arg(plain.latex(standalone));
+    }
     const QChar align = alignment == Qt::AlignLeft ? u'l' : alignment == Qt::AlignRight ? u'r' : u'c';
     if (!extent.isEmpty()) {
         return QStringLiteral("\\%1{%2}{%3}{%4}{%5}")
@@ -155,9 +210,24 @@ QString DocumentImage::latex(bool standalone) const
 
 std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool standalone)
 {
+    const auto prefix = standalone ? QStringView(u"\\MedleyImageSpacing{") : QStringView(u"\\MedleyPictureSpacing{");
+    QStringView picture = input;
+    int spacing = 0;
+    if (picture.startsWith(prefix)) {
+        picture = picture.sliced(prefix.size());
+        const auto end = picture.indexOf(u'}');
+        if (end < 1 || end > 2 || end + 1 >= picture.size() || picture.at(end + 1) != u'{') {
+            return {};
+        }
+        spacing = picture.first(end).toInt();
+        if (spacing < 1 || spacing > 36) {
+            return {};
+        }
+        picture = picture.sliced(end + 2);
+    }
     static const QRegularExpression pattern(QStringLiteral(
         R"(\A\\Medley(Sized)?(Image|Picture)\{([1-9][0-9]{0,9})\}(?:\{([1-9][0-9]{0,9})\})?\{([lcr])\}\{([^{}]+)\})"));
-    const auto match = pattern.match(input.left(ProjectStorage::MaxPathLength + 60).toString());
+    const auto match = pattern.match(picture.left(ProjectStorage::MaxPathLength + 60).toString());
     if (!match.hasMatch() || (match.captured(2) == QStringLiteral("Image")) != standalone) {
         return {};
     }
@@ -169,9 +239,13 @@ std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool s
         return {};
     }
     const auto align = match.captured(5);
-    input = input.sliced(match.capturedEnd());
+    picture = picture.sliced(match.capturedEnd());
+    if (spacing > 0 && !picture.startsWith(u'}')) {
+        return {};
+    }
+    input = spacing > 0 ? picture.sliced(1) : picture;
     return DocumentImage{path, sized ? 60 : width, align == QStringLiteral("l") ? Qt::AlignLeft
-        : align == QStringLiteral("r") ? Qt::AlignRight : Qt::AlignHCenter, sized ? QSize(width, height) : QSize{}};
+        : align == QStringLiteral("r") ? Qt::AlignRight : Qt::AlignHCenter, sized ? QSize(width, height) : QSize{}, spacing};
 }
 
 const QString& DocumentImage::latexDefinitions()
@@ -188,5 +262,13 @@ const QString& DocumentImage::sizedLatexDefinitions()
     static const auto definitions = QStringLiteral(
         "\\newcommand{\\MedleySizedPicture}[4]{\\includegraphics[width=\\dimexpr1bp*#1/12700\\relax,height=\\dimexpr1bp*#2/12700\\relax]{#4}}\n"
         "\\newcommand{\\MedleySizedImage}[4]{\\par\\noindent\\makebox[\\textwidth][#3]{\\MedleySizedPicture{#1}{#2}{#3}{#4}}\\par}\n");
+    return definitions;
+}
+
+const QString& DocumentImage::spacingLatexDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\newcommand{\\MedleyPictureSpacing}[2]{\\hspace{#1bp}#2\\hspace{#1bp}}\n"
+        "\\newcommand{\\MedleyImageSpacing}[2]{\\par\\addvspace{#1bp}#2\\addvspace{#1bp}}\n");
     return definitions;
 }

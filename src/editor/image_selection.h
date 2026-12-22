@@ -30,6 +30,7 @@ private:
     Boundary insertionBoundary() const;
     qreal resizeFactor() const;
     void resize();
+    void moveInline(QTextCursor target);
     void move(const Boundary& destination);
     void scrollWhileDragging();
 

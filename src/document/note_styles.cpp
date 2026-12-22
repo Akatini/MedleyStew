@@ -1,5 +1,6 @@
 #include "note_styles.h"
 #include "document_break.h"
+#include "image_styles.h"
 
 #include <QColor>
 #include <QFile>
@@ -385,9 +386,10 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
         if (!image) {
             continue;
         }
-        const auto preview = cursor.document()->resource(QTextDocument::ImageResource, QUrl(current.name())).value<QImage>();
+        const auto preview = image->preview(*cursor.document());
         if (!preview.isNull()) {
-            const auto sized = image->format(preview, format);
+            auto sized = image->format(preview, format, cursor.document());
+            ImageStyles::carryBinding(current, sized);
             if (sized != current) {
                 cursor.setPosition(position);
                 cursor.setPosition(position + length, QTextCursor::KeepAnchor);
@@ -556,7 +558,8 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
             return false;
         }
         flush();
-        if (input.startsWith(u"\\MedleyPicture{") || input.startsWith(u"\\MedleySizedPicture{")) {
+        if (input.startsWith(u"\\MedleyPicture{") || input.startsWith(u"\\MedleySizedPicture{")
+            || input.startsWith(u"\\MedleyPictureSpacing{")) {
             auto image = DocumentImage::readLatex(input, false);
             if (!image) {
                 return false;
@@ -612,7 +615,8 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
             continue;
         }
-        if ((line.startsWith(u"\\MedleyImage{") || line.startsWith(u"\\MedleySizedImage{")) && !inList) {
+        if ((line.startsWith(u"\\MedleyImage{") || line.startsWith(u"\\MedleySizedImage{")
+            || line.startsWith(u"\\MedleyImageSpacing{")) && !inList) {
             auto image = DocumentImage::readLatex(line, true);
             if (!image || !line.isEmpty()) {
                 return std::nullopt;
@@ -1000,6 +1004,27 @@ void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
     }
 }
 
+void updateImageLineHeight(const QTextBlock& block)
+{
+    if (!block.isValid()) {
+        return;
+    }
+    auto format = block.blockFormat();
+    if (format.boolProperty(DocumentImage::LegacyLayout)) {
+        return;
+    }
+    const auto settings = styleSettings(*block.document(), styleIdOf(block));
+    bool exact = settings.paragraph.line.rule == LineRule::Exact;
+    for (auto it = block.begin(); exact && !it.atEnd(); ++it) {
+        exact = !it.fragment().charFormat().isImageFormat();
+    }
+    const auto heightType = exact ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight;
+    if (format.lineHeightType() != heightType && format.lineHeight() > 0) {
+        format.setLineHeight(format.lineHeight(), heightType);
+        QTextCursor(block).setBlockFormat(format);
+    }
+}
+
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading)
 {
     return regularFormat(style, heading);
@@ -1112,13 +1137,18 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     QString result = latexPreamble();
     if (hasImages(document)) {
         result += DocumentImage::latexDefinitions();
+        bool sized = false;
+        bool spaced = false;
         for (auto block = document.begin(); block.isValid(); block = block.next()) {
-            const auto runs = runsOf(block);
-            if (std::ranges::any_of(runs, [](const Run& run) { return run.image && !run.image->extent.isEmpty(); })) {
-                result += DocumentImage::sizedLatexDefinitions();
-                break;
+            for (const auto& run : runsOf(block)) {
+                if (run.image) {
+                    sized |= !run.image->extent.isEmpty();
+                    spaced |= run.image->spacing > 0;
+                }
             }
         }
+        if (sized) result += DocumentImage::sizedLatexDefinitions();
+        if (spaced) result += DocumentImage::spacingLatexDefinitions();
     }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout) && DocumentImage::standalone(block)) {
@@ -1211,6 +1241,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::sizedLatexDefinitions())) {
         preambleEnd += DocumentImage::sizedLatexDefinitions().size();
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::spacingLatexDefinitions())) {
+        preambleEnd += DocumentImage::spacingLatexDefinitions().size();
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();

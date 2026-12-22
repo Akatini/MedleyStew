@@ -11,6 +11,8 @@ set(medley_document_sources
     src/document/document_break.h
     src/document/document_image.cpp
     src/document/document_image.h
+    src/document/image_styles.cpp
+    src/document/image_styles.h
     src/document/note_styles.cpp
     src/document/note_styles.h
     src/document/paragraph_layout.cpp
@@ -35,6 +37,8 @@ qt_add_executable(MedleyStew WIN32
     src/editor/latex_source_editor.h
     src/editor/image_selection.cpp
     src/editor/image_selection.h
+    src/editor/picture_style_dialog.cpp
+    src/editor/picture_style_dialog.h
     src/editor/notes_window.cpp
     src/editor/notes_window.h
     src/editor/page_navigation.h

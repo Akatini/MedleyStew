@@ -1,6 +1,7 @@
 #include "image_selection.h"
 
 #include "document/document_image.h"
+#include "document/image_styles.h"
 #include "document/note_styles.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -18,14 +19,6 @@
 namespace {
 
 constexpr qreal Side = 9;
-
-QTextCursor selectedCharacter(QTextDocument* document, int start)
-{
-    QTextCursor selection(document);
-    selection.setPosition(start);
-    selection.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-    return selection;
-}
 
 Qt::CursorShape cursorForHandle(Qt::Edges handle)
 {
@@ -70,7 +63,7 @@ QTextCursor ImageSelection::imageAt(const QPointF& point) const
     const int position = editor_.cursorForPosition(point.toPoint()).position();
     for (int offset : {position, position - 1}) {
         if (offset >= 0) {
-            const auto selection = selectedCharacter(editor_.document(), offset);
+            const auto selection = DocumentImage::selectAt(editor_.document(), offset);
             if (bounds(selection).contains(point)) {
                 return selection;
             }
@@ -137,7 +130,8 @@ bool ImageSelection::mouseEvent(QMouseEvent& event)
     if (event.type() == QEvent::MouseButtonRelease && event.button() == Qt::LeftButton && !image_.isNull()) {
         if (dragging_) {
             if (handle_) resize();
-            else move(insertionBoundary());
+            else if (image_.blockFormat().boolProperty(DocumentImage::LegacyLayout)) move(insertionBoundary());
+            else moveInline(editor_.cursorForPosition(pointer_.toPoint()));
         }
         cancel();
         event.accept();
@@ -180,15 +174,21 @@ void ImageSelection::resize()
 {
     const auto format = DocumentImage::selectedFormat(image_);
     auto image = DocumentImage::fromFormat(format);
-    const auto preview = editor_.document()->resource(QTextDocument::ImageResource, QUrl(format.name())).value<QImage>();
-    if (!image || preview.isNull()) {
+    if (!image) {
+        return;
+    }
+    const auto preview = image->preview(*editor_.document());
+    if (preview.isNull()) {
         return;
     }
     const qreal factor = resizeFactor();
-    image->extent = {qMax(1, qRound(startBounds_.width() * factor * DocumentImage::EmuPerPixel)),
+    const qreal gap = 2 * image->spacing * 4.0 / 3.0;
+    image->extent = {qMax(1, qRound((startBounds_.width() * factor - gap) * DocumentImage::EmuPerPixel)),
         qMax(1, qRound(startBounds_.height() * factor * DocumentImage::EmuPerPixel))};
     image->width = 60;
-    image_.setCharFormat(image->format(preview, image_.blockFormat()));
+    auto updated = image->format(preview, image_.blockFormat(), editor_.document());
+    ImageStyles::carryBinding(format, updated, ImageStyles::Width);
+    image_.setCharFormat(updated);
     editor_.setTextCursor(image_);
 }
 
@@ -248,7 +248,32 @@ void ImageSelection::move(const Boundary& destination)
         NoteStyles::applyStyle(QTextCursor(target.block()), style, {}, styleId);
     }
     image_.endEditBlock();
-    editor_.setTextCursor(selectedCharacter(editor_.document(), position));
+    editor_.setTextCursor(DocumentImage::selectAt(editor_.document(), position));
+}
+
+void ImageSelection::moveInline(QTextCursor target)
+{
+    if (!editor_.viewport()->rect().contains(pointer_.toPoint()) || target.isNull()
+        || (target.position() >= image_.selectionStart() && target.position() <= image_.selectionEnd())
+        || target.blockFormat().boolProperty(DocumentImage::LegacyLayout)) {
+        return;
+    }
+    const auto format = DocumentImage::selectedFormat(image_);
+    if (format.name().isEmpty()) {
+        return;
+    }
+    image_.beginEditBlock();
+    image_.removeSelectedText();
+    NoteStyles::updateImageLineHeight(image_.block());
+    const int position = target.position();
+    const auto image = DocumentImage::fromFormat(format);
+    const auto preview = image->preview(*editor_.document());
+    auto adjusted = preview.isNull() ? format : image->format(preview, target.blockFormat(), editor_.document());
+    ImageStyles::carryBinding(format, adjusted);
+    target.insertImage(adjusted);
+    NoteStyles::updateImageLineHeight(target.block());
+    image_.endEditBlock();
+    editor_.setTextCursor(DocumentImage::selectAt(editor_.document(), position));
 }
 
 void ImageSelection::scrollWhileDragging()
@@ -297,11 +322,14 @@ void ImageSelection::paint(QPainter& painter) const
         else preview.setHeight(size.height());
         painter.setPen(QPen(accent, 1, Qt::DashLine));
         painter.drawRect(preview);
-    } else if (dragging_) {
+    } else if (dragging_ && image_.blockFormat().boolProperty(DocumentImage::LegacyLayout)) {
         const auto drop = insertionBoundary();
         const auto block = editor_.document()->documentLayout()->blockBoundingRect(drop.block);
         const qreal y = (drop.after ? block.bottom() : block.top()) - editor_.verticalScrollBar()->value();
         const auto margins = NoteStyles::pageLayout().margin * 4 / 3;
         painter.drawLine(QPointF(margins, y), QPointF(editor_.viewport()->width() - margins, y));
+    } else if (dragging_) {
+        const auto caret = editor_.cursorRect(editor_.cursorForPosition(pointer_.toPoint()));
+        painter.drawLine(caret.topLeft(), caret.bottomLeft());
     }
 }

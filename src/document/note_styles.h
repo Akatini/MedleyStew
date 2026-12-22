@@ -97,6 +97,7 @@ void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs,
 HeadingStyle headingStyle(const QTextDocument& document);
 PageLayout pageLayout();
 void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format);
+void updateImageLineHeight(const QTextBlock& block);
 QTextCharFormat previewFormat(Style style, const HeadingStyle& heading);
 void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId = {}, int styleId = -1);
 void loadPlainText(QTextDocument& document, const QString& text);

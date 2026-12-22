@@ -2,8 +2,10 @@
 
 #include "latex_source_editor.h"
 #include "paged_editor.h"
+#include "picture_style_dialog.h"
 #include "document/document_break.h"
 #include "document/document_image.h"
+#include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "formats/latex_project.h"
 #include "formats/medley_file.h"
@@ -42,6 +44,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -70,6 +73,25 @@
 using NoteStyles::Style;
 
 namespace {
+
+QPixmap pictureStyleSample(ImageStyle::Layout layout)
+{
+    QPixmap sample(53, 21);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setPen(QPen(QColor("#789487"), 1.5, Qt::SolidLine, Qt::RoundCap));
+    if (layout == ImageStyle::Inline) {
+        painter.drawLine(5, 10, 17, 10);
+        painter.drawLine(35, 10, 47, 10);
+        painter.drawLine(5, 17, 43, 17);
+        painter.fillRect(QRect(21, 4, 10, 9), QColor("#528475"));
+    } else {
+        painter.drawLine(5, 3, 47, 3);
+        painter.drawLine(5, 18, 41, 18);
+        painter.fillRect(QRect(15, 7, 23, 8), QColor("#528475"));
+    }
+    return sample;
+}
 
 bool isFileHeldOpen(const QString& path)
 {
@@ -310,7 +332,24 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* formatting = new QWidget(frame);
     formatting->setObjectName("styleGallery");
     auto* panel = new QHBoxLayout(formatting);
-    panel->setContentsMargins(24, 8, 24, 8);
+    panel->setContentsMargins(18, 4, 18, 4);
+    auto* categories = new QFrame(formatting);
+    categories->setObjectName("styleCategories");
+    auto* categoryRow = new QHBoxLayout(categories);
+    categoryRow->setContentsMargins(2, 2, 2, 2);
+    categoryRow->setSpacing(2);
+    auto* categoryGroup = new QButtonGroup(categories);
+    paragraphStylesButton_ = new QPushButton(tr("段落"), categories);
+    pictureStylesButton_ = new QPushButton(tr("图片"), categories);
+    paragraphStylesButton_->setObjectName("paragraphStyles");
+    pictureStylesButton_->setObjectName("pictureStyles");
+    for (auto* button : {paragraphStylesButton_, pictureStylesButton_}) {
+        button->setCheckable(true);
+        categoryGroup->addButton(button);
+        categoryRow->addWidget(button);
+    }
+    paragraphStylesButton_->setChecked(true);
+    panel->addWidget(categories);
     auto* strip = new QFrame(formatting);
     styleStrip_ = strip;
     strip->setObjectName("styleStrip");
@@ -345,6 +384,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     styleCards_->setExclusive(false);
     for (int index = 0; index < 3; ++index) {
         auto* card = createStyleCard(strip, {});
+        card->setFixedHeight(38);
         gallery->addWidget(card);
         compactStyleCards_.append(card);
         connect(card, &QPushButton::clicked, this, [this, card] {
@@ -357,7 +397,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     more->setAccessibleName(tr("更多样式"));
     more->setToolTip(tr("更多样式"));
     more->setArrowType(Qt::DownArrow);
-    more->setFixedSize(27, 54);
+    more->setFixedSize(25, 38);
     gallery->addWidget(more);
     connect(more, &QToolButton::clicked, this, [this] {
         setStyleListExpanded(expandedStyles_->isHidden());
@@ -368,13 +408,23 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(createStyle, &QPushButton::clicked, this, [this] {
         editStyle(-1);
     });
+    modifyStyleButton_ = new QPushButton(tr("修改样式…"), expandedStyles_);
+    modifyStyleButton_->setObjectName("modifyStyle");
+    connect(modifyStyleButton_, &QPushButton::clicked, this, [this] { editStyle(selectedGalleryStyle()); });
     auto* clearStyle = new QPushButton(tr("清除样式"), expandedStyles_);
+    clearStyleButton_ = clearStyle;
     clearStyle->setObjectName("clearStyle");
     connect(clearStyle, &QPushButton::clicked, this, [this] {
-        NoteStyles::clearStyle(editor_->textCursor());
+        if (pictureStyleCategory_) {
+            ImageStyles::clear(DocumentImage::currentSelection(editor_->textCursor()));
+            updateStyleGallery();
+        } else {
+            NoteStyles::clearStyle(editor_->textCursor());
+        }
     });
     auto* styleActions = new QHBoxLayout;
     styleActions->addWidget(createStyle);
+    styleActions->addWidget(modifyStyleButton_);
     styleActions->addWidget(clearStyle);
     styleActions->addStretch();
     popupLayout->addLayout(styleActions);
@@ -387,6 +437,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
     });
     connect(styleCards_, &QButtonGroup::idClicked, this, &NotesWindow::applySelectedStyle);
+    connect(paragraphStylesButton_, &QPushButton::clicked, this, [this] { setPictureStyleCategory(false); });
+    connect(pictureStylesButton_, &QPushButton::clicked, this, [this] { setPictureStyleCategory(true); });
     qApp->installEventFilter(this);
     connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive && !styleDialogActive_) {
@@ -531,7 +583,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         breaksButton->setEnabled(canEditPage);
         insertBreaks->setEnabled(canEditPage);
         removeBreak->setEnabled(canEditPage && PageBreak::instance().isBefore(editor_->textCursor().block()));
-        imageSettings->setEnabled(canEditPage && DocumentImage::standalone(editor_->textCursor().block()).has_value());
+        imageSettings->setEnabled(canEditPage && !DocumentImage::currentSelection(editor_->textCursor()).isNull());
     };
     connect(editor_, &QTextEdit::undoAvailable, this, updateCommands);
     connect(editor_, &QTextEdit::redoAvailable, this, updateCommands);
@@ -625,19 +677,21 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
         QWidget#editModes QPushButton, QPushButton#insertTab, QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab,
-        QPushButton#createStyle, QPushButton#clearStyle {
+        QPushButton#createStyle, QPushButton#modifyStyle, QPushButton#clearStyle, QFrame#styleCategories QPushButton {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
         QWidget#editModes QPushButton:enabled:hover, QPushButton#insertTab:enabled:hover, QPushButton#layoutTab:enabled:hover,
         QPushButton#stylesTab:enabled:hover, QPushButton#reviewTab:hover,
-        QPushButton#createStyle:hover, QPushButton#clearStyle:hover {
+        QPushButton#createStyle:hover, QPushButton#modifyStyle:hover, QPushButton#clearStyle:hover, QFrame#styleCategories QPushButton:hover {
             background: #eaf1ec;
         }
         QWidget#editModes QPushButton:checked, QPushButton#insertTab:checked, QPushButton#layoutTab:checked,
-        QPushButton#stylesTab:checked, QPushButton#reviewTab:checked {
+        QPushButton#stylesTab:checked, QPushButton#reviewTab:checked, QFrame#styleCategories QPushButton:checked {
             background: #deece4; color: #244b3f;
         }
+        QFrame#styleCategories { background: #eef3ef; border: 1px solid #dbe4de; border-radius: 6px; }
+        QPushButton#createStyle:disabled, QPushButton#modifyStyle:disabled, QPushButton#clearStyle:disabled { color: #77847e; }
         QWidget#editModes QPushButton:disabled, QPushButton#insertTab:disabled, QPushButton#layoutTab:disabled,
         QPushButton#stylesTab:disabled { color: #77847e; }
         QWidget#editModes QPushButton:focus, QPushButton#insertTab:focus, QPushButton#layoutTab:focus,
@@ -882,9 +936,11 @@ void NotesWindow::loadLatexDocument(MedleyFile note, const QString& path, const 
     QString upgradedSource;
     if (!NoteStyles::fromLatex(*editor_->document(), note.source, false, &upgradedSource, resources_)) {
         NoteStyles::loadPlainText(*editor_->document(), {});
+        ImageStyles::restore(*editor_->document(), note.imageStyles);
         finishLoad(path, name, &note.source);
         return;
     }
+    ImageStyles::restore(*editor_->document(), note.imageStyles);
     if (wordNote_) {
         wordNote_->restoreParagraphLinks(*editor_->document(), note.wordOrigin->paragraphLinks);
     }
@@ -898,9 +954,10 @@ bool NotesWindow::saveNote(bool choosePath)
     QString path = path_;
     auto extension = QFileInfo(path).suffix().toLower();
     const bool hasResources = !resources_.isEmpty() || entry_ != QStringLiteral("main.tex");
-    const bool canSaveWord = wordNote_ && entry_ == QStringLiteral("main.tex");
+    const bool hasPictureStyles = !ImageStyles::snapshot(*editor_->document()).isEmpty();
+    const bool canSaveWord = wordNote_ && !hasPictureStyles && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
-        || (!hasResources && extension == QStringLiteral("tex"))
+        || (!hasResources && !hasPictureStyles && extension == QStringLiteral("tex"))
         || (canSaveWord && extension == QStringLiteral("docx"));
     if (choosePath || !canSaveInPlace) {
         const QString folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
@@ -908,7 +965,7 @@ bool NotesWindow::saveNote(bool choosePath)
         const QString latexFilter = tr("LaTeX 笔记 (*.tex)");
         const QString wordFilter = tr("Word 原稿 (*.docx)");
         QStringList filters{medleyFilter};
-        if (!hasResources) {
+        if (!hasResources && !hasPictureStyles) {
             filters.append(latexFilter);
         }
         if (canSaveWord) {
@@ -935,8 +992,8 @@ bool NotesWindow::saveNote(bool choosePath)
 
     const bool saveWord = canSaveWord && extension == QStringLiteral("docx");
     const bool saveMedley = extension == QStringLiteral("medley");
-    if (!saveMedley && !saveWord && (hasResources || extension != QStringLiteral("tex"))) {
-        QMessageBox::warning(this, tr("无法保存笔记"), hasResources ? tr("含有资源的文档请保存为 .medley。")
+    if (!saveMedley && !saveWord && (hasResources || hasPictureStyles || extension != QStringLiteral("tex"))) {
+        QMessageBox::warning(this, tr("无法保存笔记"), hasResources || hasPictureStyles ? tr("含有资源或图片样式的文档请保存为 .medley。")
             : tr("请选择与保存格式对应的文件扩展名。"));
         return false;
     }
@@ -949,9 +1006,11 @@ bool NotesWindow::saveNote(bool choosePath)
         return false;
     }
     if (saveMedley) {
+        const bool onPage = applySourceToPage(false);
         MedleyFile note{latexForOutput(), resources_, entry_};
+        note.imageStyles = ImageStyles::snapshot(*editor_->document());
         if (wordNote_) {
-            auto links = applySourceToPage(false) ? wordNote_->paragraphLinks(*editor_->document()) : QList<int>{};
+            auto links = onPage ? wordNote_->paragraphLinks(*editor_->document()) : QList<int>{};
             note.wordOrigin = MedleyWordOrigin{wordNote_->originalBytes(), std::move(links)};
         }
         if (!note.save(path, error)) {
@@ -1043,6 +1102,9 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
     }
 
     DocumentImage image;
+    if (clipboard) {
+        image.width = 21;
+    }
     for (auto it = resources_.cbegin(); it != resources_.cend(); ++it) {
         if (it.key().startsWith(u"images/") && it.value() == bytes) {
             image.path = it.key();
@@ -1080,9 +1142,16 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
     cursor.beginEditBlock();
     if (clipboard) {
         cursor.removeSelectedText();
-    } else {
-        cursor.clearSelection();
+        const int position = cursor.position();
+        image.insert(cursor, preview);
+        NoteStyles::updateImageLineHeight(cursor.block());
+        cursor.endEditBlock();
+        editor_->setTextCursor(DocumentImage::selectAt(editor_->document(), position));
+        editor_->setFocus();
+        editor_->ensureCursorVisible();
+        return;
     }
+    cursor.clearSelection();
     const auto followingFormat = cursor.blockFormat();
     const auto followingText = cursor.blockCharFormat();
     const bool atEnd = cursor.atBlockEnd();
@@ -1107,10 +1176,6 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
         NoteStyles::applyStyle(cursor, body.base, {}, int(Style::Body));
     }
     cursor.endEditBlock();
-    if (clipboard) {
-        cursor.setPosition(imageStart);
-        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-    }
     editor_->setTextCursor(cursor);
     editor_->setFocus();
     editor_->ensureCursorVisible();
@@ -1118,8 +1183,9 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
 
 void NotesWindow::editImage()
 {
-    auto cursor = editor_->textCursor();
-    auto image = DocumentImage::standalone(cursor.block());
+    auto cursor = DocumentImage::currentSelection(editor_->textCursor());
+    const auto format = DocumentImage::selectedFormat(cursor);
+    auto image = DocumentImage::fromFormat(format);
     if (!image) {
         return;
     }
@@ -1133,12 +1199,12 @@ void NotesWindow::editImage()
     if (!editImageSettings(this, *image, false, ownAlignment)) {
         return;
     }
+    const int overrides = (image->width != initial.width ? ImageStyles::Width : 0)
+        | (image->alignment != initial.alignment ? ImageStyles::Alignment : 0);
     const auto preview = DocumentImage::decode(resources_.value(image->path));
     if (preview.isNull()) {
         return;
     }
-    cursor.movePosition(QTextCursor::StartOfBlock);
-    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.beginEditBlock();
     if (!initial.extent.isEmpty()) {
         if (image->width != initial.width) {
@@ -1148,7 +1214,9 @@ void NotesWindow::editImage()
         }
         image->width = 60;
     }
-    cursor.setCharFormat(image->format(preview, cursor.blockFormat()));
+    auto updated = image->format(preview, cursor.blockFormat(), editor_->document());
+    ImageStyles::carryBinding(format, updated, overrides);
+    cursor.setCharFormat(updated);
     if (ownAlignment) {
         auto paragraph = cursor.blockFormat();
         paragraph.setAlignment(image->alignment);
@@ -1395,6 +1463,10 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
 
 void NotesWindow::editStyle(int id)
 {
+    if (pictureStyleCategory_) {
+        editImageStyle(id);
+        return;
+    }
     const QScopedValueRollback editingStyle(styleDialogActive_, true);
     auto& document = *editor_->document();
     QMap<int, QString> names;
@@ -1412,6 +1484,48 @@ void NotesWindow::editStyle(int id)
     if (expandedStyles_->isHidden()) {
         editor_->setFocus();
     }
+}
+
+void NotesWindow::editImageStyle(int id)
+{
+    const QScopedValueRollback editingStyle(styleDialogActive_, true);
+    auto& document = *editor_->document();
+    const auto styles = ImageStyles::library(document);
+    auto image = DocumentImage::currentSelection(editor_->textCursor());
+    const auto initial = id > 0 ? styles.value(id) : ImageStyles::current(image);
+    if (const auto updated = editPictureStyle(this, initial, styles, id)) {
+        QTextCursor transaction(&document);
+        transaction.beginEditBlock();
+        const int saved = ImageStyles::save(document, id, *updated);
+        if (!saved) {
+            QMessageBox::information(this, tr("图片样式"), tr("图片样式已达到数量上限。"));
+        } else if (id <= 0 && !image.isNull()) {
+            editor_->setTextCursor(ImageStyles::apply(image, saved));
+        }
+        transaction.endEditBlock();
+        updateStyleGallery();
+    }
+    if (expandedStyles_->isHidden()) editor_->setFocus();
+}
+
+void NotesWindow::setPictureStyleCategory(bool pictures)
+{
+    if (pictureStyleCategory_ == pictures) return;
+    pictureStyleCategory_ = pictures;
+    (pictures ? pictureStylesButton_ : paragraphStylesButton_)->setChecked(true);
+    setStyleListExpanded(false);
+    compactStyleOffset_ = 0;
+    browsingCompactStyles_ = false;
+    updateStyleGallery();
+}
+
+int NotesWindow::selectedGalleryStyle() const
+{
+    const auto cursor = editor_->textCursor();
+    if (pictureStyleCategory_) {
+        return ImageStyles::styleId(DocumentImage::currentSelection(cursor));
+    }
+    return NoteStyles::styleIdOf(editor_->document()->findBlock(cursor.selectionStart()));
 }
 
 void NotesWindow::switchEditor(bool source)
@@ -1475,11 +1589,16 @@ bool NotesWindow::applySourceToPage(bool explainFailure)
 
     const bool modified = isNoteModified();
     auto& document = *editor_->document();
+    const auto imageStyles = ImageStyles::snapshot(document);
+    QTextCursor transaction(&document);
+    transaction.beginEditBlock();
     if (wordNote_) {
         wordNote_->applyLatex(document, source, resources_);
     } else {
         NoteStyles::fromLatex(document, source, true, nullptr, resources_);
     }
+    ImageStyles::restore(document, imageStyles);
+    transaction.endEditBlock();
     sourceBase_ = source;
     document.setModified(modified);
 
@@ -1518,6 +1637,15 @@ void NotesWindow::focusEditor()
 
 void NotesWindow::applySelectedStyle(int id)
 {
+    if (pictureStyleCategory_) {
+        auto image = DocumentImage::currentSelection(editor_->textCursor());
+        if (!image.isNull()) {
+            editor_->setTextCursor(ImageStyles::apply(image, id));
+            if (expandedStyles_->isHidden()) editor_->setFocus();
+        }
+        updateStyleGallery();
+        return;
+    }
     auto cursor = editor_->textCursor();
     const auto style = NoteStyles::styleSettings(*editor_->document(), id).base;
     NoteStyles::applyStyle(cursor, style, {}, id);
@@ -1531,10 +1659,18 @@ void NotesWindow::applySelectedStyle(int id)
 void NotesWindow::updateStyleGallery()
 {
     const auto cursor = editor_->textCursor();
+    const bool isPicture = !DocumentImage::currentSelection(cursor).isNull();
+    if (styleTargetIsPicture_ != isPicture) {
+        styleTargetIsPicture_ = isPicture;
+        if (pictureStyleCategory_ != isPicture) {
+            setPictureStyleCategory(isPicture);
+            return;
+        }
+    }
     auto block = editor_->document()->findBlock(cursor.selectionStart());
-    const int selected = NoteStyles::styleIdOf(block);
+    const int selected = selectedGalleryStyle();
     bool mixed = false;
-    if (cursor.hasSelection()) {
+    if (!pictureStyleCategory_ && cursor.hasSelection()) {
         for (block = block.next(); block.isValid() && block.position() < cursor.selectionEnd(); block = block.next()) {
             if (NoteStyles::styleIdOf(block) != selected) {
                 mixed = true;
@@ -1542,11 +1678,12 @@ void NotesWindow::updateStyleGallery()
             }
         }
     }
-    auto styles = NoteStyles::documentStyles(*editor_->document());
-    if (wordNote_) {
+    auto styles = pictureStyleCategory_ ? QMap<int, NoteStyles::StyleSettings>{} : NoteStyles::documentStyles(*editor_->document());
+    const auto pictureStyles = pictureStyleCategory_ ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
+    if (!pictureStyleCategory_ && wordNote_) {
         styles.removeIf([this](auto entry) { return !wordNote_->isGalleryStyle(entry.key()); });
     }
-    if (!wordNote_) {
+    if (!pictureStyleCategory_ && !wordNote_) {
         // Previously saved notes can still carry legacy styles in their paragraphs.
         for (auto paragraph = editor_->document()->begin(); paragraph.isValid(); paragraph = paragraph.next()) {
             const int id = NoteStyles::styleIdOf(paragraph);
@@ -1561,38 +1698,47 @@ void NotesWindow::updateStyleGallery()
             styles.insert(id, setting);
         }
     }
+    const auto availableIds = pictureStyleCategory_ ? pictureStyles.keys() : NoteStyles::styleOrder(styles);
     for (auto* card : styleCards_->buttons()) {
         const int id = styleCards_->id(card);
-        if (!styles.contains(id)) {
+        if (!availableIds.contains(id)) {
             styleCards_->removeButton(card);
             card->hide();
             card->deleteLater();
         }
     }
-    for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
-        if (!styleCards_->button(it.key())) {
-            auto* card = createStyleCard(styleGrid_->parentWidget(), it->name, it->base == Style::Checklist);
-            card->setProperty("styleId", it.key());
-            styleCards_->addButton(card, it.key());
-        }
-    }
     const bool journal = NoteStyles::usesJournalStyles(styles);
-    const auto availableIds = NoteStyles::styleOrder(styles);
-    for (auto it = styles.cbegin(); it != styles.cend(); ++it) {
-        const int id = it.key();
+    for (int id : availableIds) {
         auto* card = styleCards_->button(id);
+        if (!card) {
+            card = createStyleCard(styleGrid_->parentWidget(), {});
+            card->setProperty("styleId", id);
+            styleCards_->addButton(card, id);
+        }
         card->setChecked(!mixed && id == selected);
         auto* sample = card->findChild<QLabel*>("styleSample");
-        auto font = NoteStyles::characterFormat(it.value()).font();
-        font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
-        sample->setFont(font);
-        sample->setStyleSheet(QStringLiteral("color: %1").arg(it->color.name()));
-        const auto name = NoteStyles::styleDisplayName(id, it.value(), journal);
+        QString name;
+        if (pictureStyleCategory_) {
+            const auto& style = pictureStyles[id];
+            name = style.name;
+            sample->setPixmap(pictureStyleSample(style.layout));
+            sample->setStyleSheet({});
+        } else {
+            const auto& style = styles[id];
+            name = NoteStyles::styleDisplayName(id, style, journal);
+            auto font = NoteStyles::characterFormat(style).font();
+            font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
+            sample->setFont(font);
+            sample->setText(style.base == Style::Checklist ? tr("1. 文") : tr("Aa 文"));
+            sample->setStyleSheet(QStringLiteral("color: %1").arg(style.color.name()));
+        }
         card->setAccessibleName(name);
         card->setToolTip(name);
         auto* label = card->findChild<QLabel*>("styleName");
         label->setText(label->fontMetrics().elidedText(name, Qt::ElideRight, card->width() - 10));
     }
+    modifyStyleButton_->setEnabled(availableIds.contains(selected));
+    clearStyleButton_->setEnabled(!pictureStyleCategory_ || pictureStyles.contains(selected));
     if (availableIds != visibleStyleIds_) {
         for (auto* card : styleCards_->buttons()) {
             styleGrid_->removeWidget(card);
@@ -1639,8 +1785,11 @@ void NotesWindow::updateCompactStyles()
         card->setProperty("styleId", id);
         card->setAccessibleName(original->accessibleName());
         card->setChecked(original->isChecked());
-        quickSample->setFont(originalSample->font());
-        quickSample->setText(originalSample->text());
+        auto font = originalSample->font();
+        font.setPointSizeF(qMin(font.pointSizeF(), 14.0));
+        quickSample->setFont(font);
+        if (pictureStyleCategory_) quickSample->setPixmap(originalSample->pixmap().scaledToHeight(16, Qt::SmoothTransformation));
+        else quickSample->setText(originalSample->text());
         quickSample->setStyleSheet(originalSample->styleSheet());
         card->setToolTip(original->accessibleName());
         card->findChild<QLabel*>("styleName")->setText(original->findChild<QLabel*>("styleName")->text());
