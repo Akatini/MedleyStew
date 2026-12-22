@@ -28,7 +28,7 @@ private:
     QRectF bounds(const QTextCursor& image) const;
     Qt::Edges handleAt(const QRectF& rect, const QPointF& point) const;
     Boundary insertionBoundary() const;
-    qreal resizeFactor() const;
+    QSizeF resizeSize(QSizeF size, qreal spacing) const;
     void resize();
     void moveInline(QTextCursor target);
     void move(const Boundary& destination);

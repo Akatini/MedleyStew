@@ -1,6 +1,7 @@
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "editor/image_selection.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
 
@@ -8,10 +9,13 @@
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFile>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextEdit>
 #include <QTextFrame>
 #include <QTextImageFormat>
 
@@ -194,9 +198,56 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
         QStringLiteral("Independent picture alignment and paragraph style did not both survive the LaTeX round trip"));
 }
 
+QSize resizeWrappedPicture(QTextEdit& editor)
+{
+    ImageSelection selection(editor);
+    const auto drag = [&](Qt::Edges edges, QPointF delta) {
+        const auto format = DocumentImage::selectedFormat(editor.textCursor());
+        auto* document = editor.document();
+        auto* frame = qobject_cast<QTextFrame*>(document->objectForFormat(format));
+        require(frame, QStringLiteral("Resizing detached the wrapped picture from its frame"));
+        const auto box = document->documentLayout()->frameBoundingRect(frame).translated(
+            -editor.horizontalScrollBar()->value(), -editor.verticalScrollBar()->value());
+        const QPointF start(edges.testFlag(Qt::RightEdge) ? box.right() : box.center().x(),
+            edges.testFlag(Qt::BottomEdge) ? box.bottom() : box.center().y());
+        QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent move(QEvent::MouseMove, start + delta, start + delta, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, start + delta, start + delta, Qt::LeftButton, Qt::NoButton,
+            Qt::NoModifier);
+        require(selection.mouseEvent(press) && selection.mouseEvent(move) && selection.mouseEvent(release),
+            QStringLiteral("Could not drag the picture handle"));
+        const auto resized = DocumentImage::selectedFormat(editor.textCursor());
+        const auto picture = DocumentImage::fromFormat(resized);
+        require(picture && picture->wrapped && ImageStyles::styleId(editor.textCursor()) == 3,
+            QStringLiteral("Resizing changed the wrap layout or its style"));
+        auto* updatedFrame = qobject_cast<QTextFrame*>(document->objectForFormat(resized));
+        require(updatedFrame, QStringLiteral("The resized picture lost its floating frame"));
+        const auto updated = document->documentLayout()->frameBoundingRect(updatedFrame);
+        require(qAbs(updated.width() - resized.width()) < 1 && qAbs(updated.height() - resized.height()) < 1,
+            QStringLiteral("Resized frame is %1 by %2, expected %3 by %4")
+                .arg(updated.width()).arg(updated.height()).arg(resized.width()).arg(resized.height()));
+        return picture->extent;
+    };
+
+    const auto before = DocumentImage::fromFormat(DocumentImage::selectedFormat(editor.textCursor()))->extent;
+    const auto narrower = drag(Qt::RightEdge, {-32, 14});
+    require(narrower.width() < before.width() && narrower.height() == before.height(),
+        QStringLiteral("The side handle should change only the picture width"));
+    const auto taller = drag(Qt::BottomEdge, {14, 32});
+    require(taller.width() == narrower.width() && taller.height() > narrower.height(),
+        QStringLiteral("The bottom handle should change only the picture height"));
+    const auto larger = drag(Qt::RightEdge | Qt::BottomEdge, {30, 28});
+    require(larger.width() > taller.width() && larger.height() > taller.height()
+        && qAbs(qreal(larger.width()) / larger.height() - qreal(taller.width()) / taller.height()) < 0.00001,
+        QStringLiteral("The corner should preserve the picture's new aspect ratio"));
+    return larger;
+}
+
 void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
 {
-    QTextDocument document;
+    QTextEdit editor;
+    editor.resize(700, 540);
+    auto& document = *editor.document();
     const QString paragraph = QStringLiteral("The picture shares the space with the text of this paragraph. ").repeated(12).trimmed();
     NoteStyles::loadJournal(document, paragraph);
     document.setTextWidth(610);
@@ -212,6 +263,8 @@ void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
     auto* frame = qobject_cast<QTextFrame*>(document.objectForFormat(imageFormat));
     require(frame && frame->frameFormat().position() == QTextFrameFormat::FloatRight,
         QStringLiteral("The page layout did not use a right-hand floating image"));
+    editor.setTextCursor(selected);
+    const auto resized = resizeWrappedPicture(editor);
 
     const ProjectFiles resources{{image.path, imageBytes}};
     const auto latex = NoteStyles::toLatex(document);
@@ -231,8 +284,10 @@ void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
     require(bool(word), error);
     const auto runs = NoteStyles::runsOf(wordDocument.firstBlock());
     require(runs.size() == 2 && runs.first().image && runs.first().image->wrapped
-        && runs.first().image->alignment == Qt::AlignRight && runs.last().text == paragraph,
+        && runs.first().image->alignment == Qt::AlignRight && runs.first().image->extent == resized && runs.last().text == paragraph,
         QStringLiteral("Word round trip changed the wrap position or surrounding text"));
+    require(word->imageResources().value(runs.first().image->path) == imageBytes,
+        QStringLiteral("Export should keep the original picture bytes after stretching"));
     require(word->save(wordDocument, error) == docx, QStringLiteral("Original wrapped DOCX should remain byte-identical"));
 }
 

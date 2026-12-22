@@ -30,6 +30,7 @@ struct DocumentImage {
     static void insertFormat(QTextCursor& cursor, QTextImageFormat format);
     static void replace(QTextCursor& selection, QTextImageFormat format);
     static QSizeF displayLimit(const QTextBlockFormat& paragraph);
+    static qreal previewInset(const QTextImageFormat& format);
     static void drawPreview(QPainter& painter, const QRectF& rect, const QTextImageFormat& format, const QImage& image);
 
     QTextImageFormat format(const QImage& image, const QTextBlockFormat& paragraph, QTextDocument* document) const;

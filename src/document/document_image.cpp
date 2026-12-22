@@ -211,9 +211,14 @@ QImage DocumentImage::preview(const QTextDocument& document) const
     return document.resource(QTextDocument::ImageResource, QUrl(ImageScheme + path)).value<QImage>();
 }
 
+qreal DocumentImage::previewInset(const QTextImageFormat& format)
+{
+    return format.doubleProperty(PreviewInset);
+}
+
 void DocumentImage::drawPreview(QPainter& painter, const QRectF& rect, const QTextImageFormat& format, const QImage& image)
 {
-    const qreal inset = format.doubleProperty(PreviewInset) * rect.width() / format.width();
+    const qreal inset = previewInset(format) * rect.width() / format.width();
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(rect.adjusted(inset, 0, -inset, 0), image);

@@ -21,6 +21,7 @@
 namespace {
 
 constexpr qreal Side = 9;
+constexpr qreal MinimumPictureSize = 8;
 
 bool hasIndependentLayout(const QTextBlock& block)
 {
@@ -98,11 +99,13 @@ Qt::Edges ImageSelection::handleAt(const QRectF& rect, const QPointF& point) con
     if (rect.isEmpty() || !rect.adjusted(-Side, -Side, Side, Side).contains(point)) {
         return {};
     }
+    const qreal horizontal = qMin(Side, rect.width() / 3);
+    const qreal vertical = qMin(Side, rect.height() / 3);
     Qt::Edges edges;
-    if (qAbs(point.x() - rect.left()) <= Side) edges |= Qt::LeftEdge;
-    else if (qAbs(point.x() - rect.right()) <= Side) edges |= Qt::RightEdge;
-    if (qAbs(point.y() - rect.top()) <= Side) edges |= Qt::TopEdge;
-    else if (qAbs(point.y() - rect.bottom()) <= Side) edges |= Qt::BottomEdge;
+    if (point.x() <= rect.left() + horizontal) edges |= Qt::LeftEdge;
+    else if (point.x() >= rect.right() - horizontal) edges |= Qt::RightEdge;
+    if (point.y() <= rect.top() + vertical) edges |= Qt::TopEdge;
+    else if (point.y() >= rect.bottom() - vertical) edges |= Qt::BottomEdge;
     return edges;
 }
 
@@ -178,17 +181,27 @@ ImageSelection::Boundary ImageSelection::insertionBoundary() const
     return {block, pointer_.y() + editor_.verticalScrollBar()->value() >= layout.center().y()};
 }
 
-qreal ImageSelection::resizeFactor() const
+QSizeF ImageSelection::resizeSize(QSizeF size, qreal spacing) const
 {
     const auto delta = pointer_ - start_;
-    const qreal x = handle_.testFlag(Qt::LeftEdge) ? -startBounds_.width()
-        : handle_.testFlag(Qt::RightEdge) ? startBounds_.width() : 0;
-    const qreal y = handle_.testFlag(Qt::TopEdge) ? -startBounds_.height()
-        : handle_.testFlag(Qt::BottomEdge) ? startBounds_.height() : 0;
-    const qreal factor = 1 + (x * delta.x() + y * delta.y()) / (x * x + y * y);
-    const auto limit = DocumentImage::displayLimit(image_.blockFormat());
-    const qreal maximum = qMin(limit.width() / startBounds_.width(), limit.height() / startBounds_.height());
-    return qBound(qMin(maximum, 8 / qMax(startBounds_.width(), startBounds_.height())), factor, maximum);
+    const int horizontal = handle_.testFlag(Qt::LeftEdge) ? -1 : handle_.testFlag(Qt::RightEdge) ? 1 : 0;
+    const int vertical = handle_.testFlag(Qt::TopEdge) ? -1 : handle_.testFlag(Qt::BottomEdge) ? 1 : 0;
+    const auto limit = DocumentImage::displayLimit(image_.blockFormat()) - QSizeF(spacing, 0);
+    if (horizontal && vertical) {
+        const QPointF diagonal(horizontal * size.width(), vertical * size.height());
+        const qreal change = QPointF::dotProduct(diagonal, delta);
+        if (change == 0) return size;
+        const qreal factor = 1 + change / QPointF::dotProduct(diagonal, diagonal);
+        const qreal maximum = qMin(limit.width() / size.width(), limit.height() / size.height());
+        const qreal minimum = qMin(1.0, MinimumPictureSize / qMax(size.width(), size.height()));
+        return size * qBound(qMin(minimum, maximum), factor, maximum);
+    }
+    if (horizontal && delta.x() != 0) {
+        size.setWidth(qBound(qMin(MinimumPictureSize, size.width()), size.width() + horizontal * delta.x(), limit.width()));
+    } else if (vertical && delta.y() != 0) {
+        size.setHeight(qBound(qMin(MinimumPictureSize, size.height()), size.height() + vertical * delta.y(), limit.height()));
+    }
+    return size;
 }
 
 void ImageSelection::resize()
@@ -202,13 +215,14 @@ void ImageSelection::resize()
     if (preview.isNull()) {
         return;
     }
-    const qreal factor = resizeFactor();
-    const qreal gap = image->independent ? 0.0 : 2 * image->spacing * 4.0 / 3.0;
-    image->extent = {qMax(1, qRound((startBounds_.width() * factor - gap) * DocumentImage::EmuPerPixel)),
-        qMax(1, qRound(startBounds_.height() * factor * DocumentImage::EmuPerPixel))};
+    const qreal spacing = 2 * DocumentImage::previewInset(format);
+    const QSizeF original(format.width() - spacing, format.height());
+    const auto size = resizeSize(original, spacing);
+    if (size == original) return;
+    image->extent = (size * DocumentImage::EmuPerPixel).toSize().expandedTo(QSize(1, 1));
     image->width = 60;
     auto updated = image->format(preview, image_.blockFormat(), editor_.document());
-    ImageStyles::carryBinding(format, updated, ImageStyles::Width);
+    ImageStyles::carryBinding(format, updated, size.width() == original.width() ? 0 : ImageStyles::Width);
     DocumentImage::replace(image_, updated);
     editor_.setTextCursor(image_);
 }
@@ -347,7 +361,9 @@ void ImageSelection::paint(QPainter& painter) const
     }
     if (dragging_ && handle_) {
         auto preview = startBounds_;
-        const auto size = preview.size() * resizeFactor();
+        const qreal spacing = 2 * DocumentImage::previewInset(format);
+        const QSizeF padding(spacing, 0);
+        const auto size = resizeSize(QSizeF(format.width(), format.height()) - padding, spacing) + padding;
         if (handle_.testFlag(Qt::LeftEdge)) preview.setLeft(preview.right() - size.width());
         else preview.setWidth(size.width());
         if (handle_.testFlag(Qt::TopEdge)) preview.setTop(preview.bottom() - size.height());
