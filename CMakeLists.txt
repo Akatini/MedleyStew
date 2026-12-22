@@ -17,14 +17,14 @@ qt_add_executable(MedleyStew WIN32
     src/document/paragraph_layout.cpp
     src/document/paragraph_layout.h
     src/document/project_files.h
-    src/formats/latex/latex_project.cpp
-    src/formats/latex/latex_project.h
-    src/formats/medley/medley_file.cpp
-    src/formats/medley/medley_file.h
-    src/formats/word/word_note.cpp
-    src/formats/word/word_note.h
+    src/formats/latex_project.cpp
+    src/formats/latex_project.h
+    src/formats/medley_file.cpp
+    src/formats/medley_file.h
     src/formats/project_storage.cpp
     src/formats/project_storage.h
+    src/formats/word_note.cpp
+    src/formats/word_note.h
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
     src/editor/notes_window.cpp
@@ -47,8 +47,8 @@ qt_add_resources(MedleyStew example
 )
 qt_add_resources(MedleyStew latex_template
     PREFIX "/"
-    BASE experiments/simple-word
-    FILES experiments/simple-word/sample-style.sty experiments/simple-word/sample.docx
+    BASE assets/templates
+    FILES assets/templates/sample-style.sty assets/templates/sample.docx
 )
 qt_add_resources(MedleyStew style_profiles
     PREFIX "/styles"
@@ -98,7 +98,7 @@ if(WIN32)
     set(MEDLEYSTEW_TEX_BUNDLE "" CACHE FILEPATH
         "Optional offline Tectonic ZIP bundle prepared for the supported templates")
     set(tex_runtime "${PROJECT_BINARY_DIR}/tex-runtime")
-    set(tex_template "${PROJECT_SOURCE_DIR}/experiments/simple-word/sample-style.sty")
+    set(tex_template "${PROJECT_SOURCE_DIR}/assets/templates/sample-style.sty")
     set(tex_sample "${PROJECT_SOURCE_DIR}/assets/example.tex")
     set(prepare_tex "${PROJECT_BINARY_DIR}/PrepareTexRuntime.cmake")
     file(GENERATE OUTPUT "${prepare_tex}" CONTENT [=[

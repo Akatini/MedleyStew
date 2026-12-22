@@ -1,6 +1,6 @@
 #include "latex_compiler.h"
 
-#include "formats/medley/medley_file.h"
+#include "formats/medley_file.h"
 #include "formats/project_storage.h"
 
 #include <QCoreApplication>

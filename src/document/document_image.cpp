@@ -1,7 +1,7 @@
 #include "document_image.h"
 
 #include "note_styles.h"
-#include "formats/medley/medley_file.h"
+#include "formats/medley_file.h"
 
 #include <QBuffer>
 #include <QImageReader>
