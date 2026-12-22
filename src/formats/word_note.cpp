@@ -4,6 +4,7 @@
 
 #include "document/note_styles.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFile>
 #include <QFontDatabase>
 #include <QMap>
@@ -12,6 +13,7 @@
 #include <QSet>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -35,6 +37,8 @@ using Parts = QMap<QString, QByteArray>;
 constexpr auto WordNs = u"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 constexpr auto DocumentPart = u"word/document.xml";
 constexpr auto SourceParagraph = QTextFormat::UserProperty + 20;
+constexpr auto PictureLineFit = u"1296321605";
+constexpr auto PictureWrapLine = u"MedleyPictureWrapLine";
 constexpr qsizetype PackageLimit = 64 * 1024 * 1024;
 
 QString message(const char* text)
@@ -533,6 +537,7 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
     Run format;
     bool noProof = false;
     bool embeddedImage = false;
+    bool wrapLine = false;
     while (xml.readNextStartElement()) {
         if (element(xml, u"rPr")) {
             while (xml.readNextStartElement()) {
@@ -545,6 +550,10 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
                     block.unmappedFormat |= !format.highlight;
                 } else if (element(xml, u"noProof")) {
                     noProof = true;
+                } else if (element(xml, u"rStyle") && value(xml) == PictureWrapLine) {
+                    wrapLine = true;
+                } else if (element(xml, u"fitText") && xml.attributes().value(WordNs, u"id") == PictureLineFit) {
+                    // The editor justifies this portion of the line without a direct text property.
                 } else {
                     block.unmappedFormat = true;
                 }
@@ -565,6 +574,10 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
             breaks.append({block.paragraph.runs.size(), block.textNodes.size()});
             xml.skipCurrentElement();
         } else if (element(xml, u"lastRenderedPageBreak")) {
+            xml.skipCurrentElement();
+        } else if (wrapLine && element(xml, u"br") && xml.attributes().value(WordNs, u"type").isEmpty()
+            && block.paragraph.runs.size() == 1 && block.paragraph.runs.first().image
+            && block.paragraph.runs.first().image->wrapped) {
             xml.skipCurrentElement();
         } else if (element(xml, u"drawing")) {
             const auto start = source.lastIndexOf(u'<', xml.characterOffset() - 1);
@@ -1005,6 +1018,30 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool 
     return result;
 }
 
+struct PictureLineText {
+    int start;
+    int width;
+};
+
+std::optional<PictureLineText> pictureLineText(const QTextBlock& block, const Run& text, int position)
+{
+    if (!block.blockFormat().alignment().testFlag(Qt::AlignJustify) || !block.layout()) return {};
+    const auto paragraph = block.text();
+    const int picture = position + int(text.text.size());
+    if (picture + 1 >= paragraph.size() || paragraph.at(picture) != QChar::ObjectReplacementCharacter) return {};
+    const auto line = block.layout()->lineForTextPosition(picture);
+    if (!line.isValid()) return {};
+    const int start = line.textStart();
+    if (start <= position || line.textLength() != picture - start + 1
+        || line.width() - line.naturalTextWidth() < 1) return {};
+    const auto word = QStringView(paragraph).sliced(start - 1, picture - start + 1);
+    const auto asciiWord = [](QChar c) { return c.unicode() < 128 && c.isLetterOrNumber(); };
+    if (!std::ranges::all_of(word, asciiWord)) return {};
+    // Leave room for Word's different glyph and page width rounding.
+    const int width = qRound((line.cursorToX(picture) - line.cursorToX(start)) * 15) - 20;
+    return width > 0 ? std::optional{PictureLineText{start - position, width}} : std::nullopt;
+}
+
 bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QString& number,
                     const NoteStyles::HeadingStyle& heading, const QMap<int, NoteStyles::StyleSettings>& styles,
                     bool replaceNormal, WordImageWriter& images, const QString& styleOverride = {})
@@ -1049,20 +1086,14 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     if (paragraph.boolProperty(DocumentImage::LegacyLayout) || (standalone && standalone->independent)) {
         xml.writeEmptyElement(QStringLiteral("w:ind"));
         xml.writeAttribute(QStringLiteral("w:firstLine"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("w:firstLineChars"), QStringLiteral("0"));
         const auto alignment = paragraph.alignment();
         wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
             : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
     }
     xml.writeEndElement();
-    for (const auto& run : runs) {
+    const auto writeTextRun = [&](const Run& run, QStringView text, int fitWidth = 0) {
         xml.writeStartElement(QStringLiteral("w:r"));
-        if (run.image) {
-            if (!images.write(xml, *run.image)) {
-                return false;
-            }
-            xml.writeEndElement();
-            continue;
-        }
         xml.writeStartElement(QStringLiteral("w:rPr"));
         if (run.bold) {
             xml.writeEmptyElement(QStringLiteral("w:b"));
@@ -1073,6 +1104,11 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         if (run.highlight) {
             wordValue(xml, u"w:color", QStringLiteral("245678"));
         }
+        if (fitWidth > 0) {
+            xml.writeEmptyElement(QStringLiteral("w:fitText"));
+            xml.writeAttribute(QStringLiteral("w:val"), QString::number(fitWidth));
+            xml.writeAttribute(QStringLiteral("w:id"), QStringView(PictureLineFit));
+        }
         if (style == Style::Heading && !styles.contains(NoteStyles::styleIdOf(block)) &&
             (heading.font != NoteStyles::HeadingStyle{}.font || heading.size != NoteStyles::HeadingStyle{}.size)) {
             xml.writeEmptyElement(QStringLiteral("w:rFonts"));
@@ -1081,19 +1117,53 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         }
         xml.writeEndElement();
         qsizetype start = 0;
-        for (qsizetype i = 0; i <= run.text.size(); ++i) {
-            if (i == run.text.size() || run.text.at(i) == QChar::LineSeparator || run.text.at(i) == u'\t') {
+        for (qsizetype i = 0; i <= text.size(); ++i) {
+            if (i == text.size() || text.at(i) == QChar::LineSeparator || text.at(i) == u'\t') {
                 xml.writeStartElement(QStringLiteral("w:t"));
                 xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
-                xml.writeCharacters(run.text.mid(start, i - start));
+                xml.writeCharacters(text.mid(start, i - start));
                 xml.writeEndElement();
-                if (i < run.text.size()) {
-                    xml.writeEmptyElement(run.text.at(i) == u'\t' ? QStringLiteral("w:tab") : QStringLiteral("w:br"));
+                if (i < text.size()) {
+                    xml.writeEmptyElement(text.at(i) == u'\t' ? QStringLiteral("w:tab") : QStringLiteral("w:br"));
                 }
                 start = i + 1;
             }
         }
         xml.writeEndElement();
+    };
+    int position = 0;
+    for (qsizetype i = 0; i < runs.size(); ++i) {
+        const auto& run = runs.at(i);
+        if (run.image) {
+            xml.writeStartElement(QStringLiteral("w:r"));
+            if (!images.write(xml, *run.image)) return false;
+            xml.writeEndElement();
+            const auto* layout = block.layout();
+            if (run.image->wrapped && position == 0 && styleOverride.isEmpty() && layout
+                && layout->lineCount() > 1 && layout->lineAt(0).textLength() == 1) {
+                // Keep the same empty anchor line when an unbreakable word starts next to the float.
+                xml.writeStartElement(QStringLiteral("w:r"));
+                xml.writeStartElement(QStringLiteral("w:rPr"));
+                wordValue(xml, u"w:rStyle", QString(PictureWrapLine));
+                xml.writeEndElement();
+                xml.writeEmptyElement(QStringLiteral("w:br"));
+                xml.writeEndElement();
+            }
+            ++position;
+            continue;
+        }
+        const auto next = i + 1 < runs.size() ? runs.at(i + 1).image : std::nullopt;
+        const QStringView text(run.text);
+        if (next && !next->wrapped && styleOverride.isEmpty()) {
+            if (const auto fit = pictureLineText(block, run, position)) {
+                writeTextRun(run, text.first(fit->start));
+                writeTextRun(run, text.sliced(fit->start), fit->width);
+                position += text.size();
+                continue;
+            }
+        }
+        writeTextRun(run, text);
+        position += text.size();
     }
     xml.writeEndElement();
     return !xml.hasError();
@@ -1469,6 +1539,7 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     const bool replaceNormal = journal && NoteStyles::styleDisplayName(0, documentStyles.value(0), journal) == u"正文";
     bool previousWasList = false;
     QSet<QString> usedStyles;
+    document.documentLayout()->documentSize();
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         usedStyles.insert(exportedStyleId(block, documentStyles, replaceNormal));
         const bool isList = NoteStyles::styleOf(block) == Style::Checklist;
@@ -1491,12 +1562,19 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         return {};
     }
     styles.insert(styleEnd, exportedStyles(documentStyles, journal, replaceNormal).toUtf8());
+    const bool hasPictureWrapLine = body.contains(u"<w:rStyle w:val=\"MedleyPictureWrapLine\"");
+    if (hasPictureWrapLine) {
+        styles.insert(styles.lastIndexOf("</w:styles>"),
+            "<w:style w:type=\"character\" w:styleId=\"MedleyPictureWrapLine\">"
+            "<w:name w:val=\"Medley Picture Wrap Line\"/><w:semiHidden/></w:style>");
+    }
     Parts parts{
         {QString(DocumentPart), (templateXml.left(start) + body + templateXml.sliced(end)).toUtf8()},
         {QStringLiteral("word/numbering.xml"), numbering},
         {QStringLiteral("word/styles.xml"), styles},
     };
-    if (!documentStyles.isEmpty() && zip_name_locate(archive.get(), "word/stylesWithEffects.xml", 0) >= 0) {
+    if ((!documentStyles.isEmpty() || hasPictureWrapLine)
+        && zip_name_locate(archive.get(), "word/stylesWithEffects.xml", 0) >= 0) {
         parts.insert(QStringLiteral("word/stylesWithEffects.xml"), styles);
     }
     images.addParts(parts);

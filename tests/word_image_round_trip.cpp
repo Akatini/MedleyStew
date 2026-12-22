@@ -353,6 +353,44 @@ void checkWrappedPictureDetail()
         QStringLiteral("The picture was drawn over its spacing"));
 }
 
+void checkWordPictureLayout(const QImage& pixels, const QByteArray& imageBytes)
+{
+    QTextDocument document;
+    const auto before = QString(142, u'a');
+    const auto after = QString(94, u'd');
+    const auto wrappedText = QString(400, u'a');
+    NoteStyles::loadJournal(document, before + after + u'\n' + wrappedText);
+    document.setUseDesignMetrics(true);
+    document.setPageSize(QSizeF(794, 1123));
+    auto frame = document.rootFrame()->frameFormat();
+    frame.setLeftMargin(96);
+    frame.setRightMargin(96);
+    document.rootFrame()->setFrameFormat(frame);
+
+    const auto path = QStringLiteral("images/layout.png");
+    QTextCursor cursor(&document);
+    cursor.setPosition(before.size());
+    DocumentImage{path, 60, Qt::AlignHCenter, QSize(1203617, 800221)}.insert(cursor, pixels);
+    NoteStyles::updateImageLineHeight(document.firstBlock());
+    cursor = QTextCursor(document.lastBlock());
+    DocumentImage{path, 60, Qt::AlignRight, QSize(2292604, 1378319), 8, true}.insert(cursor, pixels);
+
+    QString error;
+    const auto docx = WordNote::exportWithTemplate(document, error, {{path, imageBytes}});
+    require(!docx.isEmpty(), error);
+    const auto parts = ProjectStorage::readZip(docx, error);
+    require(parts.has_value(), error);
+    const auto xml = parts->value(QStringLiteral("word/document.xml"));
+    require(xml.contains("<w:fitText") && xml.contains("w:val=\"MedleyPictureWrapLine\"")
+        && xml.contains("<wp:effectExtent l=\"0\" t=\"0\" r=\"101600\" b=\"0\"/>"),
+        QStringLiteral("The Word export lost justification, the anchor line, or the floating picture margin"));
+    QTextDocument imported;
+    const auto origin = WordNote::open(docx, imported, error);
+    require(origin && !origin->hasUnmappedContent() && imported.toPlainText() == document.toPlainText()
+        && origin->save(imported, error) == docx,
+        QStringLiteral("Word layout hints changed editable text or broke the original DOCX round trip"));
+}
+
 void checkPictureStyleCycles(const QImage& pixels, int offset)
 {
     QTextDocument document;
@@ -426,6 +464,7 @@ int main(int argc, char** argv)
     checkOrphanImageMarker(pixels, imageBytes);
     checkWrappedPicture(pixels, imageBytes);
     checkWrappedPictureDetail();
+    checkWordPictureLayout(pixels, imageBytes);
     for (int offset : {0, 158, 420}) checkPictureStyleCycles(pixels, offset);
     const auto input = makeWordFixture(temporary, imageBytes);
 

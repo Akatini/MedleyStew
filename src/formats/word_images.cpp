@@ -195,15 +195,17 @@ bool WordImageWriter::write(QXmlStreamWriter& xml, const DocumentImage& image)
     xml.writeEmptyElement(QStringLiteral("wp:extent"));
     xml.writeAttribute(QStringLiteral("cx"), width);
     xml.writeAttribute(QStringLiteral("cy"), height);
+    if (horizontalGap) {
+        // The floating frame in the editor reserves the outer margin as well as the text-side gap.
+        xml.writeEmptyElement(QStringLiteral("wp:effectExtent"));
+        xml.writeAttribute(QStringLiteral("l"), !image.wrapped || image.alignment == Qt::AlignLeft ? gap : QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("t"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("r"), !image.wrapped || image.alignment == Qt::AlignRight ? gap : QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("b"), QStringLiteral("0"));
+    }
     if (image.wrapped) {
         xml.writeEmptyElement(QStringLiteral("wp:wrapSquare"));
         xml.writeAttribute(QStringLiteral("wrapText"), QStringLiteral("bothSides"));
-    } else if (horizontalGap) {
-        xml.writeEmptyElement(QStringLiteral("wp:effectExtent"));
-        xml.writeAttribute(QStringLiteral("l"), gap);
-        xml.writeAttribute(QStringLiteral("t"), QStringLiteral("0"));
-        xml.writeAttribute(QStringLiteral("r"), gap);
-        xml.writeAttribute(QStringLiteral("b"), QStringLiteral("0"));
     }
     xml.writeEmptyElement(QStringLiteral("wp:docPr"));
     xml.writeAttribute(QStringLiteral("id"), QString::number(drawingId_));
