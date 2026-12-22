@@ -66,7 +66,7 @@ private:
     bool isNoteModified() const;
     QString sourceText() const;
     QString latexForOutput() const;
-    void focusEditor();
+    void focusEditor(Qt::FocusReason reason = Qt::OtherFocusReason);
     void applySelectedStyle(int id);
     void updateTitle();
     void updateCount();

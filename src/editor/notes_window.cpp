@@ -1548,12 +1548,13 @@ QString NotesWindow::latexForOutput() const
     return sourceMode_ ? sourceText() : NoteStyles::toLatex(*editor_->document());
 }
 
-void NotesWindow::focusEditor()
+void NotesWindow::focusEditor(Qt::FocusReason reason)
 {
     if (sourceMode_ && sourceEditor_->isVisibleTo(this)) {
-        sourceEditor_->setFocus();
+        sourceEditor_->setFocus(reason);
     } else if (!sourceMode_ && paperView_->isVisibleTo(this)) {
-        editor_->setFocus();
+        paperView_->setFocus(reason);
+        editor_->setFocus(reason);
     }
 }
 
@@ -1572,8 +1573,8 @@ void NotesWindow::applySelectedStyle(int id)
     const auto style = NoteStyles::styleSettings(*editor_->document(), id).base;
     NoteStyles::applyStyle(cursor, style, {}, id);
     editor_->setTextCursor(cursor);
-    if (expandedStyles_->isHidden()) {
-        editor_->setFocus();
+    if (expandedStyles_->isHidden() || !cursor.hasSelection()) {
+        focusEditor(Qt::MouseFocusReason);
     }
     updateStyleGallery();
 }

@@ -484,22 +484,29 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     }
 
     const int previousBlock = cursor.blockNumber();
+    const int scrollPosition = verticalScrollBar()->value();
     cursor.beginEditBlock();
     QTextEdit::keyPressEvent(event);
     auto next = textCursor();
-    if (enter && next.blockNumber() != previousBlock && next.atBlockStart()) {
+    const bool newParagraph = enter && next.blockNumber() != previousBlock && next.atBlockStart();
+    if (newParagraph) {
         pageBreak.setBefore(next, false);
         if (bodyOnEnter) {
             const auto body = NoteStyles::styleSettings(*document(), int(NoteStyles::Style::Body));
             NoteStyles::applyStyle(next, body.base, {}, int(NoteStyles::Style::Body));
         }
-        setTextCursor(next);
     }
     if (updateAlignment) {
         NoteStyles::updatePictureParagraph(first);
         if (next.block() != first) NoteStyles::updatePictureParagraph(next.block());
     }
     cursor.endEditBlock();
+    if (newParagraph) {
+        // Qt can scroll to the unlaid-out paragraph during key handling. Reveal it from the previous viewport.
+        revealCursorPage();
+        verticalScrollBar()->setValue(scrollPosition);
+        setTextCursor(next);
+    }
 }
 
 namespace {

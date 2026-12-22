@@ -1,8 +1,10 @@
+#include "document/document_break.h"
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "editor/image_clipboard.h"
 #include "editor/image_selection.h"
+#include "editor/paged_editor.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
 
@@ -11,6 +13,7 @@
 #include <QBuffer>
 #include <QFile>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -33,6 +36,35 @@ void require(bool condition, const QString& message)
         std::fprintf(stderr, "%s\n", message.toUtf8().constData());
         std::exit(EXIT_FAILURE);
     }
+}
+
+void checkHeadingEnter(PageMode mode)
+{
+    const ProjectFiles resources;
+    PagedEditor editor(resources);
+    editor.resize(806, 700);
+    editor.show();
+    NoteStyles::loadJournal(*editor.document(), QStringLiteral("First page\nHeading on page two"));
+    auto heading = QTextCursor(editor.document()->lastBlock());
+    PageBreak::instance().setBefore(heading, true);
+    NoteStyles::applyStyle(heading, NoteStyles::Style::Body, {}, 112);
+    heading.movePosition(QTextCursor::EndOfBlock);
+    editor.setPageMode(mode);
+    editor.showPage(1);
+    editor.setTextCursor(heading);
+    QApplication::processEvents();
+    const auto scrollPosition = editor.verticalScrollBar()->value();
+    require(editor.visiblePage() == 2, QStringLiteral("The heading fixture should be visible on page two"));
+
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+    QApplication::sendEvent(&editor, &enter);
+    QApplication::processEvents();
+    const auto caret = editor.textCursor();
+    require(caret.blockNumber() == 2 && NoteStyles::styleIdOf(caret.block()) == 0
+        && NoteStyles::styleIdOf(caret.block().previous()) == 112
+        && editor.cursorRect().top() >= 0 && editor.cursorRect().bottom() < editor.viewport()->height()
+        && editor.visiblePage() == 2 && editor.verticalScrollBar()->value() == scrollPosition,
+        QStringLiteral("Enter after a heading should show the new body paragraph on the same page"));
 }
 
 QByteArray readFile(const QString& path)
@@ -554,6 +586,8 @@ void checkPictureStyleCycles(const QImage& pixels, int offset)
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+    checkHeadingEnter(PageMode::Continuous);
+    checkHeadingEnter(PageMode::SinglePage);
     const QTemporaryDir temporary;
     require(temporary.isValid(), QStringLiteral("Could not create test directory"));
 
