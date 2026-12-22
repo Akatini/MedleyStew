@@ -220,18 +220,22 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     }
     auto* nextStyle = new StyleComboBox(&dialog);
     nextStyle->setObjectName("styleNextParagraph");
-    nextStyle->addItem(tr("按默认规则"), StyleSettings::AutomaticNextStyle);
+    nextStyle->addItem(tr("使用列表首项"), StyleSettings::FirstNextStyle);
+    nextStyle->setItemData(0, tr("按回车时使用段落样式列表的第一项，随列表排序更新。"), Qt::ToolTipRole);
     nextStyle->addItem(tr("继续使用当前样式"), StyleSettings::SameNextStyle);
     auto nextNames = names;
     const auto documentStyles = NoteStyles::documentStyles(document);
     for (auto it = documentStyles.cbegin(); it != documentStyles.cend(); ++it) {
         if (!nextNames.contains(it.key())) nextNames.insert(it.key(), it->name);
     }
+    if (!nextNames.contains(int(Style::Body))) nextNames.insert(int(Style::Body), tr("正文"));
     for (auto it = nextNames.cbegin(); it != nextNames.cend(); ++it) {
         if (it.key() == id) continue;
         nextStyle->addItem(it.value(), it.key());
     }
-    nextStyle->setToolTip(tr("按回车新建段落时使用的样式。"));
+    nextStyle->setToolTip(tr("按回车新建段落时使用的样式。使用列表首项时，后续样式随列表排序更新。"));
+    const int firstStyleId = NoteStyles::defaultStyleId(document);
+    int initialNextIndex = -1;
     identity->addRow(tr("后续段落样式"), nextStyle);
     auto* columns = new QHBoxLayout;
     columns->setSpacing(14);
@@ -389,7 +393,7 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     footer->addWidget(buttons);
     layout->addLayout(footer);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        settings.nextStyleId = nextStyle->currentData().toInt();
+        if (nextStyle->currentIndex() != initialNextIndex) settings.nextStyleId = nextStyle->currentData().toInt();
         dialog.accept();
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -481,9 +485,15 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         before->setLength(p.before);
         after->setLength(p.after);
         alignment->setCurrentIndex(alignment->findData(int(settings.alignment)));
-        const int next = settings.nextStyleId == id && !creating ? StyleSettings::SameNextStyle : settings.nextStyleId;
-        nextStyle->setCurrentIndex(nextStyle->findData(next));
-        if (nextStyle->currentIndex() < 0) nextStyle->setCurrentIndex(0);
+        const int baseId = creating ? base->currentData().toInt() : id;
+        int next = settings.nextStyleId;
+        if (nextStyle->findData(next) < 0) {
+            next = NoteStyles::followingStyleId(baseId, settings, documentStyles, firstStyleId);
+            if (next == baseId) next = StyleSettings::SameNextStyle;
+        }
+        initialNextIndex = nextStyle->findData(next);
+        if (initialNextIndex < 0) initialNextIndex = nextStyle->findData(StyleSettings::SameNextStyle);
+        nextStyle->setCurrentIndex(initialNextIndex);
         bold->setChecked(settings.bold);
         italic->setChecked(settings.italic);
         underline->setChecked(settings.underline);

@@ -88,6 +88,10 @@ void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
     auto thirdLevel = NoteStyles::styleSettings(document, 113);
     thirdLevel.nextStyleId = NoteStyles::StyleSettings::SameNextStyle;
     NoteStyles::saveStyle(document, 113, thirdLevel);
+    auto firstLevel = NoteStyles::styleSettings(document, 111);
+    firstLevel.nextStyleId = NoteStyles::StyleSettings::FirstNextStyle;
+    NoteStyles::saveStyle(document, 111, firstLevel);
+    NoteStyles::setStyleOrder(document, {112});
     const MedleyFile note{NoteStyles::toLatex(document), {}};
     QString error;
     const auto path = temporary.filePath(QStringLiteral("following-style.medley"));
@@ -97,7 +101,9 @@ void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
     require(reopened && NoteStyles::fromLatex(restored, reopened->source), QStringLiteral("Could not reopen following styles"));
     require(NoteStyles::styleSettings(restored, 112).nextStyleId == 113
         && NoteStyles::styleSettings(restored, 113).nextStyleId == NoteStyles::StyleSettings::SameNextStyle
+        && NoteStyles::styleSettings(restored, 111).nextStyleId == NoteStyles::StyleSettings::FirstNextStyle
         && NoteStyles::toLatex(restored) == note.source, QStringLiteral("Medley lost the following paragraph style"));
+    NoteStyles::setStyleOrder(restored, {113});
 
     const auto docx = WordNote::exportWithTemplate(restored, error);
     require(!docx.isEmpty(), error);
@@ -108,6 +114,12 @@ void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
     const auto next = NoteStyles::styleSettings(imported, settings.nextStyleId);
     require(next.sourceWordId == u"MedleyStyle113" && next.nextStyleId == NoteStyles::StyleSettings::SameNextStyle
         && origin->save(imported, error) == docx, QStringLiteral("Word lost the following paragraph style"));
+    const auto importedStyles = NoteStyles::documentStyles(imported);
+    const auto first = std::find_if(importedStyles.cbegin(), importedStyles.cend(), [](const auto& style) {
+        return style.sourceWordId == u"MedleyStyle111";
+    });
+    require(first != importedStyles.cend() && first->nextStyleId == settings.nextStyleId,
+        QStringLiteral("Word did not use the current first paragraph style as the continuation"));
 }
 
 void checkStyleOrderAndPictureContinuation(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& bytes)

@@ -483,7 +483,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
             const auto styles = NoteStyles::documentStyles(*document());
             const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
                 : NoteStyles::styleSettings(*document(), currentStyleId);
-            const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles);
+            const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles, NoteStyles::defaultStyleId(*document()));
             if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle) {
                 nextStyleId = following;
             }

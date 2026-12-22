@@ -932,13 +932,14 @@ QString exportedStyleId(const QTextBlock& block, const QMap<int, NoteStyles::Sty
 }
 
 QString exportedFollowingStyleId(int id, const NoteStyles::StyleSettings& settings,
-    const QMap<int, NoteStyles::StyleSettings>& styles, bool replaceNormal)
+    const QMap<int, NoteStyles::StyleSettings>& styles, bool replaceNormal, int firstStyleId)
 {
-    const int next = NoteStyles::followingStyleId(id, settings, styles);
+    const int next = NoteStyles::followingStyleId(id, settings, styles, firstStyleId);
     return styles.contains(next) ? exportedStyleId(next, replaceNormal) : NoteStyles::wordStyle(Style(next));
 }
 
-QString exportedStyles(const QTextDocument& document, const QMap<int, NoteStyles::StyleSettings>& styles, bool journal, bool replaceNormal)
+QString exportedStyles(const QTextDocument& document, const QMap<int, NoteStyles::StyleSettings>& styles,
+    bool journal, bool replaceNormal, int firstStyleId)
 {
     QString result;
     QXmlStreamWriter xml(&result);
@@ -969,7 +970,7 @@ QString exportedStyles(const QTextDocument& document, const QMap<int, NoteStyles
         if (!journal) {
             wordValue(xml, u"w:basedOn", QStringLiteral("Normal"));
         }
-        const auto next = exportedFollowingStyleId(id, s, styles, replaceNormal);
+        const auto next = exportedFollowingStyleId(id, s, styles, replaceNormal, firstStyleId);
         if (!next.isEmpty() && (s.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle
             || next != exportedStyleId(id, replaceNormal))) {
             wordValue(xml, u"w:next", next);
@@ -1564,10 +1565,11 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     const auto documentStyles = NoteStyles::documentStyles(document);
     const bool journal = NoteStyles::usesJournalStyles(documentStyles);
     const bool replaceNormal = journal && NoteStyles::styleDisplayName(0, documentStyles.value(0), journal) == u"正文";
+    const int firstStyleId = NoteStyles::defaultStyleId(document);
     bool previousWasList = false;
     QSet<QString> usedStyles;
     for (auto it = documentStyles.cbegin(); it != documentStyles.cend(); ++it) {
-        usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal));
+        usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal, firstStyleId));
     }
     document.documentLayout()->documentSize();
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
@@ -1591,7 +1593,7 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         error = message("无法读取内置 Word 样式表。");
         return {};
     }
-    styles.insert(styleEnd, exportedStyles(document, documentStyles, journal, replaceNormal).toUtf8());
+    styles.insert(styleEnd, exportedStyles(document, documentStyles, journal, replaceNormal, firstStyleId).toUtf8());
     const bool hasPictureWrapLine = body.contains(u"<w:rStyle w:val=\"MedleyPictureWrapLine\"");
     if (hasPictureWrapLine) {
         styles.insert(styles.lastIndexOf("</w:styles>"),

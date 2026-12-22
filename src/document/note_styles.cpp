@@ -898,10 +898,11 @@ StyleSettings styleSettings(const QTextDocument& document, int id)
     return result;
 }
 
-int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles)
+int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles, int firstStyleId)
 {
     const int next = settings.nextStyleId;
     if (next == StyleSettings::SameNextStyle) return id;
+    if (next == StyleSettings::FirstNextStyle) return firstStyleId;
     if (next >= 0 && (next < int(definitions.size()) || styles.contains(next))) return next;
     const bool returnToBody = settings.base != Style::Checklist && (settings.base != Style::Body || settings.outlineLevel > 0);
     return returnToBody ? int(Style::Body) : id;
@@ -916,7 +917,7 @@ int styleAfterPicture(const QTextBlock& picture)
                 return character != QChar::ObjectReplacementCharacter && !character.isSpace();
             })) {
             const int id = styleIdOf(block);
-            return followingStyleId(id, styleSettings(document, id), documentStyles(document));
+            return followingStyleId(id, styleSettings(document, id), documentStyles(document), defaultStyleId(document));
         }
     }
     return defaultStyleId(document);

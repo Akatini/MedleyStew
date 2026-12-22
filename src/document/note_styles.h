@@ -45,6 +45,7 @@ struct Paragraph {
 struct StyleSettings {
     static constexpr int AutomaticNextStyle = -1;
     static constexpr int SameNextStyle = -2;
+    static constexpr int FirstNextStyle = -3;
     QString name;
     Style base = Style::Body;
     QString chineseFont = QStringLiteral("SimSun");
@@ -88,7 +89,7 @@ int defaultStyleId(const QTextDocument& document);
 QString styleDisplayName(int id, const StyleSettings& setting, bool journal);
 void loadJournal(QTextDocument& document, const QString& text = {});
 StyleSettings styleSettings(const QTextDocument& document, int id);
-int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles);
+int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles, int firstStyleId);
 int styleAfterPicture(const QTextBlock& picture);
 QTextCharFormat characterFormat(const StyleSettings& settings);
 bool isParagraphLayoutValid(const StyleSettings& settings);

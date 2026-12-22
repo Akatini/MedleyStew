@@ -1376,17 +1376,17 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
         QMenu menu(this);
         auto* modify = menu.addAction(tr("修改样式…"));
         menu.addSeparator();
-        auto* makeDefault = menu.addAction(tr("设为默认（移到首位）"));
+        auto* moveFirst = menu.addAction(tr("移到首位"));
         auto* earlier = menu.addAction(tr("前移一位"));
         auto* later = menu.addAction(tr("后移一位"));
-        makeDefault->setEnabled(index > 0);
+        moveFirst->setEnabled(index > 0);
         earlier->setEnabled(index > 0);
         later->setEnabled(index + 1 < order.size());
         const auto* selected = menu.exec(position);
         if (selected == modify) {
             editStyle(id);
-        } else if (selected == makeDefault || selected == earlier || selected == later) {
-            order.move(index, selected == makeDefault ? 0 : selected == earlier ? index - 1 : index + 1);
+        } else if (selected == moveFirst || selected == earlier || selected == later) {
+            order.move(index, selected == moveFirst ? 0 : selected == earlier ? index - 1 : index + 1);
             auto& document = *editor_->document();
             compactStyleOffset_ = 0;
             browsingCompactStyles_ = false;
@@ -1678,7 +1678,7 @@ void NotesWindow::updateStyleGallery()
             sample->setStyleSheet(QStringLiteral("color: %1").arg(style.color.name()));
         }
         card->setAccessibleName(name);
-        card->setToolTip(id == availableIds.first() ? tr("%1（默认）").arg(name) : name);
+        card->setToolTip(id == availableIds.first() ? tr("%1（首项，用于无格式新内容）").arg(name) : name);
         auto* label = card->findChild<QLabel*>("styleName");
         label->setText(label->fontMetrics().elidedText(name, Qt::ElideRight, card->width() - 10));
     }
