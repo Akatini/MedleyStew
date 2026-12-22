@@ -11,6 +11,7 @@
 #include "formats/latex_project.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
+#include "style_card_list.h"
 #include "style_dialog.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
@@ -32,7 +33,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -49,7 +49,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScopedValueRollback>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedWidget>
 #include <QWheelEvent>
@@ -331,22 +330,18 @@ NotesWindow::NotesWindow(QWidget* parent)
     expandedStyles_->hide();
     auto* popupLayout = new QVBoxLayout(expandedStyles_);
     popupLayout->setContentsMargins(4, 4, 4, 4);
-    auto* styleList = new QScrollArea(expandedStyles_);
+    auto* styleList = new StyleCardList(expandedStyles_);
     styleList_ = styleList;
     styleList->setObjectName("styleList");
-    styleList->setFrameShape(QFrame::NoFrame);
-    styleList->setWidgetResizable(true);
-    styleList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    styleList->setMaximumHeight(360);
-    styleList->setMinimumWidth(4 * 96 + 3 * 4 + styleList->verticalScrollBar()->sizeHint().width());
-    auto* styleGridContent = new QWidget;
-    styleGrid_ = new QGridLayout(styleGridContent);
-    styleGrid_->setContentsMargins(0, 0, 0, 0);
-    styleGrid_->setSpacing(4);
-    styleGrid_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    styleList->setWidget(styleGridContent);
-    styleGridContent->setObjectName("styleGridContent");
     popupLayout->addWidget(styleList);
+    connect(styleList, &StyleCardList::cardMoved, this, [this](int from, int to) {
+        auto order = visibleStyleIds_;
+        order.move(from, to);
+        auto& document = *editor_->document();
+        if (pictureStyleCategory_) ImageStyles::setOrder(document, order);
+        else NoteStyles::setStyleOrder(document, order);
+        updateStyleGallery();
+    });
     styleCards_ = new QButtonGroup(formatting);
     styleCards_->setExclusive(false);
     for (int index = 0; index < 3; ++index) {
@@ -1370,30 +1365,10 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
         const int id = card->property("styleId").toInt();
         const auto position = card->mapToGlobal(point);
         const QScopedValueRollback editingStyle(styleDialogActive_, true);
-        auto order = visibleStyleIds_;
-        const auto index = order.indexOf(id);
-        if (index < 0) return;
+        if (!visibleStyleIds_.contains(id)) return;
         QMenu menu(this);
         auto* modify = menu.addAction(tr("修改样式…"));
-        menu.addSeparator();
-        auto* moveFirst = menu.addAction(tr("移到首位"));
-        auto* earlier = menu.addAction(tr("前移一位"));
-        auto* later = menu.addAction(tr("后移一位"));
-        moveFirst->setEnabled(index > 0);
-        earlier->setEnabled(index > 0);
-        later->setEnabled(index + 1 < order.size());
-        const auto* selected = menu.exec(position);
-        if (selected == modify) {
-            editStyle(id);
-        } else if (selected == moveFirst || selected == earlier || selected == later) {
-            order.move(index, selected == moveFirst ? 0 : selected == earlier ? index - 1 : index + 1);
-            auto& document = *editor_->document();
-            compactStyleOffset_ = 0;
-            browsingCompactStyles_ = false;
-            if (pictureStyleCategory_) ImageStyles::setOrder(document, order);
-            else NoteStyles::setStyleOrder(document, order);
-            updateStyleGallery();
-        }
+        if (menu.exec(position) == modify) editStyle(id);
     });
     return card;
 }
@@ -1655,7 +1630,7 @@ void NotesWindow::updateStyleGallery()
     for (int id : availableIds) {
         auto* card = styleCards_->button(id);
         if (!card) {
-            card = createStyleCard(styleGrid_->parentWidget(), {});
+            card = createStyleCard(styleList_->widget(), {});
             card->setProperty("styleId", id);
             styleCards_->addButton(card, id);
         }
@@ -1685,15 +1660,9 @@ void NotesWindow::updateStyleGallery()
     modifyStyleButton_->setEnabled(availableIds.contains(selected));
     clearStyleButton_->setEnabled(!pictureStyleCategory_ || pictureStyles.contains(selected));
     if (availableIds != visibleStyleIds_) {
-        for (auto* card : styleCards_->buttons()) {
-            styleGrid_->removeWidget(card);
-            card->hide();
-        }
-        for (int index = 0; index < availableIds.size(); ++index) {
-            auto* card = styleCards_->button(availableIds.at(index));
-            styleGrid_->addWidget(card, index / 4, index % 4);
-            card->show();
-        }
+        QList<QAbstractButton*> cards;
+        for (int id : availableIds) cards.append(styleCards_->button(id));
+        styleList_->setCards(cards);
         compactStyleOffset_ = 0;
         styleWheelRemainder_ = 0;
         browsingCompactStyles_ = false;
@@ -1747,8 +1716,8 @@ void NotesWindow::updateCompactStyles()
 void NotesWindow::positionExpandedStyles()
 {
     const QPoint anchor = styleStrip_->mapTo(centralWidget(), QPoint(0, styleStrip_->height()));
-    const int rows = (visibleStyleIds_.size() + 3) / 4;
-    const int wantedHeight = qMin(360, qMax(1, rows) * 54 + qMax(0, rows - 1) * 4);
+    const int rows = (visibleStyleIds_.size() + StyleCardList::Columns - 1) / StyleCardList::Columns;
+    const int wantedHeight = qMin(360, qMax(1, rows) * 54 + qMax(0, rows - 1) * StyleCardList::Spacing);
     styleList_->setFixedHeight(qMin(wantedHeight, qMax(54, centralWidget()->height() - anchor.y() - 44)));
     expandedStyles_->adjustSize();
     const int x = qBound(0, anchor.x(), qMax(0, centralWidget()->width() - expandedStyles_->width()));
@@ -1824,6 +1793,7 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
                 setStyleListExpanded(false);
             }
         } else if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            if (styleList_->cancelDrag()) return true;
             setStyleListExpanded(false);
             moreStyles_->setFocus();
             return true;

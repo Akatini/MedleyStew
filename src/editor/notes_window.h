@@ -11,7 +11,6 @@ class QButtonGroup;
 class QAction;
 class QCloseEvent;
 class QFrame;
-class QGridLayout;
 class QLabel;
 class QMimeData;
 class LatexSourceEditor;
@@ -20,8 +19,8 @@ class PagedEditor;
 class PaperView;
 class QPushButton;
 class ReviewPane;
-class QScrollArea;
 class QToolButton;
+class StyleCardList;
 class WordNote;
 
 class NotesWindow final : public QMainWindow
@@ -84,9 +83,8 @@ private:
     QButtonGroup* styleCards_ = nullptr;
     QFrame* styleStrip_ = nullptr;
     QFrame* expandedStyles_ = nullptr;
-    QScrollArea* styleList_ = nullptr;
+    StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
-    QGridLayout* styleGrid_ = nullptr;
     QList<QPushButton*> compactStyleCards_;
     QList<int> visibleStyleIds_;
     QList<int> compactStyleOrder_;
