@@ -39,6 +39,7 @@ struct Paragraph {
     bool pageBreak = false;
     QString wordStyleId;
     int styleId = -1;
+    bool legacyImage = false;
 };
 
 struct StyleSettings {
@@ -92,7 +93,7 @@ std::optional<Style> fromWordStyle(QStringView id);
 QString wordListNumbering();
 QList<Run> runsOf(const QTextBlock& block);
 void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs,
-                    const QMap<int, StyleSettings>& styles = {});
+                    const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {});
 HeadingStyle headingStyle(const QTextDocument& document);
 PageLayout pageLayout();
 void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format);

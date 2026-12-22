@@ -17,6 +17,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QBuffer>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
@@ -39,6 +40,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
@@ -87,7 +89,7 @@ bool isFileHeldOpen(const QString& path)
 #endif
 }
 
-bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting)
+bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting, bool ownAlignment = true)
 {
     const auto translate = [](const char* text) { return QCoreApplication::translate("NotesWindow", text); };
     QDialog dialog(parent);
@@ -106,6 +108,10 @@ bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting)
     alignment->addItem(translate("居中"), int(Qt::AlignHCenter));
     alignment->addItem(translate("右对齐"), int(Qt::AlignRight));
     alignment->setCurrentIndex(alignment->findData(int(image.alignment)));
+    alignment->setEnabled(ownAlignment);
+    if (!ownAlignment) {
+        alignment->setToolTip(translate("图片随所在段落的样式对齐。"));
+    }
     form.addRow(translate("对齐"), alignment);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(translate(inserting ? "插入" : "确定"));
@@ -117,14 +123,16 @@ bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting)
         return false;
     }
     image.width = width->value();
-    image.alignment = Qt::Alignment(alignment->currentData().toInt());
+    if (ownAlignment) {
+        image.alignment = Qt::Alignment(alignment->currentData().toInt());
+    }
     return true;
 }
 
 }
 
 NotesWindow::NotesWindow(QWidget* parent)
-    : QMainWindow(parent), editor_(new PagedEditor)
+    : QMainWindow(parent), editor_(new PagedEditor(resources_))
 {
     resize(1120, 760);
     setMinimumSize(560, 420);
@@ -266,6 +274,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     insertTools->hide();
     connect(insertTab, &QPushButton::toggled, insertTools, &QWidget::setVisible);
     connect(picture, &QPushButton::clicked, this, &NotesWindow::insertImage);
+    connect(editor_, &PagedEditor::imagePasted, this, &NotesWindow::pasteImage);
     connect(imageSettings, &QPushButton::clicked, this, &NotesWindow::editImage);
 
     auto* layoutTools = new QWidget(frame);
@@ -785,7 +794,7 @@ void NotesWindow::openNote()
             return;
         }
         wordNote_ = std::move(word);
-        resources_.clear();
+        resources_ = wordNote_->imageResources();
         entry_ = QStringLiteral("main.tex");
         finishLoad(path, info.completeBaseName());
         if (wordNote_->hasUnmappedContent()) {
@@ -889,7 +898,7 @@ bool NotesWindow::saveNote(bool choosePath)
     QString path = path_;
     auto extension = QFileInfo(path).suffix().toLower();
     const bool hasResources = !resources_.isEmpty() || entry_ != QStringLiteral("main.tex");
-    const bool canSaveWord = wordNote_ && !hasResources;
+    const bool canSaveWord = wordNote_ && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && extension == QStringLiteral("tex"))
         || (canSaveWord && extension == QStringLiteral("docx"));
@@ -950,7 +959,7 @@ bool NotesWindow::saveNote(bool choosePath)
             return false;
         }
     } else {
-        const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error) : latexForOutput().toUtf8();
+        const QByteArray bytes = saveWord ? wordNote_->save(*editor_->document(), error, resources_) : latexForOutput().toUtf8();
         QSaveFile file(path);
         if ((saveWord && bytes.isEmpty()) || !file.open(QIODevice::WriteOnly)
             || file.write(bytes) != bytes.size() || !file.commit()) {
@@ -994,6 +1003,38 @@ void NotesWindow::insertImage()
             ? tr("单张图片最大为 32 MB。") : file.errorString());
         return;
     }
+    insertImageBytes(bytes, false);
+}
+
+void NotesWindow::pasteImage(const QMimeData* data)
+{
+    if (wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::information(this, tr("暂时无法插入图片"),
+            tr("该 Word 原稿含有尚未映射的内容，当前版本需以 DOCX 原格式保留原稿。"));
+        return;
+    }
+    auto bytes = data->data(QStringLiteral("image/png"));
+    if (bytes.isEmpty()) {
+        bytes = data->data(QStringLiteral("image/jpeg"));
+    }
+    if (bytes.isEmpty()) {
+        const auto image = qvariant_cast<QImage>(data->imageData());
+        QBuffer output(&bytes);
+        if (image.isNull() || qint64(image.width()) * image.height() > 40'000'000
+            || !output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
+            QMessageBox::warning(this, tr("无法粘贴图片"), tr("无法读取剪贴板上的图片，最多支持 4000 万像素。"));
+            return;
+        }
+    }
+    insertImageBytes(bytes, true);
+}
+
+void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
+{
+    if (bytes.size() > MedleyFile::MaxResourceSize) {
+        QMessageBox::warning(this, tr("无法读取图片"), tr("单张图片最大为 32 MB。"));
+        return;
+    }
     QByteArray extension;
     const auto preview = DocumentImage::decode(bytes, &extension);
     if (preview.isNull()) {
@@ -1027,7 +1068,7 @@ void NotesWindow::insertImage()
             return;
         }
     }
-    if (!editImageSettings(this, image, true)) {
+    if (!clipboard && !editImageSettings(this, image, true)) {
         return;
     }
     if (newResource) {
@@ -1036,13 +1077,18 @@ void NotesWindow::insertImage()
     }
 
     auto cursor = editor_->textCursor();
-    cursor.clearSelection();
+    cursor.beginEditBlock();
+    if (clipboard) {
+        cursor.removeSelectedText();
+    } else {
+        cursor.clearSelection();
+    }
     const auto followingFormat = cursor.blockFormat();
     const auto followingText = cursor.blockCharFormat();
     const bool atEnd = cursor.atBlockEnd();
+    const bool atStart = cursor.atBlockStart();
     auto& pageBreak = PageBreak::instance();
-    cursor.beginEditBlock();
-    if (!cursor.atBlockStart()) {
+    if (!atStart) {
         cursor.insertBlock(followingFormat, followingText);
         pageBreak.setBefore(cursor, false);
     }
@@ -1050,12 +1096,21 @@ void NotesWindow::insertImage()
     image.insert(cursor, preview);
     cursor.insertBlock(followingFormat, followingText);
     pageBreak.setBefore(cursor, false);
-    image.alignBlock(QTextCursor(editor_->document()->findBlock(imageStart)));
+    const auto imageBlock = QTextCursor(editor_->document()->findBlock(imageStart));
+    image.alignBlock(imageBlock);
+    WordNote::clearParagraphLink(imageBlock);
+    if (!atStart || atEnd) {
+        WordNote::clearParagraphLink(cursor);
+    }
     if (atEnd && !cursor.currentList()) {
         const auto body = NoteStyles::styleSettings(*editor_->document(), int(Style::Body));
         NoteStyles::applyStyle(cursor, body.base, {}, int(Style::Body));
     }
     cursor.endEditBlock();
+    if (clipboard) {
+        cursor.setPosition(imageStart);
+        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+    }
     editor_->setTextCursor(cursor);
     editor_->setFocus();
     editor_->ensureCursorVisible();
@@ -1065,7 +1120,17 @@ void NotesWindow::editImage()
 {
     auto cursor = editor_->textCursor();
     auto image = DocumentImage::standalone(cursor.block());
-    if (!image || !editImageSettings(this, *image, false)) {
+    if (!image) {
+        return;
+    }
+    const bool ownAlignment = cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout);
+    if (!image->extent.isEmpty()) {
+        const auto page = NoteStyles::pageLayout();
+        const qreal pageWidth = (page.width - 2 * page.margin) * DocumentImage::EmuPerPoint;
+        image->width = qBound(1, qRound(100.0 * image->extent.width() / pageWidth), 100);
+    }
+    const auto initial = *image;
+    if (!editImageSettings(this, *image, false, ownAlignment)) {
         return;
     }
     const auto preview = DocumentImage::decode(resources_.value(image->path));
@@ -1075,8 +1140,20 @@ void NotesWindow::editImage()
     cursor.movePosition(QTextCursor::StartOfBlock);
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.beginEditBlock();
-    image->insert(cursor, preview);
-    image->alignBlock(cursor);
+    if (!initial.extent.isEmpty()) {
+        if (image->width != initial.width) {
+            const auto page = NoteStyles::pageLayout();
+            const int width = qRound((page.width - 2 * page.margin) * DocumentImage::EmuPerPoint * image->width / 100);
+            image->extent = {width, qMax(1, qRound(initial.extent.height() * (qreal(width) / initial.extent.width())))};
+        }
+        image->width = 60;
+    }
+    cursor.setCharFormat(image->format(preview, cursor.blockFormat()));
+    if (ownAlignment) {
+        auto paragraph = cursor.blockFormat();
+        paragraph.setAlignment(image->alignment);
+        cursor.setBlockFormat(paragraph);
+    }
     cursor.endEditBlock();
     editor_->setTextCursor(cursor);
     editor_->setFocus();
@@ -1092,10 +1169,6 @@ void NotesWindow::exportWord(bool preserveOriginal)
         return;
     }
     if (!applySourceToPage()) {
-        return;
-    }
-    if (NoteStyles::hasImages(*editor_->document())) {
-        QMessageBox::warning(this, tr("无法导出 Word 文档"), tr("当前版本仅支持将带图片的文档保存为 .medley 或导出 PDF。"));
         return;
     }
     const auto suggested = QFileInfo(path_).dir().filePath(name_ + QStringLiteral("-Word.docx"));
@@ -1116,8 +1189,8 @@ void NotesWindow::exportWord(bool preserveOriginal)
         return;
     }
     QString error;
-    const auto bytes = preserveOriginal ? wordNote_->save(*editor_->document(), error)
-                                        : WordNote::exportWithTemplate(*editor_->document(), error);
+    const auto bytes = preserveOriginal ? wordNote_->save(*editor_->document(), error, resources_)
+                                        : WordNote::exportWithTemplate(*editor_->document(), error, resources_);
     QSaveFile file(path);
     if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         QMessageBox::warning(this, tr("无法导出 Word 文档"), bytes.isEmpty() ? error : file.errorString());

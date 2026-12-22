@@ -13,6 +13,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextList>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -324,16 +325,15 @@ void setParagraphTopMargin(QTextBlockFormat& format, qreal before, qreal leading
 void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
               int id = -1, const StyleSettings* settings = nullptr)
 {
-    if (const auto image = DocumentImage::standalone(block)) {
-        image->alignBlock(QTextCursor(block));
-        return;
-    }
     struct RunFormat { int position; int length; bool bold; bool italic; bool highlight; };
+    struct ImageFormat { int position; int length; QTextImageFormat format; };
     QList<RunFormat> runs;
+    QList<ImageFormat> images;
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         const auto f = fragment.charFormat();
         if (f.isImageFormat()) {
+            images.append({fragment.position(), fragment.length(), f.toImageFormat()});
             continue;
         }
         runs.append({fragment.position(), fragment.length(),
@@ -361,6 +361,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     charFormat.setProperty(InlineBold, false);
     charFormat.setProperty(InlineItalic, false);
     QTextBlockFormat format = block.blockFormat();
+    format.clearProperty(DocumentImage::LegacyLayout);
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setProperty(StyleId, id < 0 ? int(style) : id);
     format.setAlignment(settings ? settings->alignment : spec.alignment);
@@ -368,7 +369,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     const auto metrics = settings ? paragraphMetrics(*settings)
         : ParagraphMetrics{paragraphLineHeight(style, charFormat) * 0.75, style == Style::ListParagraph ? 18.0 : 0.0,
             0, style == Style::Body ? 22.0 : 0.0, qreal(spec.spaceBefore), qreal(spec.spaceAfter)};
-    const bool exact = settings && settings->paragraph.line.rule == LineRule::Exact;
+    const bool exact = images.isEmpty() && settings && settings->paragraph.line.rule == LineRule::Exact;
     const qreal leading = metrics.baseline * 4.0 / 3.0;
     setParagraphTopMargin(format, metrics.before, leading, charFormat);
     format.setBottomMargin(metrics.after * 4.0 / 3.0);
@@ -378,6 +379,22 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     format.setLineHeight(leading, exact ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight);
     cursor.setBlockFormat(format);
     cursor.setBlockCharFormat(charFormat);
+
+    for (const auto& [position, length, current] : images) {
+        const auto image = DocumentImage::fromFormat(current);
+        if (!image) {
+            continue;
+        }
+        const auto preview = cursor.document()->resource(QTextDocument::ImageResource, QUrl(current.name())).value<QImage>();
+        if (!preview.isNull()) {
+            const auto sized = image->format(preview, format);
+            if (sized != current) {
+                cursor.setPosition(position);
+                cursor.setPosition(position + length, QTextCursor::KeepAnchor);
+                cursor.setCharFormat(sized);
+            }
+        }
+    }
 
     for (const auto& run : runs) {
         auto runFormat = charFormat;
@@ -440,7 +457,11 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
         }
         const int id = paragraph.styleId < 0 ? int(paragraph.style) : paragraph.styleId;
         const auto settings = styles.constFind(id);
-        setStyle(cursor.block(), paragraph.style, heading, id, settings == styles.cend() ? nullptr : &settings.value());
+        if (paragraph.legacyImage) {
+            paragraph.runs.first().image->alignBlock(cursor);
+        } else {
+            setStyle(cursor.block(), paragraph.style, heading, id, settings == styles.cend() ? nullptr : &settings.value());
+        }
         if (!paragraph.wordStyleId.isEmpty()) {
             auto format = cursor.blockFormat();
             format.setProperty(WordStyle, paragraph.wordStyleId);
@@ -535,7 +556,7 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
             return false;
         }
         flush();
-        if (input.startsWith(u"\\MedleyPicture{")) {
+        if (input.startsWith(u"\\MedleyPicture{") || input.startsWith(u"\\MedleySizedPicture{")) {
             auto image = DocumentImage::readLatex(input, false);
             if (!image) {
                 return false;
@@ -591,13 +612,13 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
             continue;
         }
-        if (line.startsWith(u"\\MedleyImage{") && !inList) {
+        if ((line.startsWith(u"\\MedleyImage{") || line.startsWith(u"\\MedleySizedImage{")) && !inList) {
             auto image = DocumentImage::readLatex(line, true);
             if (!image || !line.isEmpty()) {
                 return std::nullopt;
             }
             paragraphs.append(Paragraph{Style::Body, {Run{{}, false, false, false, std::move(image)}},
-                std::exchange(pendingBreak, false)});
+                std::exchange(pendingBreak, false), {}, -1, true});
             continue;
         }
         if (line.startsWith(u"\\MedleyStyled{")) {
@@ -923,9 +944,10 @@ QList<Run> runsOf(const QTextBlock& block)
     return result;
 }
 
-void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs, const QMap<int, StyleSettings>& styles)
+void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs, const QMap<int, StyleSettings>& styles,
+                    const QMap<QString, QImage>& images)
 {
-    populate(document, paragraphs, {}, false, styles);
+    populate(document, paragraphs, {}, false, styles, images);
 }
 
 HeadingStyle headingStyle(const QTextDocument& document)
@@ -961,7 +983,7 @@ PageLayout pageLayout()
 
 void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
 {
-    if (DocumentImage::standalone(block)) {
+    if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout)) {
         format.setTopMargin(0);
         return;
     }
@@ -1090,9 +1112,16 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     QString result = latexPreamble();
     if (hasImages(document)) {
         result += DocumentImage::latexDefinitions();
+        for (auto block = document.begin(); block.isValid(); block = block.next()) {
+            const auto runs = runsOf(block);
+            if (std::ranges::any_of(runs, [](const Run& run) { return run.image && !run.image->extent.isEmpty(); })) {
+                result += DocumentImage::sizedLatexDefinitions();
+                break;
+            }
+        }
     }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        if (DocumentImage::standalone(block)) {
+        if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout) && DocumentImage::standalone(block)) {
             continue;
         }
         const auto style = styleOf(block);
@@ -1118,7 +1147,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     }
     bool inList = false;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        const auto image = DocumentImage::standalone(block);
+        const auto image = block.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? DocumentImage::standalone(block) : std::nullopt;
         const auto style = image ? Style::Body : styleOf(block);
         if (style != Style::Checklist && inList) {
             result += listBoundary(QLatin1StringView("\\end")) + u'\n';
@@ -1179,6 +1208,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     qsizetype preambleEnd = latexPreamble().size();
     if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::latexDefinitions())) {
         preambleEnd += DocumentImage::latexDefinitions().size();
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::sizedLatexDefinitions())) {
+        preambleEnd += DocumentImage::sizedLatexDefinitions().size();
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();

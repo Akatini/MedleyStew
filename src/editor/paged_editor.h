@@ -2,6 +2,8 @@
 
 #include "page_navigation.h"
 #include "view_zoom.h"
+#include "image_selection.h"
+#include "document/project_files.h"
 
 #include <QGraphicsView>
 #include <QTextEdit>
@@ -11,8 +13,10 @@ class DocumentBreak;
 
 class PagedEditor final : public QTextEdit
 {
+    Q_OBJECT
+
 public:
-    PagedEditor();
+    explicit PagedEditor(const ProjectFiles& imageResources);
 
     int paperWidth() const;
     int pageStride() const;
@@ -23,12 +27,17 @@ public:
     void setBreakMarkersVisible(bool visible);
     QString breakMarkerLabelAt(const QPointF& position, QRect& bounds) const;
 
+signals:
+    void imagePasted(const QMimeData* data);
+
 protected:
     bool viewportEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    bool canInsertFromMimeData(const QMimeData* source) const override;
     void insertFromMimeData(const QMimeData* source) override;
+    QMimeData* createMimeDataFromSelection() const override;
 
 private:
     struct BreakMarker {
@@ -49,6 +58,8 @@ private:
     PageMode pageMode_ = PageMode::Continuous;
     int page_ = 0;
     bool showBreakMarkers_ = false;
+    const ProjectFiles& imageResources_;
+    ImageSelection imageSelection_;
 };
 
 class PaperView final : public QGraphicsView

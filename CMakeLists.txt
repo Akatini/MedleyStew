@@ -6,8 +6,7 @@ find_package(libzip CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
 
-qt_add_executable(MedleyStew WIN32
-    src/app/main.cpp
+set(medley_document_sources
     src/document/document_break.cpp
     src/document/document_break.h
     src/document/document_image.cpp
@@ -25,8 +24,17 @@ qt_add_executable(MedleyStew WIN32
     src/formats/project_storage.h
     src/formats/word_note.cpp
     src/formats/word_note.h
+    src/formats/word_images.cpp
+    src/formats/word_images.h
+)
+
+qt_add_executable(MedleyStew WIN32
+    src/app/main.cpp
+    ${medley_document_sources}
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
+    src/editor/image_selection.cpp
+    src/editor/image_selection.h
     src/editor/notes_window.cpp
     src/editor/notes_window.h
     src/editor/page_navigation.h
@@ -67,6 +75,23 @@ target_link_libraries(MedleyStew PRIVATE Qt6::Widgets Qt6::PdfWidgets libzip::zi
 
 if(MSVC)
     target_compile_options(MedleyStew PRIVATE /utf-8)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp ${medley_document_sources})
+    target_compile_features(MedleyStewWordRoundTrip PRIVATE cxx_std_20)
+    target_include_directories(MedleyStewWordRoundTrip PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(MedleyStewWordRoundTrip PRIVATE Qt6::Widgets libzip::zip ZLIB::ZLIB)
+    if(MSVC)
+        target_compile_options(MedleyStewWordRoundTrip PRIVATE /utf-8)
+    endif()
+    qt_add_resources(MedleyStewWordRoundTrip word_round_trip_template
+        PREFIX "/" BASE assets/templates FILES assets/templates/sample.docx assets/templates/sample-style.sty)
+    qt_add_resources(MedleyStewWordRoundTrip word_round_trip_styles
+        PREFIX "/styles" BASE styles FILES styles/archive.json styles/ced-journal.json)
+    add_test(NAME WordImageRoundTrip COMMAND MedleyStewWordRoundTrip)
+    set_tests_properties(WordImageRoundTrip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 if(WIN32)

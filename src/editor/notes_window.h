@@ -13,6 +13,7 @@ class QCloseEvent;
 class QFrame;
 class QGridLayout;
 class QLabel;
+class QMimeData;
 class LatexSourceEditor;
 class MedleyFile;
 class PagedEditor;
@@ -46,6 +47,8 @@ private:
     void loadLatexDocument(MedleyFile note, const QString& path, const QString& name, bool preserveSource);
     bool saveNote(bool choosePath = false);
     void insertImage();
+    void pasteImage(const QMimeData* data);
+    void insertImageBytes(const QByteArray& bytes, bool clipboard);
     void editImage();
     void exportWord(bool preserveOriginal);
     void exportLatexProject(bool asZip);
@@ -70,6 +73,7 @@ private:
     void setStyleListExpanded(bool expanded);
     void updatePagePosition();
 
+    ProjectFiles resources_;
     PagedEditor* editor_;
     LatexSourceEditor* sourceEditor_ = nullptr;
     PaperView* paperView_ = nullptr;
@@ -100,7 +104,6 @@ private:
     QString loadedSource_;
     QString loadedEditorText_;
     bool sourceMode_ = false;
-    ProjectFiles resources_;
     QString entry_ = QStringLiteral("main.tex");
     std::unique_ptr<WordNote> wordNote_;
 };

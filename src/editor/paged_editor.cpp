@@ -1,6 +1,7 @@
 #include "paged_editor.h"
 
 #include "document/document_break.h"
+#include "document/document_image.h"
 #include "document/note_styles.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -93,7 +94,8 @@ protected:
 
 }
 
-PagedEditor::PagedEditor()
+PagedEditor::PagedEditor(const ProjectFiles& imageResources)
+    : imageResources_(imageResources), imageSelection_(*this)
 {
     const auto templatePage = NoteStyles::pageLayout();
     paperWidth_ = qRound(templatePage.width * PixelsPerPoint);
@@ -101,6 +103,8 @@ PagedEditor::PagedEditor()
     margin_ = templatePage.margin * PixelsPerPoint;
     firstBaseline_ = templatePage.firstBaseline * PixelsPerPoint;
     setFrameShape(QFrame::NoFrame);
+    viewport()->setMouseTracking(true);
+    connect(this, &QTextEdit::selectionChanged, viewport(), qOverload<>(&QWidget::update));
     // Reserve the scrollbar gutter so its appearance cannot reflow the paper.
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -281,6 +285,9 @@ bool PagedEditor::viewportEvent(QEvent* event)
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
         || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove) {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (!isReadOnly() && imageSelection_.mouseEvent(*mouse)) {
+            return true;
+        }
         if (mouse->button() == Qt::LeftButton || mouse->buttons().testFlag(Qt::LeftButton)) {
             const auto position = mousePositionOnPage(mouse->position());
             if (position != mouse->position()) {
@@ -354,6 +361,7 @@ void PagedEditor::paintEvent(QPaintEvent* event)
             painter.restore();
         }
     }
+    imageSelection_.paint(painter);
 }
 
 QList<PagedEditor::BreakMarker> PagedEditor::visibleBreakMarkers(int scrollOffset) const
@@ -402,6 +410,9 @@ QList<PagedEditor::BreakMarker> PagedEditor::visibleBreakMarkers(int scrollOffse
 
 void PagedEditor::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Escape && imageSelection_.cancel()) {
+        return;
+    }
     auto cursor = textCursor();
     const auto& pageBreak = PageBreak::instance();
     const bool beginsPage = pageBreak.isBefore(cursor.block());
@@ -442,8 +453,27 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     cursor.endEditBlock();
 }
 
+namespace {
+
+bool containsImage(const QMimeData* source)
+{
+    return source->hasImage() || source->hasFormat(QStringLiteral("image/png"))
+        || source->hasFormat(QStringLiteral("image/jpeg"));
+}
+
+}
+
+bool PagedEditor::canInsertFromMimeData(const QMimeData* source) const
+{
+    return containsImage(source) || QTextEdit::canInsertFromMimeData(source);
+}
+
 void PagedEditor::insertFromMimeData(const QMimeData* source)
 {
+    if (containsImage(source)) {
+        emit imagePasted(source);
+        return;
+    }
     if (!source->hasText()) {
         QTextEdit::insertFromMimeData(source);
         return;
@@ -460,6 +490,23 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
     }
     cursor.endEditBlock();
     setTextCursor(cursor);
+}
+
+QMimeData* PagedEditor::createMimeDataFromSelection() const
+{
+    const auto image = DocumentImage::fromFormat(DocumentImage::selectedFormat(textCursor()));
+    if (image) {
+        const auto bytes = imageResources_.value(image->path);
+        QByteArray extension;
+        const auto bitmap = DocumentImage::decode(bytes, &extension, false);
+        if (!bitmap.isNull()) {
+            auto* mime = new QMimeData;
+            mime->setImageData(bitmap);
+            mime->setData(extension == "jpg" ? QStringLiteral("image/jpeg") : QStringLiteral("image/png"), bytes);
+            return mime;
+        }
+    }
+    return QTextEdit::createMimeDataFromSelection();
 }
 
 PaperView::PaperView(PagedEditor* editor, QWidget* parent)
