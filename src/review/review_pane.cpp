@@ -3,6 +3,7 @@
 
 #include "document/note_styles.h"
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -579,7 +580,17 @@ bool ReviewPane::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
-    if (!shownPdf_ || (watched != pdfView_->viewport() && watched != pdfView_->verticalScrollBar())) {
+    const bool scrollsPage = watched == pdfView_->viewport() || watched == pdfView_->verticalScrollBar();
+    if (linked && !sourceEditing_ && scrollsPage && (wheel.pixelDelta().y() || wheel.angleDelta().y())) {
+        auto* viewport = editor_.viewport();
+        const auto position = viewport->rect().center();
+        QWheelEvent forwarded(position, viewport->mapToGlobal(position), wheel.pixelDelta(), wheel.angleDelta(),
+            wheel.buttons(), wheel.modifiers(), wheel.phase(), wheel.inverted(), wheel.source(), wheel.pointingDevice());
+        QCoreApplication::sendEvent(viewport, &forwarded);
+        syncPreviewPosition();
+        return true;
+    }
+    if (!shownPdf_ || !scrollsPage) {
         return QWidget::eventFilter(watched, event);
     }
 

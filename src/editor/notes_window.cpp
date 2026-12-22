@@ -502,7 +502,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* followEditor = new QCheckBox(tr("跟随编辑"), reviewTools);
     followEditor->setObjectName("reviewScrollSync");
     followEditor->setChecked(true);
-    followEditor->setToolTip(tr("滚动左侧编辑区时，右侧预览跟随到对应位置"));
+    followEditor->setToolTip(tr("并排预览时，滚动任一侧会同步到同一页面位置"));
     previewOptions->addWidget(followEditor);
 
     auto* divider = new QFrame(reviewTools);
