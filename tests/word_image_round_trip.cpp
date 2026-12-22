@@ -198,6 +198,29 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
         QStringLiteral("Independent picture alignment and paragraph style did not both survive the LaTeX round trip"));
 }
 
+void checkOrphanImageMarker(const QImage& pixels, const QByteArray& imageBytes)
+{
+    QTextDocument original;
+    NoteStyles::loadJournal(original, QStringLiteral("BeforeAfter"));
+    const DocumentImage image{QStringLiteral("images/marker.png")};
+    QTextCursor cursor(&original);
+    cursor.setPosition(6);
+    image.insert(cursor, pixels);
+    const auto source = NoteStyles::toLatex(original);
+    auto oldSource = source;
+    oldSource.replace(QStringLiteral("After"), QString(QChar::ObjectReplacementCharacter) + QStringLiteral("After"));
+
+    QTextDocument reopened;
+    QString upgraded;
+    const ProjectFiles resources{{image.path, imageBytes}};
+    require(NoteStyles::fromLatex(reopened, oldSource, false, &upgraded, resources)
+        && upgraded == source && NoteStyles::toLatex(reopened) == source,
+        QStringLiteral("Reopening should remove an orphan marker and keep the associated real image"));
+    const auto runs = NoteStyles::runsOf(reopened.firstBlock());
+    require(runs.size() == 3 && runs.at(1).image == image && runs.at(2).text == u"After",
+        QStringLiteral("Cleaning an orphan marker changed surrounding content"));
+}
+
 QSize resizeWrappedPicture(QTextEdit& editor)
 {
     ImageSelection selection(editor);
@@ -400,6 +423,7 @@ int main(int argc, char** argv)
     buffer.open(QIODevice::WriteOnly);
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
+    checkOrphanImageMarker(pixels, imageBytes);
     checkWrappedPicture(pixels, imageBytes);
     checkWrappedPictureDetail();
     for (int offset : {0, 158, 420}) checkPictureStyleCycles(pixels, offset);

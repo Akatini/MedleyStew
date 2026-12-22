@@ -465,7 +465,10 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
                 format.setProperty(Highlight, true);
                 format.setForeground(QColor("#245678"));
             }
-            cursor.insertText(run.text, format);
+            // An object marker in a text run has no corresponding drawing.
+            auto text = run.text;
+            text.remove(QChar::ObjectReplacementCharacter);
+            cursor.insertText(text, format);
         }
         const int id = paragraph.styleId < 0 ? int(paragraph.style) : paragraph.styleId;
         const auto settings = styles.constFind(id);
@@ -965,7 +968,10 @@ QList<Run> runsOf(const QTextBlock& block)
             }
             continue;
         }
-        result.append({fragment.text(),
+        auto text = fragment.text();
+        text.remove(QChar::ObjectReplacementCharacter);
+        if (text.isEmpty()) continue;
+        result.append({std::move(text),
             format.hasProperty(InlineBold) ? format.boolProperty(InlineBold) : format.fontWeight() >= QFont::Bold,
             format.hasProperty(InlineItalic) ? format.boolProperty(InlineItalic) : format.fontItalic(), format.boolProperty(Highlight)});
     }
@@ -1361,6 +1367,7 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);
         }
+        source.remove(QChar::ObjectReplacementCharacter);
         *upgradedSource = std::move(source);
     }
     return true;
