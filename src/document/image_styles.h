@@ -34,13 +34,15 @@ public:
     static QTextCursor applyLayout(QTextCursor image, const ImageStyle& style);
     static QTextCursor insert(QTextCursor cursor, DocumentImage image, const QImage& preview,
         const ImageStyle& layout, int styleId);
-    static ImageStyle defaultStyle(const QTextDocument& document, int id);
+    static QList<int> order(const QTextDocument& document);
+    static void setOrder(QTextDocument& document, const QList<int>& ids);
     static int importStyle(QTextDocument& document, ImageStyle style);
     static QByteArray encodeStyle(const ImageStyle& style);
     static std::optional<ImageStyle> decodeStyle(const QByteArray& data);
     static void clear(QTextCursor image);
     static void carryBinding(const QTextImageFormat& original, QTextImageFormat& updated);
     static void clearLayoutTransition(QTextImageFormat& image);
+    static void clearLayoutTransition(QTextCursor paragraph);
 
     static QJsonObject snapshot(const QTextDocument& document);
     static void restore(QTextDocument& document, const QJsonObject& data);

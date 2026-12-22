@@ -110,6 +110,85 @@ void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
         && origin->save(imported, error) == docx, QStringLiteral("Word lost the following paragraph style"));
 }
 
+void checkStyleOrderAndPictureContinuation(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& bytes)
+{
+    using namespace NoteStyles;
+    const QString imagePath = QStringLiteral("images/continuation.png");
+    const ProjectFiles resources{{imagePath, bytes}};
+    PagedEditor editor(resources);
+    auto& document = *editor.document();
+    const auto enter = [&] {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+        QApplication::sendEvent(&editor, &key);
+    };
+    const auto appendPicture = [&](int styleId) {
+        QTextCursor cursor(&document);
+        cursor.movePosition(QTextCursor::End);
+        if (!cursor.block().text().isEmpty()) cursor.insertBlock();
+        const auto style = ImageStyles::library(document).value(styleId);
+        editor.setTextCursor(ImageStyles::insert(cursor, DocumentImage{imagePath}, pixels, style, styleId));
+    };
+    loadJournal(document, QStringLiteral("Heading"));
+    auto heading = styleSettings(document, 112);
+    heading.nextStyleId = 113;
+    saveStyle(document, 112, heading);
+    applyStyle(QTextCursor(document.firstBlock()), heading.base, {}, 112);
+    document.clearUndoRedoStacks();
+    setStyleOrder(document, {111});
+    ImageStyles::setOrder(document, {ImageStyles::ParagraphPreset});
+    document.undo();
+    require(ImageStyles::order(document).first() == ImageStyles::InlinePreset,
+        QStringLiteral("Undo did not restore the picture order"));
+    document.undo();
+    require(defaultStyleId(document) == 0, QStringLiteral("Undo did not restore the paragraph order"));
+    document.redo();
+    document.redo();
+    appendPicture(ImageStyles::order(document).first());
+    QTextCursor blank(&document);
+    blank.movePosition(QTextCursor::End);
+    blank.insertBlock();
+    blank.insertText(QStringLiteral("  "));
+    appendPicture(ImageStyles::order(document).first());
+    enter();
+    require(styleIdOf(editor.textCursor().block()) == 113 && DocumentImage::standalone(editor.textCursor().block().previous()),
+        QStringLiteral("Following an independent picture should skip blank and image-only paragraphs and keep the picture"));
+    require(styleIdOf(document.firstBlock()) == 112, QStringLiteral("Changing the default restyled existing text"));
+
+    const auto source = toLatex(document);
+    MedleyFile project{source, resources};
+    project.imageStyles = ImageStyles::snapshot(document);
+    QString error;
+    const auto path = temporary.filePath(QStringLiteral("style-order.medley"));
+    require(project.save(path, error), error);
+    const auto saved = MedleyFile::open(readFile(path), error);
+    require(saved && fromLatex(document, saved->source, false, nullptr, saved->resources),
+        QStringLiteral("Could not reopen the document with reordered styles"));
+    ImageStyles::restore(document, saved->imageStyles);
+    require(defaultStyleId(document) == 111 && ImageStyles::order(document).first() == ImageStyles::ParagraphPreset
+        && toLatex(document) == source, QStringLiteral("Reopening lost the default styles"));
+
+    loadJournal(document);
+    require(defaultStyleId(document) == 0 && ImageStyles::order(document).first() == ImageStyles::InlinePreset,
+        QStringLiteral("The new document inherited another document's style order"));
+    setStyleOrder(document, {111});
+    appendPicture(ImageStyles::ParagraphPreset);
+    enter();
+    require(styleIdOf(editor.textCursor().block()) == 111 && DocumentImage::standalone(document.firstBlock()),
+        QStringLiteral("A leading picture should continue with the first paragraph style"));
+
+    loadJournal(document, QStringLiteral("BeforeAfter"));
+    QTextCursor middle(&document);
+    middle.setPosition(6);
+    editor.setTextCursor(ImageStyles::insert(middle, DocumentImage{imagePath}, pixels,
+        ImageStyles::library(document).value(ImageStyles::ParagraphPreset), ImageStyles::ParagraphPreset));
+    const auto separatedPicture = editor.textCursor().selectionStart();
+    enter();
+    editor.insertPlainText(QStringLiteral("New paragraph"));
+    ImageStyles::apply(DocumentImage::selectAt(&document, separatedPicture), ImageStyles::InlinePreset);
+    require(document.blockCount() == 3 && document.findBlockByNumber(1).text() == u"New paragraph",
+        QStringLiteral("Returning a picture inline merged the user-created continuation paragraph"));
+}
+
 void requirePictureLineSpacing(const QByteArray& docx)
 {
     QString error;
@@ -637,6 +716,7 @@ int main(int argc, char** argv)
     buffer.open(QIODevice::WriteOnly);
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
+    checkStyleOrderAndPictureContinuation(temporary, pixels, imageBytes);
     checkOrphanImageMarker(pixels, imageBytes);
     checkPictureClipboard(pixels);
     checkLegacyPicturePreset(pixels);

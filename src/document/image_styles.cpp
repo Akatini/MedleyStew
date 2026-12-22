@@ -4,6 +4,7 @@
 #include "document_image.h"
 #include "formats/word_note.h"
 #include "note_styles.h"
+#include "style_order.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -23,6 +24,7 @@ constexpr int StyleProperty = QTextFormat::UserProperty + 26;
 constexpr int OverridesProperty = QTextFormat::UserProperty + 27;
 constexpr int LayoutSplitProperty = QTextFormat::UserProperty + 30;
 constexpr int InlineOffsetProperty = QTextFormat::UserProperty + 31;
+constexpr int OrderProperty = QTextFormat::UserProperty + 34;
 constexpr int OverrideMask = ImageStyles::Alignment | ImageStyles::Spacing;
 
 ImageStyles::Library factoryStyles()
@@ -432,11 +434,22 @@ QTextCursor ImageStyles::insert(QTextCursor cursor, DocumentImage image, const Q
     return result;
 }
 
-ImageStyle ImageStyles::defaultStyle(const QTextDocument& document, int id)
+QList<int> ImageStyles::order(const QTextDocument& document)
 {
-    const auto fallback = factoryStyles().value(id);
-    const auto style = library(document).value(id);
-    return !style.name.isEmpty() && style.layout == fallback.layout ? style : fallback;
+    return StyleOrder::apply(document.rootFrame()->frameFormat().property(OrderProperty).value<QList<int>>(),
+        library(document).keys());
+}
+
+void ImageStyles::setOrder(QTextDocument& document, const QList<int>& ids)
+{
+    const auto natural = library(document).keys();
+    const auto ordered = StyleOrder::apply(ids, natural);
+    if (ordered == order(document)) return;
+    auto* root = document.rootFrame();
+    auto format = root->frameFormat();
+    if (ordered == natural) format.clearProperty(OrderProperty);
+    else format.setProperty(OrderProperty, QVariant::fromValue(ordered));
+    root->setFrameFormat(format);
 }
 
 int ImageStyles::importStyle(QTextDocument& document, ImageStyle style)
@@ -493,6 +506,14 @@ void ImageStyles::clearLayoutTransition(QTextImageFormat& image)
     image.clearProperty(InlineOffsetProperty);
 }
 
+void ImageStyles::clearLayoutTransition(QTextCursor paragraph)
+{
+    auto format = paragraph.blockFormat();
+    if (!format.hasProperty(LayoutSplitProperty)) return;
+    format.clearProperty(LayoutSplitProperty);
+    paragraph.setBlockFormat(format);
+}
+
 QJsonObject ImageStyles::snapshot(const QTextDocument& document)
 {
     const auto styles = library(document);
@@ -508,8 +529,12 @@ QJsonObject ImageStyles::snapshot(const QTextDocument& document)
             links.append(QJsonArray{image.path, ordinal, totals.value(image.path), id, image.format.intProperty(OverridesProperty)});
         }
     }
-    if (links.isEmpty() && styles == factoryStyles()) return {};
-    return {{QStringLiteral("styles"), encode(styles)}, {QStringLiteral("links"), links}};
+    const auto ordered = order(document);
+    const bool reordered = ordered != styles.keys();
+    if (links.isEmpty() && !reordered && styles == factoryStyles()) return {};
+    QJsonObject data{{QStringLiteral("styles"), encode(styles)}, {QStringLiteral("links"), links}};
+    if (reordered) data.insert(QStringLiteral("order"), StyleOrder::encode(ordered));
+    return data;
 }
 
 void ImageStyles::restore(QTextDocument& document, const QJsonObject& data)
@@ -521,6 +546,7 @@ void ImageStyles::restore(QTextDocument& document, const QJsonObject& data)
     QTextCursor transaction(&document);
     transaction.beginEditBlock();
     store(document, styles);
+    setOrder(document, StyleOrder::decode(data.value(QStringLiteral("order")).toArray()));
     QMap<QString, QList<Occurrence>> images;
     for (const auto& image : occurrences(document)) images[image.path].append(image);
     for (const auto& value : data.value(QStringLiteral("links")).toArray()) {

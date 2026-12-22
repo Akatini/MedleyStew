@@ -938,12 +938,12 @@ QString exportedFollowingStyleId(int id, const NoteStyles::StyleSettings& settin
     return styles.contains(next) ? exportedStyleId(next, replaceNormal) : NoteStyles::wordStyle(Style(next));
 }
 
-QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool journal, bool replaceNormal)
+QString exportedStyles(const QTextDocument& document, const QMap<int, NoteStyles::StyleSettings>& styles, bool journal, bool replaceNormal)
 {
     QString result;
     QXmlStreamWriter xml(&result);
     int priority = 0;
-    for (const int id : NoteStyles::styleOrder(styles)) {
+    for (const int id : NoteStyles::styleOrder(document, styles)) {
         const auto& s = styles[id];
         const auto& p = s.paragraph;
         const auto twips = [](qreal points) { return QString::number(qRound(points * 20)); };
@@ -1591,7 +1591,7 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         error = message("无法读取内置 Word 样式表。");
         return {};
     }
-    styles.insert(styleEnd, exportedStyles(documentStyles, journal, replaceNormal).toUtf8());
+    styles.insert(styleEnd, exportedStyles(document, documentStyles, journal, replaceNormal).toUtf8());
     const bool hasPictureWrapLine = body.contains(u"<w:rStyle w:val=\"MedleyPictureWrapLine\"");
     if (hasPictureWrapLine) {
         styles.insert(styles.lastIndexOf("</w:styles>"),

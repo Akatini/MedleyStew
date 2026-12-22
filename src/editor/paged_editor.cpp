@@ -3,7 +3,9 @@
 
 #include "document/document_break.h"
 #include "document/document_image.h"
+#include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "formats/word_note.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
@@ -464,14 +466,27 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     const auto block = cursor.block();
     const bool enter = event->matches(QKeySequence::InsertParagraphSeparator);
     int nextStyleId = -1;
+    bool continueAfterPicture = false;
     if (enter) {
-        const int currentStyleId = NoteStyles::styleIdOf(block);
-        const auto styles = NoteStyles::documentStyles(*document());
-        const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
-            : NoteStyles::styleSettings(*document(), currentStyleId);
-        const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles);
-        if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle) {
-            nextStyleId = following;
+        const auto picture = DocumentImage::standalone(block);
+        const bool independent = picture && (picture->independent || block.blockFormat().boolProperty(DocumentImage::LegacyLayout));
+        continueAfterPicture = independent && (cursor.hasSelection()
+            ? !DocumentImage::selectedFormat(cursor).name().isEmpty() : cursor.atBlockEnd());
+        if (continueAfterPicture) {
+            nextStyleId = NoteStyles::styleAfterPicture(block);
+            if (cursor.hasSelection()) {
+                cursor.movePosition(QTextCursor::EndOfBlock);
+                setTextCursor(cursor);
+            }
+        } else {
+            const int currentStyleId = NoteStyles::styleIdOf(block);
+            const auto styles = NoteStyles::documentStyles(*document());
+            const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
+                : NoteStyles::styleSettings(*document(), currentStyleId);
+            const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles);
+            if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle) {
+                nextStyleId = following;
+            }
         }
     }
     const bool changesText = enter || !event->text().isEmpty() || event->matches(QKeySequence::Cut)
@@ -499,6 +514,10 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     const bool newParagraph = enter && next.position() == insertion + 1 && next.atBlockStart();
     if (newParagraph) {
         pageBreak.setBefore(next, false);
+        if (continueAfterPicture) {
+            WordNote::clearParagraphLink(next);
+            ImageStyles::clearLayoutTransition(next);
+        }
         if (nextStyleId >= 0) {
             const auto nextSettings = NoteStyles::styleSettings(*document(), nextStyleId);
             NoteStyles::applyStyle(next, nextSettings.base, {}, nextStyleId);
@@ -549,12 +568,18 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
     auto cursor = textCursor();
     const auto first = document()->findBlock(cursor.selectionStart());
     cursor.beginEditBlock();
-    // A plain-text fragment can reset the inherited paragraph format after the first line.
     cursor.insertText(text);
     const auto last = cursor.block();
-    for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
-        PageBreak::instance().setBefore(QTextCursor(block), false);
-        NoteStyles::updatePictureParagraph(block);
+    if (first != last) {
+        const int defaultId = NoteStyles::defaultStyleId(*document());
+        const auto style = NoteStyles::styleSettings(*document(), defaultId);
+        for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
+            auto paragraph = QTextCursor(block);
+            PageBreak::instance().setBefore(paragraph, false);
+            WordNote::clearParagraphLink(paragraph);
+            ImageStyles::clearLayoutTransition(paragraph);
+            NoteStyles::applyStyle(paragraph, style.base, {}, defaultId);
+        }
     }
     NoteStyles::updatePictureParagraph(first);
     cursor.endEditBlock();

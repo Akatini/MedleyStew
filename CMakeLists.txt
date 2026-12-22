@@ -18,6 +18,7 @@ set(medley_document_sources
     src/document/paragraph_layout.cpp
     src/document/paragraph_layout.h
     src/document/project_files.h
+    src/document/style_order.h
     src/formats/latex_project.cpp
     src/formats/latex_project.h
     src/formats/medley_file.cpp

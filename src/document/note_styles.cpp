@@ -1,6 +1,7 @@
 #include "note_styles.h"
 #include "document_break.h"
 #include "image_styles.h"
+#include "style_order.h"
 
 #include <QColor>
 #include <QFile>
@@ -33,8 +34,10 @@ constexpr int StyleLibrary = QTextFormat::UserProperty + 6;
 constexpr int InlineBold = QTextFormat::UserProperty + 7;
 constexpr int InlineItalic = QTextFormat::UserProperty + 8;
 constexpr int PictureAlignment = QTextFormat::UserProperty + 9;
+constexpr int StyleOrderProperty = QTextFormat::UserProperty + 10;
 constexpr int CustomStyleStart = 100;
 const auto StyleMarker = QStringLiteral("% MedleyStew styles ");
+const auto StyleOrderMarker = QStringLiteral("% MedleyStew paragraph style order ");
 
 struct Definition {
     Style style;
@@ -446,7 +449,8 @@ void setHeadingOptions(QTextDocument& document, const HeadingStyle& style)
 }
 
 void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const HeadingStyle& heading,
-              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {})
+              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {},
+              const QList<int>& order = {})
 {
     if (!keepHistory) {
         document.clear();
@@ -459,6 +463,7 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
     cursor.setBlockFormat(QTextBlockFormat{});
     setHeadingOptions(document, heading);
     setStyleLibrary(document, styles);
+    setStyleOrder(document, order);
     for (qsizetype i = 0; i < paragraphs.size(); ++i) {
         const auto& paragraph = paragraphs.at(i);
         if (i > 0) {
@@ -499,8 +504,10 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
         }
     }
     if (paragraphs.isEmpty()) {
-        const auto body = styles.constFind(int(Style::Body));
-        setStyle(cursor.block(), Style::Body, heading, int(Style::Body), body == styles.cend() ? nullptr : &body.value());
+        const int id = defaultStyleId(document);
+        const auto style = styles.constFind(id);
+        setStyle(cursor.block(), style == styles.cend() ? Style(id) : style->base, heading, id,
+            style == styles.cend() ? nullptr : &style.value());
     }
     cursor.endEditBlock();
     if (!keepHistory) {
@@ -803,6 +810,42 @@ QList<int> styleOrder(const QMap<int, StyleSettings>& styles)
     return order + remaining;
 }
 
+QList<int> styleOrder(const QTextDocument& document, const QMap<int, StyleSettings>& styles)
+{
+    return StyleOrder::apply(preferredStyleOrder(document), styleOrder(styles));
+}
+
+QList<int> preferredStyleOrder(const QTextDocument& document)
+{
+    return document.rootFrame()->frameFormat().property(StyleOrderProperty).value<QList<int>>();
+}
+
+void setStyleOrder(QTextDocument& document, const QList<int>& ids)
+{
+    auto* root = document.rootFrame();
+    auto format = root->frameFormat();
+    if (format.property(StyleOrderProperty).value<QList<int>>() == ids) return;
+    if (ids.isEmpty()) format.clearProperty(StyleOrderProperty);
+    else format.setProperty(StyleOrderProperty, QVariant::fromValue(ids));
+    root->setFrameFormat(format);
+}
+
+bool hasCustomStyleOrder(const QTextDocument& document)
+{
+    return document.rootFrame()->frameFormat().hasProperty(StyleOrderProperty);
+}
+
+int defaultStyleId(const QTextDocument& document)
+{
+    const auto preferred = preferredStyleOrder(document);
+    if (preferred.isEmpty()) return int(Style::Body);
+    const auto styles = documentStyles(document);
+    for (int id : preferred) {
+        if ((id >= 0 && id < int(definitions.size())) || styles.contains(id)) return id;
+    }
+    return int(Style::Body);
+}
+
 QString styleDisplayName(int id, const StyleSettings& setting, bool journal)
 {
     if (journal && id == int(Style::Body) && setting.name == u"期刊正文") {
@@ -862,6 +905,21 @@ int followingStyleId(int id, const StyleSettings& settings, const QMap<int, Styl
     if (next >= 0 && (next < int(definitions.size()) || styles.contains(next))) return next;
     const bool returnToBody = settings.base != Style::Checklist && (settings.base != Style::Body || settings.outlineLevel > 0);
     return returnToBody ? int(Style::Body) : id;
+}
+
+int styleAfterPicture(const QTextBlock& picture)
+{
+    const auto& document = *picture.document();
+    for (auto block = picture.previous(); block.isValid(); block = block.previous()) {
+        const auto text = block.text();
+        if (std::ranges::any_of(text, [](QChar character) {
+                return character != QChar::ObjectReplacementCharacter && !character.isSpace();
+            })) {
+            const int id = styleIdOf(block);
+            return followingStyleId(id, styleSettings(document, id), documentStyles(document));
+        }
+    }
+    return defaultStyleId(document);
 }
 
 QTextCharFormat characterFormat(const StyleSettings& settings)
@@ -1242,6 +1300,10 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             break;
         }
     }
+    const auto order = preferredStyleOrder(document);
+    if (!order.isEmpty()) {
+        result += StyleOrderMarker + QString::fromLatin1(QJsonDocument(StyleOrder::encode(order)).toJson(QJsonDocument::Compact)) + u'\n';
+    }
     if (!styles.isEmpty()) {
         result += StyleMarker + QString::fromLatin1(encodeStyles(styles).toBase64()) + u'\n' + stylesPreamble(styles);
     }
@@ -1343,6 +1405,17 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();
     }
+    QList<int> order;
+    if (QStringView(source).sliced(preambleEnd).startsWith(StyleOrderMarker)) {
+        const auto start = preambleEnd + StyleOrderMarker.size();
+        const auto end = source.indexOf(u'\n', start);
+        if (end < start || end - start > 4096) return false;
+        const auto data = QJsonDocument::fromJson(source.mid(start, end - start).toLatin1());
+        if (!data.isArray()) return false;
+        order = StyleOrder::decode(data.array());
+        if (order.isEmpty()) return false;
+        preambleEnd = end + 1;
+    }
     QMap<int, StyleSettings> styles;
     qsizetype legacyStart = -1;
     qsizetype legacyLength = 0;
@@ -1400,7 +1473,7 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
             }
         }
     }
-    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images);
+    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images, order);
     if (upgradedSource) {
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);
