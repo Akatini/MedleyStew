@@ -1198,7 +1198,7 @@ void NotesWindow::editImage()
     if (!image) {
         return;
     }
-    const bool ownAlignment = cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout);
+    const bool ownAlignment = image->independent || cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout);
     if (!image->extent.isEmpty()) {
         const auto page = NoteStyles::pageLayout();
         const qreal pageWidth = (page.width - 2 * page.margin) * DocumentImage::EmuPerPoint;
@@ -1503,11 +1503,15 @@ void NotesWindow::editImageStyle(int id)
     auto image = DocumentImage::currentSelection(editor_->textCursor());
     const auto initial = id > 0 ? styles.value(id) : ImageStyles::current(image);
     if (const auto updated = editPictureStyle(this, initial, styles, id)) {
+        if (id <= 0 && !image.isNull() && !ImageStyles::canApply(image, *updated)) {
+            QMessageBox::information(this, tr("图片样式"), tr("四周型需要普通正文段落，每个段落可放一张环绕图片。"));
+            return;
+        }
         QTextCursor transaction(&document);
         transaction.beginEditBlock();
         const int saved = ImageStyles::save(document, id, *updated);
         if (!saved) {
-            QMessageBox::information(this, tr("图片样式"), tr("图片样式已达到数量上限。"));
+            QMessageBox::information(this, tr("图片样式"), tr("样式库已满，或有图片所在段落无法应用该布局。"));
         } else if (id <= 0 && !image.isNull()) {
             editor_->setTextCursor(ImageStyles::apply(image, saved));
         }
@@ -1678,6 +1682,7 @@ void NotesWindow::updateStyleGallery()
     }
     auto block = editor_->document()->findBlock(cursor.selectionStart());
     const int selected = selectedGalleryStyle();
+    const auto selectedPicture = pictureStyleCategory_ ? DocumentImage::currentSelection(cursor) : QTextCursor{};
     bool mixed = false;
     if (!pictureStyleCategory_ && cursor.hasSelection()) {
         for (block = block.next(); block.isValid() && block.position() < cursor.selectionEnd(); block = block.next()) {
@@ -1729,10 +1734,12 @@ void NotesWindow::updateStyleGallery()
         QString name;
         if (pictureStyleCategory_) {
             const auto& style = pictureStyles[id];
+            card->setEnabled(!selectedPicture.isNull() && ImageStyles::canApply(selectedPicture, style));
             name = style.name;
             sample->setPixmap(pictureStyleSample(style));
             sample->setStyleSheet({});
         } else {
+            card->setEnabled(true);
             const auto& style = styles[id];
             name = NoteStyles::styleDisplayName(id, style, journal);
             auto font = NoteStyles::characterFormat(style).font();
@@ -1793,6 +1800,7 @@ void NotesWindow::updateCompactStyles()
         auto* quickSample = card->findChild<QLabel*>("styleSample");
         card->setProperty("styleId", id);
         card->setAccessibleName(original->accessibleName());
+        card->setEnabled(original->isEnabled());
         card->setChecked(original->isChecked());
         auto font = originalSample->font();
         font.setPointSizeF(qMin(font.pointSizeF(), 14.0));

@@ -166,7 +166,8 @@ bool WordImageWriter::write(QXmlStreamWriter& xml, const DocumentImage& image)
     xml.writeStartElement(image.wrapped ? QStringLiteral("wp:anchor") : QStringLiteral("wp:inline"));
     xml.writeNamespace(QString(DrawingNs), QStringLiteral("wp"));
     const auto gap = QString::number(image.spacing * DocumentImage::EmuPerPoint);
-    if (image.spacing > 0) {
+    const bool horizontalGap = !image.independent && image.spacing > 0;
+    if (horizontalGap) {
         xml.writeAttribute(QStringLiteral("distL"), gap);
         xml.writeAttribute(QStringLiteral("distR"), gap);
     }
@@ -197,7 +198,7 @@ bool WordImageWriter::write(QXmlStreamWriter& xml, const DocumentImage& image)
     if (image.wrapped) {
         xml.writeEmptyElement(QStringLiteral("wp:wrapSquare"));
         xml.writeAttribute(QStringLiteral("wrapText"), QStringLiteral("bothSides"));
-    } else if (image.spacing > 0) {
+    } else if (horizontalGap) {
         xml.writeEmptyElement(QStringLiteral("wp:effectExtent"));
         xml.writeAttribute(QStringLiteral("l"), gap);
         xml.writeAttribute(QStringLiteral("t"), QStringLiteral("0"));

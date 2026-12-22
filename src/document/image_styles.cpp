@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
@@ -33,6 +34,7 @@ bool valid(const ImageStyle& style)
     return !style.name.trimmed().isEmpty() && style.name.size() <= 48
         && (style.layout == ImageStyle::Inline || style.layout == ImageStyle::Paragraph || style.layout == ImageStyle::Wrap)
         && style.width >= 1 && style.width <= 100 && style.spacing >= 0 && style.spacing <= 36
+        && (style.layout != ImageStyle::Wrap || style.width <= 80)
         && (style.alignment == Qt::AlignLeft || style.alignment == Qt::AlignRight
             || (style.layout != ImageStyle::Wrap && style.alignment == Qt::AlignHCenter));
 }
@@ -81,6 +83,17 @@ struct Occurrence {
     QString path;
     QTextImageFormat format;
 };
+
+QTextBlock wrapAnchor(QTextCursor cursor)
+{
+    for (auto block = cursor.block(); block.isValid(); block = block.next()) {
+        if (block.textList()) return {};
+        auto text = block.text();
+        text.remove(QChar::ObjectReplacementCharacter);
+        if (!text.trimmed().isEmpty()) return block;
+    }
+    return {};
+}
 
 QList<Occurrence> occurrences(const QTextDocument& document)
 {
@@ -131,14 +144,18 @@ QTextCursor setLayout(QTextCursor image, const DocumentImage& settings, ImageSty
     }
     auto pictureBlock = QTextCursor(document->findBlock(position));
     if (hasLeadingText || hasFollowingText) WordNote::clearParagraphLink(pictureBlock);
-    if (!own || hasLeadingText || hasFollowingText) {
-        settings.alignBlock(pictureBlock);
-    } else {
-        auto layoutFormat = pictureBlock.blockFormat();
-        layoutFormat.setAlignment(settings.alignment);
-        pictureBlock.setBlockFormat(layoutFormat);
+    if (own) {
+        const auto pictureParagraph = pictureBlock.block();
+        NoteStyles::applyStyle(pictureBlock, NoteStyles::styleOf(pictureParagraph),
+            NoteStyles::wordStyleOf(pictureParagraph), NoteStyles::styleIdOf(pictureParagraph));
     }
-    if (hasLeadingText) NoteStyles::updateImageLineHeight(document->findBlock(position).previous());
+    auto layoutFormat = pictureBlock.blockFormat();
+    layoutFormat.setAlignment(settings.alignment);
+    layoutFormat.setTextIndent(0);
+    pictureBlock.setBlockFormat(layoutFormat);
+    const auto pictureParagraph = document->findBlock(position);
+    if (hasLeadingText) NoteStyles::updateImageLineHeight(pictureParagraph.previous());
+    if (hasFollowingText) NoteStyles::updateImageLineHeight(pictureParagraph.next());
     return DocumentImage::selectAt(document, position);
 }
 
@@ -163,6 +180,9 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
     }
     if (!(overrides & ImageStyles::Alignment)) image->alignment = style.alignment;
     if (!(overrides & ImageStyles::Spacing)) image->spacing = style.spacing;
+    const bool wasIndependent = image->independent;
+    const bool wasWrapped = image->wrapped;
+    image->independent = style.layout == ImageStyle::Paragraph;
     image->wrapped = style.layout == ImageStyle::Wrap;
     if (image->wrapped) {
         if (image->alignment != Qt::AlignLeft && image->alignment != Qt::AlignRight) image->alignment = style.alignment;
@@ -172,18 +192,27 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
 
     QTextCursor edit(selection.document());
     edit.beginEditBlock();
+    const auto source = selection.block();
+    const auto destination = image->wrapped && !wasWrapped ? wrapAnchor(selection) : QTextBlock{};
     selection = setLayout(selection, *image, style.layout);
     auto format = image->format(preview, selection.blockFormat(), selection.document());
     format.setProperty(StyleProperty, id);
     format.setProperty(OverridesProperty, overrides);
-    const int anchor = selection.block().position();
-    if (image->wrapped && selection.selectionStart() != anchor) {
+    if (image->wrapped && !wasWrapped && destination.isValid() && selection.selectionStart() != destination.position()) {
         selection.removeSelectedText();
+        const int anchor = destination.position();
         selection.setPosition(anchor);
         DocumentImage::insertFormat(selection, format);
         selection = DocumentImage::selectAt(selection.document(), anchor);
     } else {
         DocumentImage::replace(selection, format);
+    }
+    if (image->wrapped && source.isValid() && source != selection.block()) {
+        NoteStyles::updateImageLineHeight(source);
+    }
+    if (wasIndependent || image->independent) {
+        const auto block = selection.block();
+        NoteStyles::applyStyle(QTextCursor(block), NoteStyles::styleOf(block), NoteStyles::wordStyleOf(block), NoteStyles::styleIdOf(block));
     }
     NoteStyles::updateImageLineHeight(selection.block());
     edit.endEditBlock();
@@ -209,7 +238,7 @@ ImageStyle ImageStyles::current(const QTextCursor& cursor)
             result.width = qBound(1, qRound(100.0 * image->extent.width() / available), 100);
         }
         result.layout = image->wrapped ? ImageStyle::Wrap
-            : cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? ImageStyle::Paragraph : ImageStyle::Inline;
+            : image->independent || cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? ImageStyle::Paragraph : ImageStyle::Inline;
         result.alignment = image->alignment;
         result.spacing = image->spacing;
     }
@@ -219,6 +248,23 @@ ImageStyle ImageStyles::current(const QTextCursor& cursor)
 int ImageStyles::styleId(const QTextCursor& image)
 {
     return DocumentImage::selectedFormat(image).intProperty(StyleProperty);
+}
+
+bool ImageStyles::canApply(const QTextCursor& cursor, const ImageStyle& style)
+{
+    if (cursor.isNull()) return false;
+    if (style.layout != ImageStyle::Wrap) return true;
+    const auto block = cursor.block();
+    const auto image = DocumentImage::fromFormat(DocumentImage::selectedFormat(cursor));
+    if (!image) return false;
+    if (block.textList()) return false;
+    if (image->wrapped) return true;
+    const auto anchor = wrapAnchor(cursor);
+    if (!anchor.isValid()) return false;
+    for (const auto& run : NoteStyles::runsOf(anchor)) {
+        if (run.image && run.image->wrapped) return false;
+    }
+    return true;
 }
 
 int ImageStyles::save(QTextDocument& document, int id, const ImageStyle& style)
@@ -238,6 +284,18 @@ int ImageStyles::save(QTextDocument& document, int id, const ImageStyle& style)
         return id;
     }
     const auto images = occurrences(document);
+    QSet<int> wrapAnchors;
+    for (const auto& occurrence : images) {
+        if (occurrence.format.intProperty(StyleProperty) != id) continue;
+        const auto selection = DocumentImage::selectAt(&document, occurrence.position);
+        if (!canApply(selection, style)) return 0;
+        if (style.layout == ImageStyle::Wrap) {
+            const auto current = DocumentImage::fromFormat(occurrence.format);
+            const int anchor = current->wrapped ? selection.block().position() : wrapAnchor(selection).position();
+            if (wrapAnchors.contains(anchor)) return 0;
+            wrapAnchors.insert(anchor);
+        }
+    }
     const auto previous = styles.value(id);
     QTextCursor transaction(&document);
     transaction.beginEditBlock();
@@ -260,7 +318,7 @@ QTextCursor ImageStyles::apply(QTextCursor image, int id)
     if (image.isNull()) return image;
     const auto styles = library(*image.document());
     const auto style = styles.constFind(id);
-    return style == styles.cend() ? image : applyStyle(image, id, style.value(), 0);
+    return style == styles.cend() || !canApply(image, style.value()) ? image : applyStyle(image, id, style.value(), 0);
 }
 
 void ImageStyles::clear(QTextCursor image)
@@ -322,8 +380,16 @@ void ImageStyles::restore(QTextDocument& document, const QJsonObject& data)
         const auto& image = group->at(ordinal);
         auto format = image.format;
         format.setProperty(StyleProperty, id);
-        format.setProperty(OverridesProperty, link.at(4).toInt() & OverrideMask);
-        DocumentImage::selectAt(&document, image.position).setCharFormat(format);
+        int overrides = link.at(4).toInt() & OverrideMask;
+        auto selection = DocumentImage::selectAt(&document, image.position);
+        const auto actual = current(selection);
+        const auto& preset = styles[id];
+        if (actual.layout != preset.layout) continue;
+        if (actual.width != preset.width) overrides |= Width;
+        if (actual.alignment != preset.alignment) overrides |= Alignment;
+        if (actual.spacing != preset.spacing) overrides |= Spacing;
+        format.setProperty(OverridesProperty, overrides);
+        selection.setCharFormat(format);
     }
     transaction.endEditBlock();
 }

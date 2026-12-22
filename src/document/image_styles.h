@@ -25,6 +25,7 @@ public:
     static Library library(const QTextDocument& document);
     static ImageStyle current(const QTextCursor& image);
     static int styleId(const QTextCursor& image);
+    static bool canApply(const QTextCursor& image, const ImageStyle& style);
     static int save(QTextDocument& document, int id, const ImageStyle& style);
     static QTextCursor apply(QTextCursor image, int id);
     static void clear(QTextCursor image);

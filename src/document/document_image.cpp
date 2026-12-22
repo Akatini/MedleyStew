@@ -20,6 +20,7 @@ constexpr int Alignment = QTextFormat::UserProperty + 21;
 constexpr int Extent = QTextFormat::UserProperty + 22;
 constexpr int Spacing = QTextFormat::UserProperty + 24;
 constexpr int Wrapped = QTextFormat::UserProperty + 28;
+constexpr int Independent = QTextFormat::UserProperty + 29;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
 
@@ -60,7 +61,7 @@ std::optional<DocumentImage> DocumentImage::fromFormat(const QTextCharFormat& fo
     }
     return DocumentImage{name.mid(ImageScheme.size()), format.intProperty(Width),
         Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize(), format.intProperty(Spacing),
-        format.boolProperty(Wrapped)};
+        format.boolProperty(Wrapped), format.boolProperty(Independent)};
 }
 
 std::optional<DocumentImage> DocumentImage::standalone(const QTextBlock& block)
@@ -148,7 +149,7 @@ QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockForm
 {
     const auto size = QSizeF(wordExtent(image)) / EmuPerPixel;
     const auto limit = displayLimit(paragraph);
-    const auto gap = qBound(0.0, spacing * 4.0 / 3.0, (limit.width() - 1) / 2);
+    const auto gap = independent ? 0.0 : qBound(0.0, spacing * 4.0 / 3.0, (limit.width() - 1) / 2);
     const qreal scale = qMin(1.0, qMin((limit.width() - 2 * gap) / size.width(), limit.height() / size.height()));
     auto name = ImageScheme + path;
     const QSizeF display = size * scale;
@@ -176,6 +177,9 @@ QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockForm
     }
     if (wrapped) {
         format.setProperty(Wrapped, true);
+    }
+    if (independent) {
+        format.setProperty(Independent, true);
     }
     if (!extent.isEmpty()) {
         format.setProperty(Extent, extent);
@@ -230,6 +234,13 @@ QString DocumentImage::latex(bool standalone) const
         return QStringLiteral("\\MedleyWrap{%1}{%2}{%3}{%4}{%5}")
             .arg(alignment == Qt::AlignLeft ? u'l' : u'r').arg(spacing).arg(extent.width()).arg(extent.height()).arg(path);
     }
+    const QChar align = alignment == Qt::AlignLeft ? u'l' : alignment == Qt::AlignRight ? u'r' : u'c';
+    if (independent && !standalone) {
+        auto plain = *this;
+        plain.independent = false;
+        plain.spacing = 0;
+        return QStringLiteral("\\MedleyAlignedPicture{%1}{%2}{%3}").arg(align).arg(spacing).arg(plain.latex(false));
+    }
     if (spacing > 0) {
         auto plain = *this;
         plain.spacing = 0;
@@ -237,7 +248,6 @@ QString DocumentImage::latex(bool standalone) const
             .arg(standalone ? QStringLiteral("MedleyImageSpacing") : QStringLiteral("MedleyPictureSpacing"))
             .arg(spacing).arg(plain.latex(standalone));
     }
-    const QChar align = alignment == Qt::AlignLeft ? u'l' : alignment == Qt::AlignRight ? u'r' : u'c';
     if (!extent.isEmpty()) {
         return QStringLiteral("\\%1{%2}{%3}{%4}{%5}")
             .arg(standalone ? QStringLiteral("MedleySizedImage") : QStringLiteral("MedleySizedPicture"))
@@ -252,7 +262,8 @@ std::optional<DocumentImage> DocumentImage::readWrappedLatex(QStringView input)
 {
     static const QRegularExpression pattern(QStringLiteral(
         R"(\A\\MedleyWrap\{([lr])\}\{([0-9]{1,2})\}\{([1-9][0-9]{0,9})\}\{([1-9][0-9]{0,9})\}\{([^{}]+)\}\z)"));
-    const auto match = pattern.match(input.left(ProjectStorage::MaxPathLength + 60).toString());
+    if (input.size() > ProjectStorage::MaxPathLength + 60) return {};
+    const auto match = pattern.match(input.toString());
     const auto path = match.captured(5);
     const int spacing = match.captured(2).toInt();
     const QSize size(match.captured(3).toInt(), match.captured(4).toInt());
@@ -266,8 +277,27 @@ std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool s
 {
     const auto prefix = standalone ? QStringView(u"\\MedleyImageSpacing{") : QStringView(u"\\MedleyPictureSpacing{");
     QStringView picture = input;
+    const auto alignmentPrefix = QStringView(u"\\MedleyAlignedPicture{");
+    const bool independent = !standalone && picture.startsWith(alignmentPrefix);
+    QChar alignment;
     int spacing = 0;
-    if (picture.startsWith(prefix)) {
+    if (independent) {
+        picture = picture.sliced(alignmentPrefix.size());
+        if (picture.size() < 3 || !QStringView(u"lcr").contains(picture.front()) || picture.sliced(1, 2) != u"}{") {
+            return {};
+        }
+        alignment = picture.front();
+        picture = picture.sliced(3);
+        const auto end = picture.indexOf(u'}');
+        bool ok = false;
+        spacing = picture.left(end).toInt(&ok);
+        if (!ok || end < 1 || end > 2 || spacing < 0 || spacing > 36 || !picture.sliced(end).startsWith(u"}{")) {
+            return {};
+        }
+        picture = picture.sliced(end + 2);
+    }
+    const bool padded = !independent && picture.startsWith(prefix);
+    if (padded) {
         picture = picture.sliced(prefix.size());
         const auto end = picture.indexOf(u'}');
         if (end < 1 || end > 2 || end + 1 >= picture.size() || picture.at(end + 1) != u'{') {
@@ -294,12 +324,13 @@ std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool s
     }
     const auto align = match.captured(5);
     picture = picture.sliced(match.capturedEnd());
-    if (spacing > 0 && !picture.startsWith(u'}')) {
+    const int closings = int(padded || independent);
+    if ((independent && align.front() != alignment) || (closings && !picture.startsWith(u'}'))) {
         return {};
     }
-    input = spacing > 0 ? picture.sliced(1) : picture;
+    input = picture.sliced(closings);
     return DocumentImage{path, sized ? 60 : width, align == QStringLiteral("l") ? Qt::AlignLeft
-        : align == QStringLiteral("r") ? Qt::AlignRight : Qt::AlignHCenter, sized ? QSize(width, height) : QSize{}, spacing};
+        : align == QStringLiteral("r") ? Qt::AlignRight : Qt::AlignHCenter, sized ? QSize(width, height) : QSize{}, spacing, false, independent};
 }
 
 const QString& DocumentImage::latexDefinitions()
@@ -322,7 +353,7 @@ const QString& DocumentImage::sizedLatexDefinitions()
 const QString& DocumentImage::spacingLatexDefinitions()
 {
     static const auto definitions = QStringLiteral(
-        "\\newcommand{\\MedleyPictureSpacing}[2]{\\hspace{#1bp}#2\\hspace{#1bp}}\n"
+        "\\newcommand{\\MedleyPictureSpacing}[2]{\\leavevmode\\hbox{\\hskip#1bp#2\\hskip#1bp}}\n"
         "\\newcommand{\\MedleyImageSpacing}[2]{\\par\\addvspace{#1bp}#2\\addvspace{#1bp}}\n");
     return definitions;
 }
@@ -336,5 +367,12 @@ const QString& DocumentImage::wrapLatexDefinitions()
         "  \\begin{wrapfigure}{#1}{\\dimexpr1bp*#3/12700\\relax}%\n"
         "    \\noindent\\includegraphics[width=\\dimexpr1bp*#3/12700\\relax,height=\\dimexpr1bp*#4/12700\\relax]{#5}%\n"
         "  \\end{wrapfigure}}\n");
+    return definitions;
+}
+
+const QString& DocumentImage::alignmentLatexDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\newcommand{\\MedleyAlignedPicture}[3]{\\nobreak\\hskip-\\parindent\\makebox[\\dimexpr\\linewidth-\\leftskip-\\rightskip\\relax][#1]{\\raisebox{0pt}[\\dimexpr\\height+#2bp\\relax][\\dimexpr\\depth+#2bp\\relax]{#3}}}\n");
     return definitions;
 }

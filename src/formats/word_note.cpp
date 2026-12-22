@@ -1031,6 +1031,7 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     }
     const auto runs = NoteStyles::runsOf(block);
     const auto paragraph = block.blockFormat();
+    const auto standalone = DocumentImage::standalone(block);
     if (std::ranges::any_of(runs, [](const Run& run) { return run.image && !run.image->wrapped; })) {
         // Word clips inline pictures when their line inherits an exact height.
         const auto heightType = paragraph.lineHeightType();
@@ -1039,8 +1040,15 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         xml.writeEmptyElement(QStringLiteral("w:spacing"));
         xml.writeAttribute(QStringLiteral("w:line"), QString::number(minimum));
         xml.writeAttribute(QStringLiteral("w:lineRule"), QStringLiteral("atLeast"));
+        if (standalone && standalone->spacing > 0) {
+            const int gap = standalone->independent ? 0 : standalone->spacing * 20;
+            xml.writeAttribute(QStringLiteral("w:before"), QString::number(qRound(paragraph.topMargin() * 15) + gap));
+            xml.writeAttribute(QStringLiteral("w:after"), QString::number(qRound(paragraph.bottomMargin() * 15) + gap));
+        }
     }
-    if (paragraph.boolProperty(DocumentImage::LegacyLayout)) {
+    if (paragraph.boolProperty(DocumentImage::LegacyLayout) || (standalone && standalone->independent)) {
+        xml.writeEmptyElement(QStringLiteral("w:ind"));
+        xml.writeAttribute(QStringLiteral("w:firstLine"), QStringLiteral("0"));
         const auto alignment = paragraph.alignment();
         wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
             : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
@@ -1258,6 +1266,15 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
     const auto links = paragraphLinks(document);
     const auto count = package_->paragraphs.size();
     bool reordered = links.size() != count;
+    if (!reordered && !package_->unmapped && NoteStyles::hasImages(document)) {
+        for (auto block = document.begin(); block.isValid(); block = block.next()) {
+            if (package_->paragraphs.at(block.blockNumber()).drawings.isEmpty()
+                && std::ranges::any_of(NoteStyles::runsOf(block), [](const Run& run) { return run.image.has_value(); })) {
+                reordered = true;
+                break;
+            }
+        }
+    }
     QSet<int> origins;
     for (qsizetype i = 0; i < links.size(); ++i) {
         const int link = links.at(i);
@@ -1379,9 +1396,7 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
         if (!validStyle ||
             PageBreak::instance().isBefore(block) != original.paragraph.pageBreak ||
             !compareParagraph(block, original, package_->xml, changes)) {
-            const auto runs = NoteStyles::runsOf(block);
-            if (reordered && original.drawings.isEmpty()
-                && std::ranges::none_of(runs, [](const Run& run) { return run.image.has_value(); }) && writeNewParagraph()) {
+            if (reordered && original.drawings.isEmpty() && writeNewParagraph()) {
                 continue;
             }
             error = QObject::tr("第 %1 段的修改超出了原稿往返范围。可保存为 .medley 保留改动。")

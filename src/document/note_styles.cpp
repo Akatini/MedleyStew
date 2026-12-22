@@ -369,6 +369,8 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setProperty(StyleId, id < 0 ? int(style) : id);
     format.setAlignment(settings ? settings->alignment : spec.alignment);
+    const auto standalone = DocumentImage::standalone(block);
+    if (standalone && standalone->independent) format.setAlignment(standalone->alignment);
     format.setHeadingLevel(settings ? settings->outlineLevel : 0);
     const auto metrics = settings ? paragraphMetrics(*settings)
         : ParagraphMetrics{paragraphLineHeight(style, charFormat) * 0.75, style == Style::ListParagraph ? 18.0 : 0.0,
@@ -377,7 +379,12 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     const qreal leading = metrics.baseline * 4.0 / 3.0;
     setParagraphTopMargin(format, metrics.before, leading, charFormat);
     format.setBottomMargin(metrics.after * 4.0 / 3.0);
-    format.setTextIndent(metrics.firstLine * 4.0 / 3.0);
+    if (standalone && standalone->independent && standalone->spacing > 0) {
+        const auto gap = standalone->spacing * 4.0 / 3.0;
+        format.setTopMargin(format.topMargin() + gap);
+        format.setBottomMargin(format.bottomMargin() + gap);
+    }
+    format.setTextIndent(standalone && standalone->independent ? 0 : metrics.firstLine * 4.0 / 3.0);
     format.setLeftMargin(metrics.left * 4.0 / 3.0);
     format.setRightMargin(metrics.right * 4.0 / 3.0);
     format.setLineHeight(leading, exact ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight);
@@ -562,7 +569,7 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
         }
         flush();
         if (input.startsWith(u"\\MedleyPicture{") || input.startsWith(u"\\MedleySizedPicture{")
-            || input.startsWith(u"\\MedleyPictureSpacing{")) {
+            || input.startsWith(u"\\MedleyPictureSpacing{") || input.startsWith(u"\\MedleyAlignedPicture{")) {
             auto image = DocumentImage::readLatex(input, false);
             if (!image) {
                 return false;
@@ -1019,6 +1026,9 @@ void updateParagraphTopMargin(const QTextBlock& block, QTextBlockFormat& format)
         const auto metrics = paragraphMetrics(settings.value());
         setParagraphTopMargin(format, metrics.before, metrics.baseline * 4.0 / 3.0, text);
     }
+    if (const auto image = DocumentImage::standalone(block); image && image->independent) {
+        format.setTopMargin(format.topMargin() + image->spacing * 4.0 / 3.0);
+    }
 }
 
 void updateImageLineHeight(const QTextBlock& block)
@@ -1058,6 +1068,11 @@ void applyStyle(QTextCursor cursor, Style style, const QString& wordStyleId, int
     cursor.beginEditBlock();
     for (auto block = cursor.document()->findBlock(cursor.selectionStart());
          block.isValid() && block.position() <= end; block = block.next()) {
+        if (style == Style::Checklist && std::ranges::any_of(runsOf(block), [](const Run& run) {
+                return run.image && run.image->wrapped;
+            })) {
+            continue;
+        }
         setStyle(block, style, heading, id, settings == styles.cend() ? nullptr : &settings.value());
         auto format = block.blockFormat();
         format.setProperty(WordStyle, wordStyleId.isEmpty() && settings != styles.cend() ? settings->sourceWordId : wordStyleId);
@@ -1158,18 +1173,21 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         bool sized = false;
         bool spaced = false;
         bool wrapped = false;
+        bool aligned = false;
         for (auto block = document.begin(); block.isValid(); block = block.next()) {
             for (const auto& run : runsOf(block)) {
                 if (run.image) {
                     sized |= !run.image->wrapped && !run.image->extent.isEmpty();
-                    spaced |= !run.image->wrapped && run.image->spacing > 0;
+                    spaced |= !run.image->wrapped && !run.image->independent && run.image->spacing > 0;
                     wrapped |= run.image->wrapped;
+                    aligned |= run.image->independent;
                 }
             }
         }
         if (sized) result += DocumentImage::sizedLatexDefinitions();
         if (spaced) result += DocumentImage::spacingLatexDefinitions();
         if (wrapped) result += DocumentImage::wrapLatexDefinitions();
+        if (aligned) result += DocumentImage::alignmentLatexDefinitions();
     }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout) && DocumentImage::standalone(block)) {
@@ -1274,6 +1292,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::wrapLatexDefinitions())) {
         preambleEnd += DocumentImage::wrapLatexDefinitions().size();
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::alignmentLatexDefinitions())) {
+        preambleEnd += DocumentImage::alignmentLatexDefinitions().size();
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();

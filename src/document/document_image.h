@@ -17,6 +17,7 @@ struct DocumentImage {
     QSize extent;
     int spacing = 0;
     bool wrapped = false;
+    bool independent = false;
     bool operator==(const DocumentImage&) const = default;
 
     static QImage decode(const QByteArray& bytes, QByteArray* extension = nullptr, bool thumbnail = true);
@@ -41,4 +42,5 @@ struct DocumentImage {
     static const QString& sizedLatexDefinitions();
     static const QString& spacingLatexDefinitions();
     static const QString& wrapLatexDefinitions();
+    static const QString& alignmentLatexDefinitions();
 };

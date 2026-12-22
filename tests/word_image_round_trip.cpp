@@ -152,16 +152,45 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
     require(runs.size() == 3 && runs.at(0).text == u"Before " && runs.at(1).image && runs.at(1).image->spacing == 8
         && runs.at(2).text == u"after", QStringLiteral("Word did not keep the inline picture and its position"));
 
+    QTextDocument textOnly;
+    NoteStyles::loadJournal(textOnly, QStringLiteral("Before after"));
+    const auto textDocx = WordNote::exportWithTemplate(textOnly, error);
+    const auto textOrigin = WordNote::open(textDocx, textOnly, error);
+    require(bool(textOrigin), error);
+    QTextCursor inserted(&textOnly);
+    inserted.setPosition(7);
+    picture.insert(inserted, pixels);
+    NoteStyles::updateImageLineHeight(inserted.block());
+    const auto patched = textOrigin->save(textOnly, error, note.resources);
+    require(!patched.isEmpty(), error);
+    QTextDocument patchedDocument;
+    require(bool(WordNote::open(patched, patchedDocument, error)) && NoteStyles::runsOf(patchedDocument.firstBlock()).size() == 3,
+        QStringLiteral("An inline picture added to a Word paragraph was not kept by original export"));
+
     firstImage = DocumentImage::selectAt(&restored, firstPosition);
     ImageStyles::clear(firstImage);
+    auto paragraphStyle = NoteStyles::styleSettings(restored, NoteStyles::styleIdOf(restored.lastBlock()));
+    paragraphStyle.paragraph.before = {9};
+    paragraphStyle.paragraph.after = {11};
+    NoteStyles::saveStyle(restored, 210, paragraphStyle);
+    NoteStyles::applyStyle(QTextCursor(restored.lastBlock()), paragraphStyle.base, {}, 210);
     style.layout = ImageStyle::Paragraph;
-    style.spacing = 0;
+    style.alignment = Qt::AlignRight;
+    style.spacing = 4;
     ImageStyles::save(restored, id, style);
     require(ImageStyles::styleId(firstImage) == 0 && ImageStyles::current(firstImage).spacing == 8,
         QStringLiteral("Clearing the style must keep the current picture layout"));
-    require(DocumentImage::standalone(restored.lastBlock()).has_value()
-        && restored.lastBlock().blockFormat().boolProperty(DocumentImage::LegacyLayout),
+    const auto standalone = DocumentImage::standalone(restored.lastBlock());
+    require(standalone && standalone->independent && restored.lastBlock().blockFormat().alignment() == Qt::AlignRight
+        && NoteStyles::styleIdOf(restored.lastBlock()) == 210 && restored.lastBlock().blockFormat().bottomMargin() > 14,
         QStringLiteral("The independent picture style did not create a picture paragraph"));
+    const auto independentSource = NoteStyles::toLatex(restored);
+    QTextDocument loaded;
+    require(NoteStyles::fromLatex(loaded, independentSource, false, nullptr, note.resources)
+        && NoteStyles::toLatex(loaded) == independentSource
+        && loaded.lastBlock().blockFormat().alignment() == Qt::AlignRight
+        && NoteStyles::styleIdOf(loaded.lastBlock()) == 210,
+        QStringLiteral("Independent picture alignment and paragraph style did not both survive the LaTeX round trip"));
 }
 
 void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)

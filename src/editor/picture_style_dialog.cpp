@@ -38,6 +38,9 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     width->setSuffix(QStringLiteral("%"));
     width->setValue(initial.width);
     form.addRow(tr("默认宽度（占正文）"), width);
+    const auto updateWidth = [layout, width] { width->setMaximum(layout->currentData().toInt() == ImageStyle::Wrap ? 80 : 100); };
+    QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, updateWidth);
+    updateWidth();
 
     auto* alignment = new QComboBox(&dialog);
     alignment->setObjectName("pictureStyleAlignment");
