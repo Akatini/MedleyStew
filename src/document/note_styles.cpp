@@ -1166,7 +1166,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
 }
 
 bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QString* upgradedSource,
-               const MedleyResources& resources)
+               const ProjectFiles& resources)
 {
     source.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     if (!source.startsWith(latexPreamble())) {

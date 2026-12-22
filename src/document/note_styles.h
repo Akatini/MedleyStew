@@ -2,7 +2,7 @@
 
 #include "paragraph_layout.h"
 #include "document_image.h"
-#include "medley_file.h"
+#include "project_files.h"
 
 #include <QColor>
 #include <QList>
@@ -102,7 +102,7 @@ void loadPlainText(QTextDocument& document, const QString& text);
 bool loadExample(QTextDocument& document);
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines = nullptr);
 bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false, QString* upgradedSource = nullptr,
-               const MedleyResources& resources = {});
+               const ProjectFiles& resources = {});
 bool hasImages(const QTextDocument& document);
 
 }

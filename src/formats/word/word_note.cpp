@@ -1072,7 +1072,7 @@ void WordNote::restoreParagraphLinks(QTextDocument& document, const QList<int>& 
     }
 }
 
-bool WordNote::applyLatex(QTextDocument& document, const QString& source, const MedleyResources& resources) const
+bool WordNote::applyLatex(QTextDocument& document, const QString& source, const ProjectFiles& resources) const
 {
     const auto links = paragraphLinks(document);
     QTextCursor edit(&document);

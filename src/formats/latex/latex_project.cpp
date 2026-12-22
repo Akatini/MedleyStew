@@ -1,5 +1,7 @@
 #include "latex_project.h"
 
+#include "formats/project_storage.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>

@@ -4,6 +4,8 @@
 
 #include <QStringList>
 
+#include <optional>
+
 class LatexProject final
 {
 public:

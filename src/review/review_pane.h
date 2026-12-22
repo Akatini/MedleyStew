@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/project_files.h"
 #include "editor/page_navigation.h"
 #include "editor/view_zoom.h"
 #include "latex/latex_compiler.h"
@@ -37,7 +38,7 @@ public:
     void noteChanged();
     void noteSaved();
     void addResource(const QString& path, const QByteArray& data);
-    void reset(const MedleyResources& resources, const QString& entry);
+    void reset(const ProjectFiles& resources, const QString& entry);
 
 signals:
     void editorZoomRequested(int steps);
@@ -81,7 +82,7 @@ private:
     QByteArray desiredSource_;
     QByteArray compilingSource_;
     QByteArray displayedSource_;
-    MedleyResources resources_;
+    ProjectFiles resources_;
     QString entry_ = QStringLiteral("main.tex");
     PageMode pageMode_ = PageMode::Continuous;
     bool active_ = false;

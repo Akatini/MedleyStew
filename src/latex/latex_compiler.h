@@ -1,6 +1,6 @@
 #pragma once
 
-#include "document/medley_file.h"
+#include "document/project_files.h"
 
 #include <QMap>
 #include <QObject>
@@ -22,7 +22,7 @@ public:
     ~LatexCompiler() override;
 
     bool isRunning() const;
-    void compile(const QByteArray& source, Job job, const MedleyResources& resources = {},
+    void compile(const QByteArray& source, Job job, const ProjectFiles& resources = {},
                  const QString& entry = QStringLiteral("note.tex"));
     void cancel();
 

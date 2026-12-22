@@ -1,8 +1,9 @@
 #pragma once
 
-#include "document/note_styles.h"
-#include "document/medley_file.h"
+#include "document/project_files.h"
+
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 #include <memory>
@@ -19,7 +20,7 @@ public:
     const QByteArray& originalBytes() const;
     QList<int> paragraphLinks(const QTextDocument& document) const;
     void restoreParagraphLinks(QTextDocument& document, const QList<int>& links) const;
-    bool applyLatex(QTextDocument& document, const QString& source, const MedleyResources& resources = {}) const;
+    bool applyLatex(QTextDocument& document, const QString& source, const ProjectFiles& resources = {}) const;
     QByteArray save(const QTextDocument& document, QString& error) const;
     static QByteArray exportWithTemplate(const QTextDocument& document, QString& error);
 

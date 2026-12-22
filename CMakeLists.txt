@@ -12,18 +12,19 @@ qt_add_executable(MedleyStew WIN32
     src/document/document_break.h
     src/document/document_image.cpp
     src/document/document_image.h
-    src/document/medley_file.cpp
-    src/document/medley_file.h
     src/document/note_styles.cpp
     src/document/note_styles.h
     src/document/paragraph_layout.cpp
     src/document/paragraph_layout.h
-    src/document/project_files.cpp
     src/document/project_files.h
-    src/interchange/word/word_note.cpp
-    src/interchange/word/word_note.h
-    src/interchange/latex/latex_project.cpp
-    src/interchange/latex/latex_project.h
+    src/formats/latex/latex_project.cpp
+    src/formats/latex/latex_project.h
+    src/formats/medley/medley_file.cpp
+    src/formats/medley/medley_file.h
+    src/formats/word/word_note.cpp
+    src/formats/word/word_note.h
+    src/formats/project_storage.cpp
+    src/formats/project_storage.h
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
     src/editor/notes_window.cpp

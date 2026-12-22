@@ -617,7 +617,7 @@ void ReviewPane::updatePageControls()
     nextPage_->setEnabled(current + 1 < count);
 }
 
-void ReviewPane::reset(const MedleyResources& resources, const QString& entry)
+void ReviewPane::reset(const ProjectFiles& resources, const QString& entry)
 {
     compiler_->cancel();
     debounce_->stop();

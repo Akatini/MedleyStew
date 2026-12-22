@@ -41,7 +41,7 @@ bool MedleyFile::isResourcePath(QStringView path)
     return path.size() <= 200 && ProjectStorage::isRelativePath(path) && valid.match(path.toString()).hasMatch();
 }
 
-bool MedleyFile::canStoreResources(const MedleyResources& resources, const QString& entry)
+bool MedleyFile::canStoreResources(const ProjectFiles& resources, const QString& entry)
 {
     if (!entry.endsWith(u".tex", Qt::CaseInsensitive) || resources.size() > MaxResources || resources.contains(entry)) {
         return false;

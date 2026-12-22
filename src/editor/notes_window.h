@@ -1,6 +1,6 @@
 #pragma once
 
-#include "document/medley_file.h"
+#include "document/project_files.h"
 
 #include <QList>
 #include <QMainWindow>
@@ -14,6 +14,7 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class LatexSourceEditor;
+class MedleyFile;
 class PagedEditor;
 class PaperView;
 class QPushButton;
@@ -99,7 +100,7 @@ private:
     QString loadedSource_;
     QString loadedEditorText_;
     bool sourceMode_ = false;
-    MedleyResources resources_;
+    ProjectFiles resources_;
     QString entry_ = QStringLiteral("main.tex");
     std::unique_ptr<WordNote> wordNote_;
 };

@@ -1,5 +1,8 @@
 #include "latex_compiler.h"
 
+#include "formats/medley/medley_file.h"
+#include "formats/project_storage.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -94,7 +97,7 @@ bool LatexCompiler::isRunning() const
     return job_ != nullptr;
 }
 
-void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResources& resources, const QString& entry)
+void LatexCompiler::compile(const QByteArray& source, Job job, const ProjectFiles& resources, const QString& entry)
 {
     if (isRunning()) {
         return;
