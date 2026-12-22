@@ -19,6 +19,7 @@ struct DocumentImage {
     int spacing = 0;
     bool wrapped = false;
     bool independent = false;
+    Qt::Alignment inlineAlignment;
     bool operator==(const DocumentImage&) const = default;
 
     static QImage decode(const QByteArray& bytes, QByteArray* extension = nullptr, bool thumbnail = true);
@@ -30,6 +31,8 @@ struct DocumentImage {
     static void insertFormat(QTextCursor& cursor, QTextImageFormat format);
     static void replace(QTextCursor& selection, QTextImageFormat format);
     static QSizeF displayLimit(const QTextBlockFormat& paragraph);
+    static QSize initialExtent(const QImage& image, const QTextBlockFormat& paragraph, bool inlinePicture);
+    static Qt::Alignment paragraphAlignment(const QTextBlock& block);
     static qreal previewInset(const QTextImageFormat& format);
     static void drawPreview(QPainter& painter, const QRectF& rect, const QTextImageFormat& format, const QImage& image);
 
@@ -46,4 +49,5 @@ struct DocumentImage {
     static const QString& spacingLatexDefinitions();
     static const QString& wrapLatexDefinitions();
     static const QString& alignmentLatexDefinitions();
+    static const QString& inlineAlignmentLatexDefinitions();
 };

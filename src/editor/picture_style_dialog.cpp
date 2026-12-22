@@ -8,21 +8,25 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 
-std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& initial,
-    const ImageStyles::Library& existing, int id)
+namespace {
+
+std::optional<ImageStyle> editPicture(QWidget* parent, const ImageStyle& initial,
+    const ImageStyles::Library* existing, int id)
 {
     const auto tr = [](const char* text) { return QCoreApplication::translate("PictureStyleDialog", text); };
     QDialog dialog(parent);
     dialog.setObjectName("pictureStyleDialog");
-    dialog.setWindowTitle(id > 0 ? tr("修改图片样式") : tr("创建图片样式"));
+    dialog.setWindowTitle(!existing ? tr("图片设置") : id > 0 ? tr("修改图片样式") : tr("创建图片样式"));
     QFormLayout form(&dialog);
 
     auto* name = new QLineEdit(id > 0 ? initial.name : QString{}, &dialog);
     name->setObjectName("pictureStyleName");
     name->setMaxLength(48);
-    form.addRow(tr("样式名称"), name);
+    if (existing) form.addRow(tr("样式名称"), name);
+    else name->hide();
 
     auto* layout = new QComboBox(&dialog);
     layout->setObjectName("pictureStyleLayout");
@@ -32,32 +36,22 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     layout->setCurrentIndex(layout->findData(int(initial.layout)));
     form.addRow(tr("布局"), layout);
 
-    auto* width = new QSpinBox(&dialog);
-    width->setObjectName("pictureStyleWidth");
-    width->setRange(1, 100);
-    width->setSuffix(QStringLiteral("%"));
-    width->setValue(initial.width);
-    form.addRow(tr("默认宽度（占正文）"), width);
-    const auto updateWidth = [layout, width] { width->setMaximum(layout->currentData().toInt() == ImageStyle::Wrap ? 80 : 100); };
-    QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, updateWidth);
-    updateWidth();
-
     auto* alignment = new QComboBox(&dialog);
     alignment->setObjectName("pictureStyleAlignment");
     form.addRow(tr("对齐"), alignment);
-    int standaloneAlignment = int(initial.alignment);
+    int preferredAlignment = int(initial.alignment);
     auto updateAlignment = [&] {
         const int mode = layout->currentData().toInt();
-        if (alignment->currentIndex() >= 0) standaloneAlignment = alignment->currentData().toInt();
+        const QSignalBlocker blocked(alignment);
         alignment->clear();
-        if (mode != ImageStyle::Inline) {
-            alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
-            if (mode == ImageStyle::Paragraph) alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
-            alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
-            const int selected = alignment->findData(standaloneAlignment);
-            alignment->setCurrentIndex(selected >= 0 ? selected : alignment->count() - 1);
-        }
-        form.setRowVisible(alignment, mode != ImageStyle::Inline);
+        if (mode == ImageStyle::Inline) alignment->addItem(tr("随段落"), 0);
+        alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
+        if (mode != ImageStyle::Wrap) alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
+        alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
+        const int preferred = alignment->findData(preferredAlignment);
+        const int fallback = mode == ImageStyle::Wrap ? int(Qt::AlignRight) : int(Qt::AlignHCenter);
+        alignment->setCurrentIndex(preferred >= 0 ? preferred : alignment->findData(fallback));
+        alignment->setToolTip(mode == ImageStyle::Inline ? tr("行内图片与同段文字一起对齐。") : QString{});
     };
 
     auto* spacing = new QSpinBox(&dialog);
@@ -69,8 +63,8 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     auto* save = buttons->button(QDialogButtonBox::Save);
-    save->setText(tr("保存"));
-    save->setEnabled(!name->text().trimmed().isEmpty());
+    save->setText(existing ? tr("保存") : tr("确定"));
+    save->setEnabled(!existing || !name->text().trimmed().isEmpty());
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     form.addRow(buttons);
     QObject::connect(name, &QLineEdit::textChanged, save, [save](const QString& text) {
@@ -78,7 +72,11 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        for (auto it = existing.cbegin(); it != existing.cend(); ++it) {
+        if (!existing) {
+            dialog.accept();
+            return;
+        }
+        for (auto it = existing->cbegin(); it != existing->cend(); ++it) {
             if (it.key() != id && it->name.compare(name->text().trimmed(), Qt::CaseInsensitive) == 0) {
                 QMessageBox::information(&dialog, dialog.windowTitle(), tr("已有同名图片样式。"));
                 name->setFocus();
@@ -87,6 +85,9 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
         }
         dialog.accept();
     });
+    QObject::connect(alignment, &QComboBox::activated, &dialog, [&](int index) {
+        preferredAlignment = alignment->itemData(index).toInt();
+    });
     QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, [&] {
         updateAlignment();
         form.activate();
@@ -94,10 +95,23 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     });
     updateAlignment();
     dialog.resize(378, dialog.sizeHint().height());
-    name->selectAll();
+    if (existing) name->selectAll();
     if (dialog.exec() != QDialog::Accepted) {
         return {};
     }
     return ImageStyle{name->text().trimmed(), ImageStyle::Layout(layout->currentData().toInt()),
-        width->value(), Qt::Alignment(alignment->currentIndex() >= 0 ? alignment->currentData().toInt() : standaloneAlignment), spacing->value()};
+        Qt::Alignment(alignment->currentData().toInt()), spacing->value()};
+}
+
+}
+
+std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& initial,
+    const ImageStyles::Library& existing, int id)
+{
+    return editPicture(parent, initial, &existing, id);
+}
+
+std::optional<ImageStyle> editPictureLayout(QWidget* parent, const ImageStyle& initial)
+{
+    return editPicture(parent, initial, nullptr, 0);
 }

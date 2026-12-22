@@ -35,6 +35,8 @@ qt_add_executable(MedleyStew WIN32
     ${medley_document_sources}
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
+    src/editor/image_clipboard.cpp
+    src/editor/image_clipboard.h
     src/editor/image_selection.cpp
     src/editor/image_selection.h
     src/editor/picture_style_dialog.cpp
@@ -84,7 +86,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp ${medley_document_sources}
-        src/editor/image_selection.cpp)
+        src/editor/image_selection.cpp src/editor/image_clipboard.cpp)
     target_compile_features(MedleyStewWordRoundTrip PRIVATE cxx_std_20)
     target_include_directories(MedleyStewWordRoundTrip PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(MedleyStewWordRoundTrip PRIVATE Qt6::Widgets libzip::zip ZLIB::ZLIB)

@@ -1083,10 +1083,13 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
             xml.writeAttribute(QStringLiteral("w:after"), QString::number(qRound(paragraph.bottomMargin() * 15) + gap));
         }
     }
-    if (paragraph.boolProperty(DocumentImage::LegacyLayout) || (standalone && standalone->independent)) {
+    const bool standaloneLayout = paragraph.boolProperty(DocumentImage::LegacyLayout) || (standalone && standalone->independent);
+    if (standaloneLayout) {
         xml.writeEmptyElement(QStringLiteral("w:ind"));
         xml.writeAttribute(QStringLiteral("w:firstLine"), QStringLiteral("0"));
         xml.writeAttribute(QStringLiteral("w:firstLineChars"), QStringLiteral("0"));
+    }
+    if (standaloneLayout || DocumentImage::paragraphAlignment(block)) {
         const auto alignment = paragraph.alignment();
         wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
             : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));

@@ -24,6 +24,7 @@ constexpr int Spacing = QTextFormat::UserProperty + 24;
 constexpr int Wrapped = QTextFormat::UserProperty + 28;
 constexpr int Independent = QTextFormat::UserProperty + 29;
 constexpr int PreviewInset = QTextFormat::UserProperty + 32;
+constexpr int InlineAlignment = QTextFormat::UserProperty + 33;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
 
@@ -137,7 +138,7 @@ std::optional<DocumentImage> DocumentImage::fromFormat(const QTextCharFormat& fo
     }
     return DocumentImage{name.mid(ImageScheme.size()), format.intProperty(Width),
         Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize(), format.intProperty(Spacing),
-        format.boolProperty(Wrapped), format.boolProperty(Independent)};
+        format.boolProperty(Wrapped), format.boolProperty(Independent), Qt::Alignment(format.intProperty(InlineAlignment))};
 }
 
 std::optional<DocumentImage> DocumentImage::standalone(const QTextBlock& block)
@@ -254,6 +255,7 @@ QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockForm
     }
     format.setProperty(Width, width);
     format.setProperty(Alignment, int(alignment));
+    if (inlineAlignment) format.setProperty(InlineAlignment, int(inlineAlignment));
     if (spacing > 0) {
         format.setProperty(Spacing, spacing);
     }
@@ -276,6 +278,26 @@ QSizeF DocumentImage::displayLimit(const QTextBlockFormat& paragraph)
         - paragraph.leftMargin() - paragraph.rightMargin() - qMax(0.0, paragraph.textIndent()));
     const qreal availableHeight = (page.height - 2 * page.margin) * 4 / 3 * MaxHeight;
     return {availableWidth, availableHeight};
+}
+
+QSize DocumentImage::initialExtent(const QImage& image, const QTextBlockFormat& paragraph, bool inlinePicture)
+{
+    const QSizeF limit = displayLimit(paragraph) * (inlinePicture ? 0.5 : 0.9);
+    const QSizeF pixels = image.size();
+    const qreal scale = qMin(1.0, qMin(limit.width() / pixels.width(), limit.height() / pixels.height()));
+    return (pixels * (scale * EmuPerPixel)).toSize().expandedTo(QSize(1, 1));
+}
+
+Qt::Alignment DocumentImage::paragraphAlignment(const QTextBlock& block)
+{
+    Qt::Alignment alignment;
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        if (const auto image = fromFormat(it.fragment().charFormat());
+            image && !image->independent && !image->wrapped && image->inlineAlignment) {
+            alignment = image->inlineAlignment;
+        }
+    }
+    return alignment;
 }
 
 QSize DocumentImage::wordExtent(const QImage& image) const
@@ -317,6 +339,12 @@ QString DocumentImage::latex(bool standalone) const
             .arg(alignment == Qt::AlignLeft ? u'l' : u'r').arg(spacing).arg(extent.width()).arg(extent.height()).arg(path);
     }
     const QChar align = alignment == Qt::AlignLeft ? u'l' : alignment == Qt::AlignRight ? u'r' : u'c';
+    if (inlineAlignment && !standalone) {
+        auto plain = *this;
+        plain.inlineAlignment = {};
+        const QChar flow = inlineAlignment == Qt::AlignLeft ? u'l' : inlineAlignment == Qt::AlignRight ? u'r' : u'c';
+        return QStringLiteral("\\MedleyInlineAligned{%1}{%2}").arg(flow).arg(plain.latex(false));
+    }
     if (independent && !standalone) {
         auto plain = *this;
         plain.independent = false;
@@ -357,6 +385,19 @@ std::optional<DocumentImage> DocumentImage::readWrappedLatex(QStringView input)
 
 std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool standalone)
 {
+    constexpr auto inlinePrefix = QStringView(u"\\MedleyInlineAligned{");
+    if (!standalone && input.startsWith(inlinePrefix)) {
+        auto inner = input.sliced(inlinePrefix.size());
+        if (inner.size() < 3 || !QStringView(u"lcr").contains(inner.front()) || inner.sliced(1, 2) != u"}{") return {};
+        const auto align = inner.front();
+        inner = inner.sliced(3);
+        if (inner.startsWith(inlinePrefix)) return {};
+        auto image = readLatex(inner, false);
+        if (!image || image->independent || !inner.startsWith(u'}')) return {};
+        image->inlineAlignment = align == u'l' ? Qt::AlignLeft : align == u'r' ? Qt::AlignRight : Qt::AlignHCenter;
+        input = inner.sliced(1);
+        return image;
+    }
     const auto prefix = standalone ? QStringView(u"\\MedleyImageSpacing{") : QStringView(u"\\MedleyPictureSpacing{");
     QStringView picture = input;
     const auto alignmentPrefix = QStringView(u"\\MedleyAlignedPicture{");
@@ -456,6 +497,17 @@ const QString& DocumentImage::alignmentLatexDefinitions()
 {
     static const auto definitions = QStringLiteral(
         "\\newcommand{\\MedleyAlignedPicture}[3]{\\nobreak\\hskip-\\parindent\\makebox[\\dimexpr\\linewidth-\\leftskip-\\rightskip\\relax][#1]{\\raisebox{0pt}[\\dimexpr\\height+#2bp\\relax][\\dimexpr\\depth+#2bp\\relax]{#3}}}\n");
+    return definitions;
+}
+
+const QString& DocumentImage::inlineAlignmentLatexDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\newcommand{\\MedleyInlineAligned}[2]{%\n"
+        "  \\leftskip=\\dimexpr\\leftskip\\relax\\rightskip=\\dimexpr\\rightskip\\relax\\parfillskip=0pt\\relax%\n"
+        "  \\if l#1\\advance\\rightskip by 0pt plus 1fil\\relax\\fi%\n"
+        "  \\if r#1\\advance\\leftskip by 0pt plus 1fil\\relax\\fi%\n"
+        "  \\if c#1\\advance\\leftskip by 0pt plus 1fil\\relax\\advance\\rightskip by 0pt plus 1fil\\relax\\fi #2}\n");
     return definitions;
 }
 

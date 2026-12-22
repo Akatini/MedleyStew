@@ -1,6 +1,7 @@
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "editor/image_clipboard.h"
 #include "editor/image_selection.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
@@ -9,6 +10,8 @@
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFile>
+#include <QJsonArray>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -104,14 +107,14 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
     QTextCursor first(&document);
     first.setPosition(7);
     picture.insert(first, pixels);
-    NoteStyles::updateImageLineHeight(first.block());
+    NoteStyles::updatePictureParagraph(first.block());
     const int firstPosition = first.position() - 1;
     QTextCursor second(document.lastBlock());
     second.movePosition(QTextCursor::EndOfBlock);
     picture.insert(second, pixels);
     const int secondPosition = second.position() - 1;
 
-    ImageStyle style{QStringLiteral("Custom linked picture"), ImageStyle::Inline, 27, Qt::AlignHCenter, 5};
+    ImageStyle style{QStringLiteral("Custom linked picture"), ImageStyle::Inline, Qt::AlignHCenter, 5};
     const int id = ImageStyles::save(document, 0, style);
     require(id > 0, QStringLiteral("Could not create picture style"));
     auto firstImage = ImageStyles::apply(DocumentImage::selectAt(&document, firstPosition), id);
@@ -120,18 +123,22 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
         QStringLiteral("The pictures did not keep references to the shared style"));
     require(document.blockCount() == 2 && NoteStyles::runsOf(firstImage.block()).size() == 3,
         QStringLiteral("Inline image did not stay between the surrounding text"));
+    require(firstImage.blockFormat().alignment() == Qt::AlignHCenter,
+        QStringLiteral("Center alignment did not affect the inline picture's paragraph"));
 
     const auto format = DocumentImage::selectedFormat(firstImage);
     auto custom = *DocumentImage::fromFormat(format);
     custom.width = 34;
     auto overridden = custom.format(pixels, firstImage.blockFormat(), &document);
-    ImageStyles::carryBinding(format, overridden, ImageStyles::Width);
+    ImageStyles::carryBinding(format, overridden);
     firstImage.setCharFormat(overridden);
-    style.width = 43;
+    style.alignment = Qt::AlignRight;
     style.spacing = 8;
     ImageStyles::save(document, id, style);
-    require(ImageStyles::current(firstImage).width == 34 && ImageStyles::current(secondImage).width == 43
-        && ImageStyles::current(firstImage).spacing == 8, QStringLiteral("Changing the style must keep picture overrides"));
+    require(DocumentImage::fromFormat(DocumentImage::selectedFormat(firstImage))->width == 34
+        && DocumentImage::fromFormat(DocumentImage::selectedFormat(secondImage))->width == 30
+        && ImageStyles::current(firstImage).spacing == 8 && firstImage.blockFormat().alignment() == Qt::AlignRight,
+        QStringLiteral("Changing the style must update alignment and spacing while keeping picture sizes"));
 
     MedleyFile note{NoteStyles::toLatex(document), {{picture.path, imageBytes}}};
     note.imageStyles = ImageStyles::snapshot(document);
@@ -146,6 +153,8 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
     ImageStyles::restore(restored, reopened->imageStyles);
     require(NoteStyles::toLatex(restored) == note.source && ImageStyles::snapshot(restored) == note.imageStyles,
         QStringLiteral("Reopening changed picture styles or effective layout"));
+    require(restored.firstBlock().blockFormat().alignment() == Qt::AlignRight,
+        QStringLiteral("Reopening lost inline picture alignment"));
     require(!note.source.contains(style.name), QStringLiteral("Picture preset name leaked into LaTeX"));
 
     const auto output = WordNote::exportWithTemplate(restored, error, note.resources);
@@ -155,7 +164,8 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
     require(bool(roundTrip), error);
     const auto runs = NoteStyles::runsOf(exported.firstBlock());
     require(runs.size() == 3 && runs.at(0).text == u"Before " && runs.at(1).image && runs.at(1).image->spacing == 8
-        && runs.at(2).text == u"after", QStringLiteral("Word did not keep the inline picture and its position"));
+        && runs.at(2).text == u"after" && exported.firstBlock().blockFormat().alignment() == Qt::AlignRight,
+        QStringLiteral("Word did not keep the inline picture's position and paragraph alignment"));
 
     QTextDocument textOnly;
     NoteStyles::loadJournal(textOnly, QStringLiteral("Before after"));
@@ -165,7 +175,7 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
     QTextCursor inserted(&textOnly);
     inserted.setPosition(7);
     picture.insert(inserted, pixels);
-    NoteStyles::updateImageLineHeight(inserted.block());
+    NoteStyles::updatePictureParagraph(inserted.block());
     const auto patched = textOrigin->save(textOnly, error, note.resources);
     require(!patched.isEmpty(), error);
     QTextDocument patchedDocument;
@@ -219,6 +229,65 @@ void checkOrphanImageMarker(const QImage& pixels, const QByteArray& imageBytes)
     const auto runs = NoteStyles::runsOf(reopened.firstBlock());
     require(runs.size() == 3 && runs.at(1).image == image && runs.at(2).text == u"After",
         QStringLiteral("Cleaning an orphan marker changed surrounding content"));
+}
+
+void checkPictureClipboard(const QImage& pixels)
+{
+    QTextDocument source;
+    NoteStyles::loadJournal(source, QStringLiteral("Text near the original drawing."));
+    QTextCursor insertion(&source);
+    const DocumentImage picture{QStringLiteral("images/clipboard.png"), 60, Qt::AlignHCenter, QSize(1150000, 216000)};
+    const ImageStyle preset{QStringLiteral("My wrap preset"), ImageStyle::Wrap, Qt::AlignRight, 11};
+    const int id = ImageStyles::save(source, 0, preset);
+    const auto selection = ImageStyles::insert(insertion, picture, pixels, preset, id);
+    QMimeData clipboard;
+    ImageClipboard::write(clipboard, selection);
+    const auto copied = ImageClipboard::read(clipboard);
+    require(copied && copied->preset == preset && copied->image.extent == picture.extent,
+        QStringLiteral("Copy did not capture the picture's preset and exact dimensions"));
+
+    QTextDocument destination;
+    NoteStyles::loadJournal(destination);
+    const int localId = ImageStyles::importStyle(destination, *copied->preset);
+    const auto first = ImageStyles::insert(QTextCursor(&destination), copied->image, pixels, *copied->preset, localId);
+    const auto second = ImageStyles::insert(first, copied->image, pixels, *copied->preset, localId);
+    require(destination.rootFrame()->childFrames().size() == 1 && ImageStyles::styleId(second) == localId,
+        QStringLiteral("Pasting a wrapped picture into an empty paragraph did not preserve its anchor"));
+    auto after = second;
+    after.clearSelection();
+    const auto third = ImageStyles::insert(after, copied->image, pixels, *copied->preset, localId);
+    require(destination.rootFrame()->childFrames().size() == 2 && destination.blockCount() == 2
+        && third.block() == destination.lastBlock(),
+        QStringLiteral("A pasted floating picture should get a separate anchor when the current paragraph already has one"));
+    const auto actual = DocumentImage::fromFormat(DocumentImage::selectedFormat(third));
+    require(actual && actual->wrapped && actual->alignment == Qt::AlignRight && actual->spacing == 11
+        && actual->extent == picture.extent, QStringLiteral("Pasting changed the effective wrapping or image size"));
+    require(ImageStyles::importStyle(destination, preset) == localId,
+        QStringLiteral("Repeated pastes should reuse the same picture preset"));
+
+    const QImage large(1800, 900, QImage::Format_RGB32);
+    const auto smallExtent = DocumentImage::initialExtent(pixels, {}, true);
+    const auto largeExtent = DocumentImage::initialExtent(large, {}, true);
+    require(smallExtent == pixels.size() * DocumentImage::EmuPerPixel && largeExtent.width() < large.width() * DocumentImage::EmuPerPixel
+        && qAbs(largeExtent.width() - 2 * largeExtent.height()) <= 1,
+        QStringLiteral("New picture sizing should shrink large pictures proportionally and keep small ones at native size"));
+}
+
+void checkLegacyPicturePreset(const QImage& pixels)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document);
+    QTextCursor cursor(&document);
+    const DocumentImage picture{QStringLiteral("images/legacy.png"), 54};
+    picture.insert(cursor, pixels);
+    const QJsonArray styles{QJsonArray{1, QStringLiteral("Legacy inline"), int(ImageStyle::Inline), 21, int(Qt::AlignHCenter), 0}};
+    const QJsonArray links{QJsonArray{picture.path, 0, 1, 1, 1}};
+    ImageStyles::restore(document, {{QStringLiteral("styles"), styles}, {QStringLiteral("links"), links}});
+    const auto selection = ImageStyles::apply(DocumentImage::selectAt(&document, 0), 1);
+    const auto restored = DocumentImage::fromFormat(DocumentImage::selectedFormat(selection));
+    require(restored == picture && ImageStyles::styleId(selection) == 1 && !ImageStyles::current(selection).alignment
+        && ImageStyles::library(document).value(1).name == u"Legacy inline",
+        QStringLiteral("Legacy preset migration changed the saved size, alignment, or preset link"));
 }
 
 QSize resizeWrappedPicture(QTextEdit& editor)
@@ -405,7 +474,7 @@ void checkWordPictureLayout(const QImage& pixels, const QByteArray& imageBytes)
     QTextCursor cursor(&document);
     cursor.setPosition(before.size());
     DocumentImage{path, 60, Qt::AlignHCenter, QSize(1203617, 800221)}.insert(cursor, pixels);
-    NoteStyles::updateImageLineHeight(document.firstBlock());
+    NoteStyles::updatePictureParagraph(document.firstBlock());
     cursor = QTextCursor(document.lastBlock());
     DocumentImage{path, 60, Qt::AlignRight, QSize(2292604, 1378319), 8, true}.insert(cursor, pixels);
 
@@ -496,6 +565,8 @@ int main(int argc, char** argv)
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
     checkOrphanImageMarker(pixels, imageBytes);
+    checkPictureClipboard(pixels);
+    checkLegacyPicturePreset(pixels);
     checkWrappedPicture(pixels, imageBytes);
     checkWrappedPictureDetail();
     checkWrappedPictureAfterPrecedingEdit(pixels);

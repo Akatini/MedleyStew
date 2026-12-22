@@ -48,7 +48,7 @@ private:
     bool saveNote(bool choosePath = false);
     void insertImage();
     void pasteImage(const QMimeData* data);
-    void insertImageBytes(const QByteArray& bytes, bool clipboard);
+    void insertImageBytes(const QByteArray& bytes, const QMimeData* clipboard = nullptr);
     void editImage();
     void exportWord(bool preserveOriginal);
     void exportLatexProject(bool asZip);

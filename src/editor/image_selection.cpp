@@ -222,7 +222,7 @@ void ImageSelection::resize()
     image->extent = (size * DocumentImage::EmuPerPixel).toSize().expandedTo(QSize(1, 1));
     image->width = 60;
     auto updated = image->format(preview, image_.blockFormat(), editor_.document());
-    ImageStyles::carryBinding(format, updated, size.width() == original.width() ? 0 : ImageStyles::Width);
+    ImageStyles::carryBinding(format, updated);
     DocumentImage::replace(image_, updated);
     editor_.setTextCursor(image_);
 }
@@ -311,14 +311,14 @@ void ImageSelection::moveInline(QTextCursor target)
     }
     image_.beginEditBlock();
     image_.removeSelectedText();
-    NoteStyles::updateImageLineHeight(image_.block());
+    NoteStyles::updatePictureParagraph(image_.block());
     const int position = target.position();
     const auto preview = image->preview(*editor_.document());
     auto adjusted = preview.isNull() ? format : image->format(preview, target.blockFormat(), editor_.document());
     ImageStyles::carryBinding(format, adjusted);
     ImageStyles::clearLayoutTransition(adjusted);
     DocumentImage::insertFormat(target, adjusted);
-    NoteStyles::updateImageLineHeight(target.block());
+    NoteStyles::updatePictureParagraph(target.block());
     image_.endEditBlock();
     editor_.setTextCursor(DocumentImage::selectAt(editor_.document(), position));
 }

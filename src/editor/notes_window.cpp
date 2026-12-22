@@ -1,5 +1,6 @@
 #include "notes_window.h"
 
+#include "image_clipboard.h"
 #include "latex_source_editor.h"
 #include "paged_editor.h"
 #include "picture_style_dialog.h"
@@ -24,7 +25,6 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -32,7 +32,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -52,7 +51,6 @@
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSpinBox>
 #include <QStackedWidget>
 #include <QWheelEvent>
 #include <QStringDecoder>
@@ -118,46 +116,6 @@ bool isFileHeldOpen(const QString& path)
     Q_UNUSED(path);
     return false;
 #endif
-}
-
-bool editImageSettings(QWidget* parent, DocumentImage& image, bool inserting, bool ownAlignment = true)
-{
-    const auto translate = [](const char* text) { return QCoreApplication::translate("NotesWindow", text); };
-    QDialog dialog(parent);
-    dialog.setWindowTitle(translate(inserting ? "插入图片" : "图片设置"));
-    QFormLayout form(&dialog);
-    auto* width = new QSpinBox(&dialog);
-    width->setObjectName("imageWidth");
-    width->setRange(1, 100);
-    width->setSuffix(QStringLiteral("%"));
-    width->setValue(image.width);
-    width->setToolTip(translate("占页面正文区宽度的比例。图片始终保持原始比例。"));
-    form.addRow(translate("宽度"), width);
-    auto* alignment = new QComboBox(&dialog);
-    alignment->setObjectName("imageAlignment");
-    alignment->addItem(translate("左对齐"), int(Qt::AlignLeft));
-    alignment->addItem(translate("居中"), int(Qt::AlignHCenter));
-    alignment->addItem(translate("右对齐"), int(Qt::AlignRight));
-    alignment->setCurrentIndex(alignment->findData(int(image.alignment)));
-    alignment->setEnabled(ownAlignment);
-    if (!ownAlignment) {
-        alignment->setToolTip(translate("图片随所在段落的样式对齐。"));
-    }
-    form.addRow(translate("对齐"), alignment);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(translate(inserting ? "插入" : "确定"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(translate("取消"));
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form.addRow(buttons);
-    if (dialog.exec() != QDialog::Accepted) {
-        return false;
-    }
-    image.width = width->value();
-    if (ownAlignment) {
-        image.alignment = Qt::Alignment(alignment->currentData().toInt());
-    }
-    return true;
 }
 
 }
@@ -1071,7 +1029,7 @@ void NotesWindow::insertImage()
             ? tr("单张图片最大为 32 MB。") : file.errorString());
         return;
     }
-    insertImageBytes(bytes, false);
+    insertImageBytes(bytes);
 }
 
 void NotesWindow::pasteImage(const QMimeData* data)
@@ -1094,10 +1052,10 @@ void NotesWindow::pasteImage(const QMimeData* data)
             return;
         }
     }
-    insertImageBytes(bytes, true);
+    insertImageBytes(bytes, data);
 }
 
-void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
+void NotesWindow::insertImageBytes(const QByteArray& bytes, const QMimeData* clipboard)
 {
     if (bytes.size() > MedleyFile::MaxResourceSize) {
         QMessageBox::warning(this, tr("无法读取图片"), tr("单张图片最大为 32 MB。"));
@@ -1110,10 +1068,9 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
         return;
     }
 
-    DocumentImage image;
-    if (clipboard) {
-        image.width = 21;
-    }
+    const auto copied = clipboard ? ImageClipboard::read(*clipboard) : std::nullopt;
+    auto image = copied ? copied->image : DocumentImage{};
+    image.path.clear();
     for (auto it = resources_.cbegin(); it != resources_.cend(); ++it) {
         if (it.key().startsWith(u"images/") && it.value() == bytes) {
             image.path = it.key();
@@ -1139,53 +1096,29 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
             return;
         }
     }
-    if (!clipboard && !editImageSettings(this, image, true)) {
-        return;
-    }
     if (newResource) {
         resources_ = std::move(updated);
         reviewPane_->addResource(image.path, bytes);
     }
 
     auto cursor = editor_->textCursor();
+    if (!clipboard) cursor.clearSelection();
+    const int defaultId = clipboard ? ImageStyles::InlinePreset : ImageStyles::ParagraphPreset;
+    auto* document = editor_->document();
+    const auto preset = copied ? copied->preset : std::optional{ImageStyles::defaultStyle(*document, defaultId)};
+    auto layout = preset.value_or(ImageStyle{});
+    if (copied) {
+        layout.layout = image.wrapped ? ImageStyle::Wrap : image.independent ? ImageStyle::Paragraph : ImageStyle::Inline;
+        layout.alignment = layout.layout == ImageStyle::Inline ? image.inlineAlignment : image.alignment;
+        layout.spacing = image.spacing;
+    } else {
+        image.extent = DocumentImage::initialExtent(preview, cursor.blockFormat(), layout.layout == ImageStyle::Inline);
+    }
     cursor.beginEditBlock();
-    if (clipboard) {
-        cursor.removeSelectedText();
-        const int position = cursor.position();
-        image.insert(cursor, preview);
-        NoteStyles::updateImageLineHeight(cursor.block());
-        cursor.endEditBlock();
-        editor_->setTextCursor(DocumentImage::selectAt(editor_->document(), position));
-        editor_->setFocus();
-        editor_->ensureCursorVisible();
-        return;
-    }
-    cursor.clearSelection();
-    const auto followingFormat = cursor.blockFormat();
-    const auto followingText = cursor.blockCharFormat();
-    const bool atEnd = cursor.atBlockEnd();
-    const bool atStart = cursor.atBlockStart();
-    auto& pageBreak = PageBreak::instance();
-    if (!atStart) {
-        cursor.insertBlock(followingFormat, followingText);
-        pageBreak.setBefore(cursor, false);
-    }
-    const auto imageStart = cursor.position();
-    image.insert(cursor, preview);
-    cursor.insertBlock(followingFormat, followingText);
-    pageBreak.setBefore(cursor, false);
-    const auto imageBlock = QTextCursor(editor_->document()->findBlock(imageStart));
-    image.alignBlock(imageBlock);
-    WordNote::clearParagraphLink(imageBlock);
-    if (!atStart || atEnd) {
-        WordNote::clearParagraphLink(cursor);
-    }
-    if (atEnd && !cursor.currentList()) {
-        const auto body = NoteStyles::styleSettings(*editor_->document(), int(Style::Body));
-        NoteStyles::applyStyle(cursor, body.base, {}, int(Style::Body));
-    }
+    const int styleId = preset ? ImageStyles::importStyle(*document, *preset) : 0;
+    const auto inserted = ImageStyles::insert(cursor, image, preview, layout, styleId);
     cursor.endEditBlock();
-    editor_->setTextCursor(cursor);
+    editor_->setTextCursor(inserted);
     editor_->setFocus();
     editor_->ensureCursorVisible();
 }
@@ -1193,46 +1126,18 @@ void NotesWindow::insertImageBytes(const QByteArray& bytes, bool clipboard)
 void NotesWindow::editImage()
 {
     auto cursor = DocumentImage::currentSelection(editor_->textCursor());
-    const auto format = DocumentImage::selectedFormat(cursor);
-    auto image = DocumentImage::fromFormat(format);
-    if (!image) {
-        return;
-    }
-    const bool ownAlignment = image->independent || cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout);
-    if (!image->extent.isEmpty()) {
-        const auto page = NoteStyles::pageLayout();
-        const qreal pageWidth = (page.width - 2 * page.margin) * DocumentImage::EmuPerPoint;
-        image->width = qBound(1, qRound(100.0 * image->extent.width() / pageWidth), 100);
-    }
-    const auto initial = *image;
-    if (!editImageSettings(this, *image, false, ownAlignment)) {
-        return;
-    }
-    const int overrides = (image->width != initial.width ? ImageStyles::Width : 0)
-        | (image->alignment != initial.alignment ? ImageStyles::Alignment : 0);
-    const auto preview = DocumentImage::decode(resources_.value(image->path));
-    if (preview.isNull()) {
+    if (cursor.isNull()) return;
+    const auto initial = ImageStyles::current(cursor);
+    const auto updated = editPictureLayout(this, initial);
+    if (!updated || *updated == initial) return;
+    if (!ImageStyles::canApply(cursor, *updated)) {
+        QMessageBox::information(this, tr("图片设置"), tr("四周型需要普通正文段落，每个段落可放一张环绕图片。"));
         return;
     }
     cursor.beginEditBlock();
-    if (!initial.extent.isEmpty()) {
-        if (image->width != initial.width) {
-            const auto page = NoteStyles::pageLayout();
-            const int width = qRound((page.width - 2 * page.margin) * DocumentImage::EmuPerPoint * image->width / 100);
-            image->extent = {width, qMax(1, qRound(initial.extent.height() * (qreal(width) / initial.extent.width())))};
-        }
-        image->width = 60;
-    }
-    auto updated = image->format(preview, cursor.blockFormat(), editor_->document());
-    ImageStyles::carryBinding(format, updated, overrides);
-    DocumentImage::replace(cursor, updated);
-    if (ownAlignment) {
-        auto paragraph = cursor.blockFormat();
-        paragraph.setAlignment(image->alignment);
-        cursor.setBlockFormat(paragraph);
-    }
+    const auto selection = ImageStyles::applyLayout(cursor, *updated);
     cursor.endEditBlock();
-    editor_->setTextCursor(cursor);
+    editor_->setTextCursor(selection);
     editor_->setFocus();
 }
 

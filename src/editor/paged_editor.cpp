@@ -1,4 +1,5 @@
 #include "paged_editor.h"
+#include "image_clipboard.h"
 
 #include "document/document_break.h"
 #include "document/document_image.h"
@@ -465,7 +466,19 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
                        && !event->modifiers().testFlag(Qt::ShiftModifier);
     const bool bodyOnEnter = !block.textList()
         && (NoteStyles::styleOf(block) != NoteStyles::Style::Body || block.blockFormat().headingLevel() > 0);
-    if (!enter || (!beginsPage && !bodyOnEnter)) {
+    const bool changesText = enter || !event->text().isEmpty() || event->matches(QKeySequence::Cut)
+        || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete;
+    auto first = document()->findBlock(cursor.selectionStart());
+    auto last = document()->findBlock(cursor.selectionEnd());
+    if (!cursor.hasSelection() && cursor.atBlockStart() && event->key() == Qt::Key_Backspace && block.previous().isValid()) {
+        first = block.previous();
+    }
+    if (!cursor.hasSelection() && cursor.atBlockEnd() && event->key() == Qt::Key_Delete && block.next().isValid()) {
+        last = block.next();
+    }
+    const bool updateAlignment = changesText
+        && (DocumentImage::paragraphAlignment(first) || (first != last && DocumentImage::paragraphAlignment(last)));
+    if (!updateAlignment && (!enter || (!beginsPage && !bodyOnEnter))) {
         QTextEdit::keyPressEvent(event);
         return;
     }
@@ -474,13 +487,17 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     cursor.beginEditBlock();
     QTextEdit::keyPressEvent(event);
     auto next = textCursor();
-    if (next.blockNumber() != previousBlock && next.atBlockStart()) {
+    if (enter && next.blockNumber() != previousBlock && next.atBlockStart()) {
         pageBreak.setBefore(next, false);
         if (bodyOnEnter) {
             const auto body = NoteStyles::styleSettings(*document(), int(NoteStyles::Style::Body));
             NoteStyles::applyStyle(next, body.base, {}, int(NoteStyles::Style::Body));
         }
         setTextCursor(next);
+    }
+    if (updateAlignment) {
+        NoteStyles::updatePictureParagraph(first);
+        if (next.block() != first) NoteStyles::updatePictureParagraph(next.block());
     }
     cursor.endEditBlock();
 }
@@ -522,7 +539,9 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
     const auto last = cursor.block();
     for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
         PageBreak::instance().setBefore(QTextCursor(block), false);
+        NoteStyles::updatePictureParagraph(block);
     }
+    NoteStyles::updatePictureParagraph(first);
     cursor.endEditBlock();
     setTextCursor(cursor);
 }
@@ -538,6 +557,7 @@ QMimeData* PagedEditor::createMimeDataFromSelection() const
             auto* mime = new QMimeData;
             mime->setImageData(bitmap);
             mime->setData(extension == "jpg" ? QStringLiteral("image/jpeg") : QStringLiteral("image/png"), bytes);
+            ImageClipboard::write(*mime, textCursor());
             return mime;
         }
     }
