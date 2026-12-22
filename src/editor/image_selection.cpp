@@ -11,6 +11,7 @@
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QTextEdit>
+#include <QTextFrame>
 #include <QTextLayout>
 #include <QUrl>
 
@@ -45,6 +46,11 @@ QRectF ImageSelection::bounds(const QTextCursor& image) const
     if (format.name().isEmpty()) {
         return {};
     }
+    if (auto* frame = qobject_cast<QTextFrame*>(editor_.document()->objectForFormat(format));
+        frame && frame->frameFormat().position() != QTextFrameFormat::InFlow) {
+        const auto box = editor_.document()->documentLayout()->frameBoundingRect(frame);
+        return box.translated(-editor_.horizontalScrollBar()->value(), -editor_.verticalScrollBar()->value());
+    }
     auto start = image;
     start.setPosition(image.selectionStart());
     const auto block = start.block();
@@ -67,6 +73,14 @@ QTextCursor ImageSelection::imageAt(const QPointF& point) const
             if (bounds(selection).contains(point)) {
                 return selection;
             }
+        }
+    }
+    for (auto* frame : editor_.document()->rootFrame()->childFrames()) {
+        if (frame->frameFormat().position() == QTextFrameFormat::InFlow) continue;
+        const int start = frame->firstPosition() - 1;
+        if (start >= 0 && start < editor_.document()->characterCount() - 1) {
+            const auto selection = DocumentImage::selectAt(editor_.document(), start);
+            if (bounds(selection).contains(point)) return selection;
         }
     }
     return {};
@@ -188,7 +202,7 @@ void ImageSelection::resize()
     image->width = 60;
     auto updated = image->format(preview, image_.blockFormat(), editor_.document());
     ImageStyles::carryBinding(format, updated, ImageStyles::Width);
-    image_.setCharFormat(updated);
+    DocumentImage::replace(image_, updated);
     editor_.setTextCursor(image_);
 }
 
@@ -254,23 +268,26 @@ void ImageSelection::move(const Boundary& destination)
 void ImageSelection::moveInline(QTextCursor target)
 {
     if (!editor_.viewport()->rect().contains(pointer_.toPoint()) || target.isNull()
-        || (target.position() >= image_.selectionStart() && target.position() <= image_.selectionEnd())
         || target.blockFormat().boolProperty(DocumentImage::LegacyLayout)) {
         return;
     }
     const auto format = DocumentImage::selectedFormat(image_);
-    if (format.name().isEmpty()) {
+    const auto image = DocumentImage::fromFormat(format);
+    if (!image) {
+        return;
+    }
+    if (image->wrapped) target.movePosition(QTextCursor::StartOfBlock);
+    if (target.position() >= image_.selectionStart() && target.position() <= image_.selectionEnd()) {
         return;
     }
     image_.beginEditBlock();
     image_.removeSelectedText();
     NoteStyles::updateImageLineHeight(image_.block());
     const int position = target.position();
-    const auto image = DocumentImage::fromFormat(format);
     const auto preview = image->preview(*editor_.document());
     auto adjusted = preview.isNull() ? format : image->format(preview, target.blockFormat(), editor_.document());
     ImageStyles::carryBinding(format, adjusted);
-    target.insertImage(adjusted);
+    DocumentImage::insertFormat(target, adjusted);
     NoteStyles::updateImageLineHeight(target.block());
     image_.endEditBlock();
     editor_.setTextCursor(DocumentImage::selectAt(editor_.document(), position));
@@ -329,7 +346,11 @@ void ImageSelection::paint(QPainter& painter) const
         const auto margins = NoteStyles::pageLayout().margin * 4 / 3;
         painter.drawLine(QPointF(margins, y), QPointF(editor_.viewport()->width() - margins, y));
     } else if (dragging_) {
-        const auto caret = editor_.cursorRect(editor_.cursorForPosition(pointer_.toPoint()));
+        auto target = editor_.cursorForPosition(pointer_.toPoint());
+        if (const auto image = DocumentImage::fromFormat(format); image && image->wrapped) {
+            target.movePosition(QTextCursor::StartOfBlock);
+        }
+        const auto caret = editor_.cursorRect(target);
         painter.drawLine(caret.topLeft(), caret.bottomLeft());
     }
 }

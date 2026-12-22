@@ -16,6 +16,7 @@ struct DocumentImage {
     Qt::Alignment alignment = Qt::AlignHCenter;
     QSize extent;
     int spacing = 0;
+    bool wrapped = false;
     bool operator==(const DocumentImage&) const = default;
 
     static QImage decode(const QByteArray& bytes, QByteArray* extension = nullptr, bool thumbnail = true);
@@ -24,6 +25,8 @@ struct DocumentImage {
     static QTextCursor selectAt(QTextDocument* document, int position);
     static QTextCursor currentSelection(QTextCursor cursor);
     static QTextImageFormat selectedFormat(const QTextCursor& cursor);
+    static void insertFormat(QTextCursor& cursor, QTextImageFormat format);
+    static void replace(QTextCursor& selection, QTextImageFormat format);
     static QSizeF displayLimit(const QTextBlockFormat& paragraph);
 
     QTextImageFormat format(const QImage& image, const QTextBlockFormat& paragraph, QTextDocument* document) const;
@@ -33,7 +36,9 @@ struct DocumentImage {
     QSize wordExtent(const QImage& image) const;
     QString latex(bool standalone) const;
     static std::optional<DocumentImage> readLatex(QStringView& input, bool standalone);
+    static std::optional<DocumentImage> readWrappedLatex(QStringView input);
     static const QString& latexDefinitions();
     static const QString& sizedLatexDefinitions();
     static const QString& spacingLatexDefinitions();
+    static const QString& wrapLatexDefinitions();
 };

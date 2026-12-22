@@ -28,6 +28,7 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
     layout->setObjectName("pictureStyleLayout");
     layout->addItem(tr("嵌入型 · 行内"), int(ImageStyle::Inline));
     layout->addItem(tr("嵌入型 · 独立段落"), int(ImageStyle::Paragraph));
+    layout->addItem(tr("四周型"), int(ImageStyle::Wrap));
     layout->setCurrentIndex(layout->findData(int(initial.layout)));
     form.addRow(tr("布局"), layout);
 
@@ -40,17 +41,22 @@ std::optional<ImageStyle> editPictureStyle(QWidget* parent, const ImageStyle& in
 
     auto* alignment = new QComboBox(&dialog);
     alignment->setObjectName("pictureStyleAlignment");
-    alignment->addItem(tr("随段落"), 0);
-    alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
-    alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
-    alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
     form.addRow(tr("对齐"), alignment);
     int standaloneAlignment = int(initial.alignment);
     auto updateAlignment = [&] {
-        const bool standalone = layout->currentData().toInt() == ImageStyle::Paragraph;
-        if (!standalone && alignment->currentData().toInt() != 0) standaloneAlignment = alignment->currentData().toInt();
-        alignment->setCurrentIndex(alignment->findData(standalone ? standaloneAlignment : 0));
-        alignment->setEnabled(standalone);
+        const int mode = layout->currentData().toInt();
+        if (alignment->currentData().toInt() != 0) standaloneAlignment = alignment->currentData().toInt();
+        alignment->clear();
+        if (mode == ImageStyle::Inline) {
+            alignment->addItem(tr("随段落"), 0);
+        } else {
+            alignment->addItem(tr("左对齐"), int(Qt::AlignLeft));
+            if (mode == ImageStyle::Paragraph) alignment->addItem(tr("居中"), int(Qt::AlignHCenter));
+            alignment->addItem(tr("右对齐"), int(Qt::AlignRight));
+            const int selected = alignment->findData(standaloneAlignment);
+            alignment->setCurrentIndex(selected >= 0 ? selected : alignment->count() - 1);
+        }
+        alignment->setEnabled(mode != ImageStyle::Inline);
     };
     QObject::connect(layout, &QComboBox::currentIndexChanged, &dialog, updateAlignment);
     updateAlignment();

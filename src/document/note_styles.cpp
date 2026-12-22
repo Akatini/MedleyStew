@@ -330,11 +330,14 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     struct ImageFormat { int position; int length; QTextImageFormat format; };
     QList<RunFormat> runs;
     QList<ImageFormat> images;
+    bool hasInlineImage = false;
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         const auto f = fragment.charFormat();
         if (f.isImageFormat()) {
             images.append({fragment.position(), fragment.length(), f.toImageFormat()});
+            const auto image = DocumentImage::fromFormat(f);
+            hasInlineImage |= !image || !image->wrapped;
             continue;
         }
         runs.append({fragment.position(), fragment.length(),
@@ -370,7 +373,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     const auto metrics = settings ? paragraphMetrics(*settings)
         : ParagraphMetrics{paragraphLineHeight(style, charFormat) * 0.75, style == Style::ListParagraph ? 18.0 : 0.0,
             0, style == Style::Body ? 22.0 : 0.0, qreal(spec.spaceBefore), qreal(spec.spaceAfter)};
-    const bool exact = images.isEmpty() && settings && settings->paragraph.line.rule == LineRule::Exact;
+    const bool exact = !hasInlineImage && settings && settings->paragraph.line.rule == LineRule::Exact;
     const qreal leading = metrics.baseline * 4.0 / 3.0;
     setParagraphTopMargin(format, metrics.before, leading, charFormat);
     format.setBottomMargin(metrics.after * 4.0 / 3.0);
@@ -393,7 +396,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
             if (sized != current) {
                 cursor.setPosition(position);
                 cursor.setPosition(position + length, QTextCursor::KeepAnchor);
-                cursor.setCharFormat(sized);
+                DocumentImage::replace(cursor, sized);
             }
         }
     }
@@ -504,7 +507,7 @@ QString blockContent(const QTextBlock& block)
     QString result;
     for (const auto& run : runsOf(block)) {
         if (run.image) {
-            result += run.image->latex(false);
+            if (!run.image->wrapped) result += run.image->latex(false);
             continue;
         }
         QString text = escapedText(run.text);
@@ -590,6 +593,14 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
 std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, StyleSettings>& styles = {})
 {
     QList<Paragraph> paragraphs;
+    QList<Run> wrapping;
+    const auto append = [&](Paragraph paragraph) {
+        if (!wrapping.isEmpty()) {
+            wrapping.append(paragraph.runs);
+            paragraph.runs = std::exchange(wrapping, {});
+        }
+        paragraphs.append(std::move(paragraph));
+    };
     const QString listStart = listBoundary(QLatin1StringView("\\begin"));
     const QString listEnd = listBoundary(QLatin1StringView("\\end"));
     bool inList = false;
@@ -597,6 +608,12 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
     for (auto line : body.split(u'\n')) {
         line = line.trimmed();
         if (line.isEmpty() || line.startsWith(u'%')) {
+            continue;
+        }
+        if (line.startsWith(u"\\MedleyWrap{")) {
+            auto image = DocumentImage::readWrappedLatex(line);
+            if (!image) return std::nullopt;
+            wrapping.append(Run{{}, false, false, false, std::move(image)});
             continue;
         }
         if (line == PageBreak::instance().latexCommand() && !pendingBreak && !paragraphs.isEmpty()) {
@@ -612,16 +629,16 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             continue;
         }
         if (line == u"\\ArchiveBlank{}" && !inList) {
-            paragraphs.append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
+            append(Paragraph{Style::Body, {}, std::exchange(pendingBreak, false)});
             continue;
         }
         if ((line.startsWith(u"\\MedleyImage{") || line.startsWith(u"\\MedleySizedImage{")
             || line.startsWith(u"\\MedleyImageSpacing{")) && !inList) {
             auto image = DocumentImage::readLatex(line, true);
-            if (!image || !line.isEmpty()) {
+            if (!image || !line.isEmpty() || !wrapping.isEmpty()) {
                 return std::nullopt;
             }
-            paragraphs.append(Paragraph{Style::Body, {Run{{}, false, false, false, std::move(image)}},
+            append(Paragraph{Style::Body, {Run{{}, false, false, false, std::move(image)}},
                 std::exchange(pendingBreak, false), {}, -1, true});
             continue;
         }
@@ -640,7 +657,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             if (!readRuns(line, paragraph.runs) || !line.isEmpty()) {
                 return std::nullopt;
             }
-            paragraphs.append(paragraph);
+            append(std::move(paragraph));
             continue;
         }
         const auto matches = [line](const QString& command) {
@@ -664,9 +681,9 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
         if (!readRuns(line, paragraph.runs) || (!line.isEmpty() && !(inList && line == u"\\par"))) {
             return std::nullopt;
         }
-        paragraphs.append(paragraph);
+        append(std::move(paragraph));
     }
-    return inList || pendingBreak ? std::nullopt : std::optional{paragraphs};
+    return inList || pendingBreak || !wrapping.isEmpty() ? std::nullopt : std::optional{paragraphs};
 }
 
 }
@@ -1016,7 +1033,8 @@ void updateImageLineHeight(const QTextBlock& block)
     const auto settings = styleSettings(*block.document(), styleIdOf(block));
     bool exact = settings.paragraph.line.rule == LineRule::Exact;
     for (auto it = block.begin(); exact && !it.atEnd(); ++it) {
-        exact = !it.fragment().charFormat().isImageFormat();
+        const auto image = DocumentImage::fromFormat(it.fragment().charFormat());
+        exact = !image || image->wrapped;
     }
     const auto heightType = exact ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight;
     if (format.lineHeightType() != heightType && format.lineHeight() > 0) {
@@ -1139,16 +1157,19 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         result += DocumentImage::latexDefinitions();
         bool sized = false;
         bool spaced = false;
+        bool wrapped = false;
         for (auto block = document.begin(); block.isValid(); block = block.next()) {
             for (const auto& run : runsOf(block)) {
                 if (run.image) {
-                    sized |= !run.image->extent.isEmpty();
-                    spaced |= run.image->spacing > 0;
+                    sized |= !run.image->wrapped && !run.image->extent.isEmpty();
+                    spaced |= !run.image->wrapped && run.image->spacing > 0;
+                    wrapped |= run.image->wrapped;
                 }
             }
         }
         if (sized) result += DocumentImage::sizedLatexDefinitions();
         if (spaced) result += DocumentImage::spacingLatexDefinitions();
+        if (wrapped) result += DocumentImage::wrapLatexDefinitions();
     }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout) && DocumentImage::standalone(block)) {
@@ -1195,6 +1216,12 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             result += listBoundary(QLatin1StringView("\\begin")) + u'\n';
             inList = true;
             ++line;
+        }
+        for (const auto& run : runsOf(block)) {
+            if (run.image && run.image->wrapped) {
+                result += run.image->latex(false) + u'\n';
+                ++line;
+            }
         }
         if (paragraphLines) {
             paragraphLines->append(line);
@@ -1244,6 +1271,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::spacingLatexDefinitions())) {
         preambleEnd += DocumentImage::spacingLatexDefinitions().size();
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(DocumentImage::wrapLatexDefinitions())) {
+        preambleEnd += DocumentImage::wrapLatexDefinitions().size();
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();

@@ -19,6 +19,7 @@ constexpr int Width = QTextFormat::UserProperty + 20;
 constexpr int Alignment = QTextFormat::UserProperty + 21;
 constexpr int Extent = QTextFormat::UserProperty + 22;
 constexpr int Spacing = QTextFormat::UserProperty + 24;
+constexpr int Wrapped = QTextFormat::UserProperty + 28;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
 
@@ -58,7 +59,8 @@ std::optional<DocumentImage> DocumentImage::fromFormat(const QTextCharFormat& fo
         name.truncate(query);
     }
     return DocumentImage{name.mid(ImageScheme.size()), format.intProperty(Width),
-        Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize(), format.intProperty(Spacing)};
+        Qt::Alignment(format.intProperty(Alignment)), format.property(Extent).toSize(), format.intProperty(Spacing),
+        format.boolProperty(Wrapped)};
 }
 
 std::optional<DocumentImage> DocumentImage::standalone(const QTextBlock& block)
@@ -94,16 +96,47 @@ QTextImageFormat DocumentImage::selectedFormat(const QTextCursor& cursor)
     if (cursor.selectionEnd() - cursor.selectionStart() != 1) {
         return {};
     }
-    auto end = cursor;
-    end.setPosition(cursor.selectionEnd());
-    const auto format = end.charFormat();
-    return fromFormat(format) ? format.toImageFormat() : QTextImageFormat{};
+    const int position = cursor.selectionStart();
+    const auto block = cursor.document()->findBlock(position);
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const auto fragment = it.fragment();
+        if (fragment.position() <= position && position < fragment.position() + fragment.length()) {
+            const auto format = fragment.charFormat();
+            return fromFormat(format) ? format.toImageFormat() : QTextImageFormat{};
+        }
+    }
+    return {};
+}
+
+void DocumentImage::insertFormat(QTextCursor& cursor, QTextImageFormat format)
+{
+    format.setObjectIndex(-1);
+    if (format.boolProperty(Wrapped)) {
+        cursor.insertImage(format, format.intProperty(Alignment) == Qt::AlignLeft
+            ? QTextFrameFormat::FloatLeft : QTextFrameFormat::FloatRight);
+    } else {
+        cursor.insertImage(format);
+    }
+}
+
+void DocumentImage::replace(QTextCursor& selection, QTextImageFormat format)
+{
+    const auto original = selectedFormat(selection);
+    if (original.boolProperty(Wrapped) == format.boolProperty(Wrapped)
+        && (!format.boolProperty(Wrapped) || original.intProperty(Alignment) == format.intProperty(Alignment))) {
+        format.setObjectIndex(original.objectIndex());
+        if (format != original) selection.setCharFormat(format);
+        return;
+    }
+    const int position = selection.selectionStart();
+    insertFormat(selection, format);
+    selection = selectAt(selection.document(), position);
 }
 
 void DocumentImage::insert(QTextCursor& cursor, const QImage& image) const
 {
     cursor.document()->addResource(QTextDocument::ImageResource, QUrl(ImageScheme + path), image);
-    cursor.insertImage(format(image, cursor.blockFormat(), cursor.document()));
+    insertFormat(cursor, format(image, cursor.blockFormat(), cursor.document()));
 }
 
 QImage DocumentImage::preview(const QTextDocument& document) const
@@ -140,6 +173,9 @@ QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockForm
     format.setProperty(Alignment, int(alignment));
     if (spacing > 0) {
         format.setProperty(Spacing, spacing);
+    }
+    if (wrapped) {
+        format.setProperty(Wrapped, true);
     }
     if (!extent.isEmpty()) {
         format.setProperty(Extent, extent);
@@ -190,6 +226,10 @@ void DocumentImage::alignBlock(QTextCursor cursor) const
 
 QString DocumentImage::latex(bool standalone) const
 {
+    if (wrapped) {
+        return QStringLiteral("\\MedleyWrap{%1}{%2}{%3}{%4}{%5}")
+            .arg(alignment == Qt::AlignLeft ? u'l' : u'r').arg(spacing).arg(extent.width()).arg(extent.height()).arg(path);
+    }
     if (spacing > 0) {
         auto plain = *this;
         plain.spacing = 0;
@@ -206,6 +246,20 @@ QString DocumentImage::latex(bool standalone) const
     return QStringLiteral("\\%1{%2}{%3}{%4}")
         .arg(standalone ? QStringLiteral("MedleyImage") : QStringLiteral("MedleyPicture"))
         .arg(width).arg(align).arg(path);
+}
+
+std::optional<DocumentImage> DocumentImage::readWrappedLatex(QStringView input)
+{
+    static const QRegularExpression pattern(QStringLiteral(
+        R"(\A\\MedleyWrap\{([lr])\}\{([0-9]{1,2})\}\{([1-9][0-9]{0,9})\}\{([1-9][0-9]{0,9})\}\{([^{}]+)\}\z)"));
+    const auto match = pattern.match(input.left(ProjectStorage::MaxPathLength + 60).toString());
+    const auto path = match.captured(5);
+    const int spacing = match.captured(2).toInt();
+    const QSize size(match.captured(3).toInt(), match.captured(4).toInt());
+    if (!match.hasMatch() || size.isEmpty() || spacing > 36 || !MedleyFile::isResourcePath(path)) {
+        return {};
+    }
+    return DocumentImage{path, 60, match.captured(1) == u"l" ? Qt::AlignLeft : Qt::AlignRight, size, spacing, true};
 }
 
 std::optional<DocumentImage> DocumentImage::readLatex(QStringView& input, bool standalone)
@@ -270,5 +324,17 @@ const QString& DocumentImage::spacingLatexDefinitions()
     static const auto definitions = QStringLiteral(
         "\\newcommand{\\MedleyPictureSpacing}[2]{\\hspace{#1bp}#2\\hspace{#1bp}}\n"
         "\\newcommand{\\MedleyImageSpacing}[2]{\\par\\addvspace{#1bp}#2\\addvspace{#1bp}}\n");
+    return definitions;
+}
+
+const QString& DocumentImage::wrapLatexDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\usepackage{wrapfig}\n"
+        "\\newcommand{\\MedleyWrap}[5]{%\n"
+        "  \\setlength{\\columnsep}{#2bp}\\setlength{\\intextsep}{0bp}%\n"
+        "  \\begin{wrapfigure}{#1}{\\dimexpr1bp*#3/12700\\relax}%\n"
+        "    \\noindent\\includegraphics[width=\\dimexpr1bp*#3/12700\\relax,height=\\dimexpr1bp*#4/12700\\relax]{#5}%\n"
+        "  \\end{wrapfigure}}\n");
     return definitions;
 }

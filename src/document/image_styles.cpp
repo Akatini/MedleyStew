@@ -24,15 +24,17 @@ ImageStyles::Library factoryStyles()
     return {
         {1, {QCoreApplication::translate("ImageStyles", "行内小图"), ImageStyle::Inline, 21}},
         {2, {QCoreApplication::translate("ImageStyles", "正文插图"), ImageStyle::Paragraph, 52}},
+        {3, {QCoreApplication::translate("ImageStyles", "右侧环绕"), ImageStyle::Wrap, 40, Qt::AlignRight, 8}},
     };
 }
 
 bool valid(const ImageStyle& style)
 {
     return !style.name.trimmed().isEmpty() && style.name.size() <= 48
-        && (style.layout == ImageStyle::Inline || style.layout == ImageStyle::Paragraph)
+        && (style.layout == ImageStyle::Inline || style.layout == ImageStyle::Paragraph || style.layout == ImageStyle::Wrap)
         && style.width >= 1 && style.width <= 100 && style.spacing >= 0 && style.spacing <= 36
-        && (style.alignment == Qt::AlignLeft || style.alignment == Qt::AlignHCenter || style.alignment == Qt::AlignRight);
+        && (style.alignment == Qt::AlignLeft || style.alignment == Qt::AlignRight
+            || (style.layout != ImageStyle::Wrap && style.alignment == Qt::AlignHCenter));
 }
 
 QJsonArray encode(const ImageStyles::Library& styles)
@@ -102,7 +104,7 @@ QTextCursor setLayout(QTextCursor image, const DocumentImage& settings, ImageSty
     auto* document = image.document();
     const auto block = document->findBlock(image.selectionStart());
     const bool own = block.blockFormat().boolProperty(DocumentImage::LegacyLayout);
-    if (layout == ImageStyle::Inline) {
+    if (layout != ImageStyle::Paragraph) {
         if (own) {
             const int id = NoteStyles::styleIdOf(block);
             NoteStyles::applyStyle(QTextCursor(block), NoteStyles::styleOf(block), NoteStyles::wordStyleOf(block), id);
@@ -161,6 +163,12 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
     }
     if (!(overrides & ImageStyles::Alignment)) image->alignment = style.alignment;
     if (!(overrides & ImageStyles::Spacing)) image->spacing = style.spacing;
+    image->wrapped = style.layout == ImageStyle::Wrap;
+    if (image->wrapped) {
+        if (image->alignment != Qt::AlignLeft && image->alignment != Qt::AlignRight) image->alignment = style.alignment;
+        image->extent = image->wordExtent(preview);
+        image->width = 60;
+    }
 
     QTextCursor edit(selection.document());
     edit.beginEditBlock();
@@ -168,7 +176,15 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
     auto format = image->format(preview, selection.blockFormat(), selection.document());
     format.setProperty(StyleProperty, id);
     format.setProperty(OverridesProperty, overrides);
-    selection.setCharFormat(format);
+    const int anchor = selection.block().position();
+    if (image->wrapped && selection.selectionStart() != anchor) {
+        selection.removeSelectedText();
+        selection.setPosition(anchor);
+        DocumentImage::insertFormat(selection, format);
+        selection = DocumentImage::selectAt(selection.document(), anchor);
+    } else {
+        DocumentImage::replace(selection, format);
+    }
     NoteStyles::updateImageLineHeight(selection.block());
     edit.endEditBlock();
     return selection;
@@ -192,7 +208,8 @@ ImageStyle ImageStyles::current(const QTextCursor& cursor)
             const auto available = (page.width - 2 * page.margin) * DocumentImage::EmuPerPoint;
             result.width = qBound(1, qRound(100.0 * image->extent.width() / available), 100);
         }
-        result.layout = cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? ImageStyle::Paragraph : ImageStyle::Inline;
+        result.layout = image->wrapped ? ImageStyle::Wrap
+            : cursor.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? ImageStyle::Paragraph : ImageStyle::Inline;
         result.alignment = image->alignment;
         result.spacing = image->spacing;
     }

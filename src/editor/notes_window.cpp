@@ -74,21 +74,30 @@ using NoteStyles::Style;
 
 namespace {
 
-QPixmap pictureStyleSample(ImageStyle::Layout layout)
+QPixmap pictureStyleSample(const ImageStyle& style)
 {
     QPixmap sample(53, 21);
     sample.fill(Qt::transparent);
     QPainter painter(&sample);
     painter.setPen(QPen(QColor("#789487"), 1.5, Qt::SolidLine, Qt::RoundCap));
-    if (layout == ImageStyle::Inline) {
+    if (style.layout == ImageStyle::Inline) {
         painter.drawLine(5, 10, 17, 10);
         painter.drawLine(35, 10, 47, 10);
         painter.drawLine(5, 17, 43, 17);
         painter.fillRect(QRect(21, 4, 10, 9), QColor("#528475"));
-    } else {
+    } else if (style.layout == ImageStyle::Paragraph) {
         painter.drawLine(5, 3, 47, 3);
         painter.drawLine(5, 18, 41, 18);
         painter.fillRect(QRect(15, 7, 23, 8), QColor("#528475"));
+    } else {
+        if (style.alignment == Qt::AlignLeft) {
+            painter.translate(sample.width(), 0);
+            painter.scale(-1, 1);
+        }
+        painter.drawLine(5, 5, 26, 5);
+        painter.drawLine(5, 10, 26, 10);
+        painter.drawLine(5, 17, 45, 17);
+        painter.fillRect(QRect(31, 3, 15, 10), QColor("#528475"));
     }
     return sample;
 }
@@ -1216,7 +1225,7 @@ void NotesWindow::editImage()
     }
     auto updated = image->format(preview, cursor.blockFormat(), editor_->document());
     ImageStyles::carryBinding(format, updated, overrides);
-    cursor.setCharFormat(updated);
+    DocumentImage::replace(cursor, updated);
     if (ownAlignment) {
         auto paragraph = cursor.blockFormat();
         paragraph.setAlignment(image->alignment);
@@ -1721,7 +1730,7 @@ void NotesWindow::updateStyleGallery()
         if (pictureStyleCategory_) {
             const auto& style = pictureStyles[id];
             name = style.name;
-            sample->setPixmap(pictureStyleSample(style.layout));
+            sample->setPixmap(pictureStyleSample(style));
             sample->setStyleSheet({});
         } else {
             const auto& style = styles[id];

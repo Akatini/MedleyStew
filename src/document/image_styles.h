@@ -7,7 +7,7 @@
 class QTextImageFormat;
 
 struct ImageStyle {
-    enum Layout { Inline, Paragraph };
+    enum Layout { Inline, Paragraph, Wrap };
     QString name;
     Layout layout = Inline;
     int width = 21;

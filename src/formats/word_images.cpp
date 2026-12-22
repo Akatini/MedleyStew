@@ -54,6 +54,12 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
     QSize extent;
     QString relationship;
     bool inlineDrawing = false;
+    bool anchor = false;
+    bool column = false;
+    bool paragraph = false;
+    bool square = false;
+    bool atParagraphTop = false;
+    Qt::Alignment side;
     int spacing = 0;
     int depth = 1;
     while (depth > 0 && !xml.atEnd()) {
@@ -62,8 +68,11 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
             --depth;
         } else if (xml.isStartElement()) {
             ++depth;
-            if (depth == 2 && xml.namespaceUri() == DrawingNs && xml.name() == u"inline") {
-                inlineDrawing = true;
+            if (depth == 2 && xml.namespaceUri() == DrawingNs && (xml.name() == u"inline" || xml.name() == u"anchor")) {
+                inlineDrawing = xml.name() == u"inline";
+                anchor = !inlineDrawing && xml.attributes().value(u"behindDoc") == u"0"
+                    && xml.attributes().value(u"simplePos") == u"0"
+                    && xml.attributes().value(u"distT").toInt() == 0 && xml.attributes().value(u"distB").toInt() == 0;
                 const auto left = xml.attributes().value(u"distL").toInt();
                 const auto right = xml.attributes().value(u"distR").toInt();
                 if (left == right && left % DocumentImage::EmuPerPoint == 0) {
@@ -71,13 +80,28 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
                 }
             } else if (depth == 3 && xml.namespaceUri() == DrawingNs && xml.name() == u"extent") {
                 extent = {xml.attributes().value(u"cx").toInt(), xml.attributes().value(u"cy").toInt()};
+            } else if (depth == 3 && xml.namespaceUri() == DrawingNs && xml.name() == u"positionH") {
+                column = xml.attributes().value(u"relativeFrom") == u"column";
+            } else if (depth == 3 && xml.namespaceUri() == DrawingNs && xml.name() == u"positionV") {
+                paragraph = xml.attributes().value(u"relativeFrom") == u"paragraph";
+            } else if (depth == 3 && xml.namespaceUri() == DrawingNs && xml.name() == u"wrapSquare") {
+                square = xml.attributes().value(u"wrapText") == u"bothSides";
+            } else if (depth == 4 && xml.namespaceUri() == DrawingNs && xml.name() == u"align" && column && !paragraph) {
+                const auto align = xml.readElementText();
+                if (align == u"left") side = Qt::AlignLeft;
+                if (align == u"right") side = Qt::AlignRight;
+                --depth;
+            } else if (depth == 4 && xml.namespaceUri() == DrawingNs && xml.name() == u"posOffset" && paragraph) {
+                atParagraphTop = xml.readElementText() == u"0";
+                --depth;
             } else if (xml.namespaceUri() == GraphicsNs && xml.name() == u"blip") {
                 relationship = xml.attributes().value(RelationshipNs, u"embed").toString();
             }
         }
     }
     const auto target = targets_.constFind(relationship);
-    if (!inlineDrawing || extent.isEmpty() || target == targets_.cend() || resources_.size() >= ProjectStorage::MaxFiles - 4) {
+    const bool wrap = anchor && column && paragraph && side && square && atParagraphTop;
+    if ((!inlineDrawing && !wrap) || extent.isEmpty() || target == targets_.cend() || resources_.size() >= ProjectStorage::MaxFiles - 4) {
         return {};
     }
     auto bytes = readPart_(target.value());
@@ -93,7 +117,7 @@ std::optional<DocumentImage> WordImageReader::readDrawing(QXmlStreamReader& xml)
     totalSize_ += bytes.size();
     resources_.insert(path, std::move(bytes));
     previews_.insert(path, std::move(preview));
-    return DocumentImage{path, 60, Qt::AlignHCenter, extent, spacing};
+    return DocumentImage{path, 60, wrap ? side : Qt::Alignment(Qt::AlignHCenter), extent, spacing, wrap};
 }
 
 const ProjectFiles& WordImageReader::resources() const { return resources_; }
@@ -139,17 +163,41 @@ bool WordImageWriter::write(QXmlStreamWriter& xml, const DocumentImage& image)
     const auto height = QString::number(size.height());
     const auto label = QStringLiteral("图片 %1").arg(++drawingId_);
     xml.writeStartElement(QStringLiteral("w:drawing"));
-    xml.writeStartElement(QStringLiteral("wp:inline"));
+    xml.writeStartElement(image.wrapped ? QStringLiteral("wp:anchor") : QStringLiteral("wp:inline"));
     xml.writeNamespace(QString(DrawingNs), QStringLiteral("wp"));
     const auto gap = QString::number(image.spacing * DocumentImage::EmuPerPoint);
     if (image.spacing > 0) {
         xml.writeAttribute(QStringLiteral("distL"), gap);
         xml.writeAttribute(QStringLiteral("distR"), gap);
     }
+    if (image.wrapped) {
+        xml.writeAttribute(QStringLiteral("distT"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("distB"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("simplePos"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("relativeHeight"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("behindDoc"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("locked"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("layoutInCell"), QStringLiteral("1"));
+        xml.writeAttribute(QStringLiteral("allowOverlap"), QStringLiteral("0"));
+        xml.writeEmptyElement(QStringLiteral("wp:simplePos"));
+        xml.writeAttribute(QStringLiteral("x"), QStringLiteral("0"));
+        xml.writeAttribute(QStringLiteral("y"), QStringLiteral("0"));
+        xml.writeStartElement(QStringLiteral("wp:positionH"));
+        xml.writeAttribute(QStringLiteral("relativeFrom"), QStringLiteral("column"));
+        xml.writeTextElement(QStringLiteral("wp:align"), image.alignment == Qt::AlignLeft ? QStringLiteral("left") : QStringLiteral("right"));
+        xml.writeEndElement();
+        xml.writeStartElement(QStringLiteral("wp:positionV"));
+        xml.writeAttribute(QStringLiteral("relativeFrom"), QStringLiteral("paragraph"));
+        xml.writeTextElement(QStringLiteral("wp:posOffset"), QStringLiteral("0"));
+        xml.writeEndElement();
+    }
     xml.writeEmptyElement(QStringLiteral("wp:extent"));
     xml.writeAttribute(QStringLiteral("cx"), width);
     xml.writeAttribute(QStringLiteral("cy"), height);
-    if (image.spacing > 0) {
+    if (image.wrapped) {
+        xml.writeEmptyElement(QStringLiteral("wp:wrapSquare"));
+        xml.writeAttribute(QStringLiteral("wrapText"), QStringLiteral("bothSides"));
+    } else if (image.spacing > 0) {
         xml.writeEmptyElement(QStringLiteral("wp:effectExtent"));
         xml.writeAttribute(QStringLiteral("l"), gap);
         xml.writeAttribute(QStringLiteral("t"), QStringLiteral("0"));

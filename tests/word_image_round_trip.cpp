@@ -5,11 +5,13 @@
 #include "formats/word_note.h"
 
 #include <QApplication>
+#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFrame>
 #include <QTextImageFormat>
 
 #include <cstdlib>
@@ -162,6 +164,48 @@ void checkPictureStyles(const QTemporaryDir& temporary, const QImage& pixels, co
         QStringLiteral("The independent picture style did not create a picture paragraph"));
 }
 
+void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
+{
+    QTextDocument document;
+    const QString paragraph = QStringLiteral("The picture shares the space with the text of this paragraph. ").repeated(12).trimmed();
+    NoteStyles::loadJournal(document, paragraph);
+    document.setTextWidth(610);
+    const DocumentImage image{QStringLiteral("images/wrap-test.png")};
+    QTextCursor cursor(&document);
+    cursor.setPosition(10);
+    image.insert(cursor, pixels);
+    const auto selected = ImageStyles::apply(DocumentImage::selectAt(&document, cursor.position() - 1), 3);
+    const auto imageFormat = DocumentImage::selectedFormat(selected);
+    const auto placed = DocumentImage::fromFormat(imageFormat);
+    require(placed && placed->wrapped && placed->alignment == Qt::AlignRight && selected.selectionStart() == 0,
+        QStringLiteral("A wrapped picture should be attached to the paragraph start"));
+    auto* frame = qobject_cast<QTextFrame*>(document.objectForFormat(imageFormat));
+    require(frame && frame->frameFormat().position() == QTextFrameFormat::FloatRight,
+        QStringLiteral("The page layout did not use a right-hand floating image"));
+
+    const ProjectFiles resources{{image.path, imageBytes}};
+    const auto latex = NoteStyles::toLatex(document);
+    require(latex.contains(QStringLiteral("\\MedleyWrap{r}{8}")), QStringLiteral("LaTeX did not export rectangular wrapping"));
+    QTextDocument reopened;
+    require(NoteStyles::fromLatex(reopened, latex, false, nullptr, resources) && NoteStyles::toLatex(reopened) == latex,
+        QStringLiteral("Wrapped pictures did not survive the LaTeX round trip"));
+
+    QString error;
+    const auto docx = WordNote::exportWithTemplate(reopened, error, resources);
+    require(!docx.isEmpty(), error);
+    const auto archive = ProjectStorage::readZip(docx, error);
+    require(archive && archive->value(QStringLiteral("word/document.xml")).contains("<wp:wrapSquare"),
+        QStringLiteral("DOCX did not export the image with rectangular wrapping"));
+    QTextDocument wordDocument;
+    const auto word = WordNote::open(docx, wordDocument, error);
+    require(bool(word), error);
+    const auto runs = NoteStyles::runsOf(wordDocument.firstBlock());
+    require(runs.size() == 2 && runs.first().image && runs.first().image->wrapped
+        && runs.first().image->alignment == Qt::AlignRight && runs.last().text == paragraph,
+        QStringLiteral("Word round trip changed the wrap position or surrounding text"));
+    require(word->save(wordDocument, error) == docx, QStringLiteral("Original wrapped DOCX should remain byte-identical"));
+}
+
 }
 
 int main(int argc, char** argv)
@@ -177,6 +221,7 @@ int main(int argc, char** argv)
     buffer.open(QIODevice::WriteOnly);
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
+    checkWrappedPicture(pixels, imageBytes);
     const auto input = makeWordFixture(temporary, imageBytes);
 
     QString error;

@@ -569,7 +569,9 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
         } else if (element(xml, u"drawing")) {
             const auto start = source.lastIndexOf(u'<', xml.characterOffset() - 1);
             auto image = images.readDrawing(xml);
-            if (image) {
+            if (image && (!image->wrapped || std::ranges::all_of(block.paragraph.runs, [](const Run& run) {
+                    return run.image && run.image->wrapped;
+                }))) {
                 embeddedImage = true;
                 block.drawings.append({*image, start, xml.characterOffset()});
                 block.paragraph.runs.append(Run{{}, false, false, false, std::move(image)});
@@ -835,7 +837,9 @@ bool compareParagraph(const QTextBlock& edited, const SourceBlock& source, QStri
             }
             const auto& before = *original.at(i).image;
             const auto& after = *runs.at(i).image;
-            if (before.path != after.path || before.extent == after.extent || after.extent.isEmpty()) {
+            if (before.path != after.path || before.extent == after.extent || after.extent.isEmpty()
+                || before.wrapped != after.wrapped || before.spacing != after.spacing
+                || (before.wrapped && before.alignment != after.alignment)) {
                 continue;
             }
             const auto drawing = std::find_if(source.drawings.cbegin(), source.drawings.cend(), [&](const auto& candidate) {
@@ -1027,7 +1031,7 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     }
     const auto runs = NoteStyles::runsOf(block);
     const auto paragraph = block.blockFormat();
-    if (std::ranges::any_of(runs, [](const Run& run) { return run.image.has_value(); })) {
+    if (std::ranges::any_of(runs, [](const Run& run) { return run.image && !run.image->wrapped; })) {
         // Word clips inline pictures when their line inherits an exact height.
         const auto heightType = paragraph.lineHeightType();
         const int minimum = heightType == QTextBlockFormat::MinimumHeight || heightType == QTextBlockFormat::FixedHeight

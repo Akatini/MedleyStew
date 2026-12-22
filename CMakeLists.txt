@@ -141,7 +141,7 @@ if(WIN32)
         file(COPY_FILE "${TEMPLATE}" "${RUNTIME}/sample-style.sty" ONLY_IF_DIFFERENT)
         file(READ "${SAMPLE}" sample)
         file(WRITE "${RUNTIME}/verify.tex"
-            "\\documentclass{article}\n\\usepackage{sample-style}\n\\usepackage{xeCJKfntef}\n\\usepackage{graphicx}\n\\begin{document}\n${sample}\\CJKunderline{中文 Latin}\n\\end{document}\n")
+            "\\documentclass{article}\n\\usepackage{sample-style}\n\\usepackage{xeCJKfntef}\n\\usepackage{graphicx}\n\\usepackage{wrapfig}\n\\begin{document}\n${sample}\\CJKunderline{中文 Latin}\n\\end{document}\n")
         file(WRITE "${RUNTIME}/verify-project.tex"
             "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{Default fonts}\nBody \\textbf{bold} \\textit{italic} \\texttt{monospace}.\n\\end{document}\n")
 
