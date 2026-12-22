@@ -8,6 +8,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QFile>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -235,6 +236,45 @@ void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
     require(word->save(wordDocument, error) == docx, QStringLiteral("Original wrapped DOCX should remain byte-identical"));
 }
 
+void checkWrappedPictureDetail()
+{
+    constexpr int zoom = 2;
+    constexpr int gap = 12;
+    QImage pixels(128, 64, QImage::Format_RGB32);
+    for (int y = 0; y < pixels.height(); ++y) {
+        for (int x = 0; x < pixels.width(); ++x) {
+            pixels.setPixel(x, y, x % 2 ? qRgb(255, 0, 255) : qRgb(0, 255, 0));
+        }
+    }
+    const auto display = pixels.size() / zoom;
+    const auto extent = display * DocumentImage::EmuPerPixel;
+    const DocumentImage picture{QStringLiteral("images/detail.png"), 60, Qt::AlignRight, extent, 9, true};
+    QTextDocument document;
+    document.setTextWidth(600);
+    QTextCursor cursor(&document);
+    picture.insert(cursor, pixels);
+    cursor.insertText(QStringLiteral("Text wraps next to the picture. ").repeated(6));
+
+    auto* layout = document.documentLayout();
+    const auto frames = document.rootFrame()->childFrames();
+    require(frames.size() == 1, QStringLiteral("The detail fixture is missing its floating picture"));
+    const auto rect = layout->frameBoundingRect(frames.first());
+    require(rect.size() == QSizeF(display) + QSizeF(2 * gap, 0),
+        QStringLiteral("Wrapped picture changed size or lost its spacing"));
+    QImage rendered(pixels.width() + 2 * gap * zoom, pixels.height(), QImage::Format_RGB32);
+    rendered.fill(Qt::white);
+    QPainter painter(&rendered);
+    painter.scale(zoom, zoom);
+    painter.translate(-rect.topLeft());
+    layout->draw(&painter, {});
+    painter.end();
+    require(rendered.copy(gap * zoom, 0, pixels.width(), pixels.height()) == pixels,
+        QStringLiteral("Wrapped picture lost source pixels when drawn at 200%"));
+    require(rendered.pixel(gap * zoom - 1, rendered.height() / 2) == qRgb(255, 255, 255)
+        && rendered.pixel(rendered.width() - gap * zoom, rendered.height() / 2) == qRgb(255, 255, 255),
+        QStringLiteral("The picture was drawn over its spacing"));
+}
+
 void checkPictureStyleCycles(const QImage& pixels, int offset)
 {
     QTextDocument document;
@@ -306,6 +346,7 @@ int main(int argc, char** argv)
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
     checkWrappedPicture(pixels, imageBytes);
+    checkWrappedPictureDetail();
     for (int offset : {0, 158, 420}) checkPictureStyleCycles(pixels, offset);
     const auto input = makeWordFixture(temporary, imageBytes);
 

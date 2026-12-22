@@ -334,8 +334,7 @@ void ImageSelection::paint(QPainter& painter) const
     const auto image = editor_.document()->resource(QTextDocument::ImageResource, QUrl(format.name())).value<QImage>();
     if (!image.isNull()) {
         painter.fillRect(rect, editor_.viewport()->palette().brush(QPalette::Base));
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(rect, image);
+        DocumentImage::drawPreview(painter, rect, format, image);
     }
     painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(accent, 1, Qt::DashLine));

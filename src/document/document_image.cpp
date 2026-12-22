@@ -3,6 +3,7 @@
 #include "note_styles.h"
 #include "formats/medley_file.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QImageReader>
 #include <QPainter>
@@ -22,8 +23,50 @@ constexpr int Extent = QTextFormat::UserProperty + 22;
 constexpr int Spacing = QTextFormat::UserProperty + 24;
 constexpr int Wrapped = QTextFormat::UserProperty + 28;
 constexpr int Independent = QTextFormat::UserProperty + 29;
+constexpr int PreviewInset = QTextFormat::UserProperty + 32;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
+
+class SpacedImageRenderer final : public QObject, public QTextObjectInterface {
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static void install(QAbstractTextDocumentLayout& layout)
+    {
+        auto* handler = layout.handlerForObject(QTextFormat::ImageObject);
+        if (handler && !dynamic_cast<SpacedImageRenderer*>(handler)) {
+            layout.registerHandler(QTextFormat::ImageObject, new SpacedImageRenderer(layout, *handler));
+        }
+    }
+
+    QSizeF intrinsicSize(QTextDocument* document, int position, const QTextFormat& format) override
+    {
+        return original_.intrinsicSize(document, position, format);
+    }
+
+    void drawObject(QPainter* painter, const QRectF& rect, QTextDocument* document, int position,
+        const QTextFormat& format) override
+    {
+        if (format.hasProperty(PreviewInset)) {
+            const auto picture = format.toImageFormat();
+            const auto image = document->resource(QTextDocument::ImageResource, QUrl(picture.name())).value<QImage>();
+            if (!image.isNull()) {
+                DocumentImage::drawPreview(*painter, rect, picture, image);
+                return;
+            }
+        }
+        original_.drawObject(painter, rect, document, position, format);
+    }
+
+private:
+    SpacedImageRenderer(QAbstractTextDocumentLayout& layout, QTextObjectInterface& original)
+        : QObject(&layout), original_(original)
+    {
+    }
+
+    QTextObjectInterface& original_;
+};
 
 void trackFloatingFrames(QTextDocument& document)
 {
@@ -168,31 +211,31 @@ QImage DocumentImage::preview(const QTextDocument& document) const
     return document.resource(QTextDocument::ImageResource, QUrl(ImageScheme + path)).value<QImage>();
 }
 
+void DocumentImage::drawPreview(QPainter& painter, const QRectF& rect, const QTextImageFormat& format, const QImage& image)
+{
+    const qreal inset = format.doubleProperty(PreviewInset) * rect.width() / format.width();
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(rect.adjusted(inset, 0, -inset, 0), image);
+    painter.restore();
+}
+
 QTextImageFormat DocumentImage::format(const QImage& image, const QTextBlockFormat& paragraph, QTextDocument* document) const
 {
     const auto size = QSizeF(wordExtent(image)) / EmuPerPixel;
     const auto limit = displayLimit(paragraph);
     const auto gap = independent ? 0.0 : qBound(0.0, spacing * 4.0 / 3.0, (limit.width() - 1) / 2);
     const qreal scale = qMin(1.0, qMin((limit.width() - 2 * gap) / size.width(), limit.height() / size.height()));
-    auto name = ImageScheme + path;
     const QSizeF display = size * scale;
-    if (gap > 0) {
-        const QSize canvas(qMax(1, qRound(display.width() + 2 * gap)), qMax(1, qRound(display.height())));
-        name += QStringLiteral("?preview=%1x%2-%3").arg(canvas.width()).arg(canvas.height()).arg(gap);
-        if (!document->resource(QTextDocument::ImageResource, QUrl(name)).isValid()) {
-            QImage padded(canvas, QImage::Format_ARGB32_Premultiplied);
-            padded.fill(Qt::transparent);
-            QPainter painter(&padded);
-            painter.setRenderHint(QPainter::SmoothPixmapTransform);
-            painter.drawImage(QRectF(gap, 0, qMax(1.0, canvas.width() - 2 * gap), canvas.height()), image);
-            painter.end();
-            document->addResource(QTextDocument::ImageResource, QUrl(name), padded);
-        }
-    }
     QTextImageFormat format;
-    format.setName(name);
+    format.setName(ImageScheme + path);
     format.setWidth(display.width() + 2 * gap);
     format.setHeight(display.height());
+    if (gap > 0) {
+        // Reserve space in the layout while keeping the source pixels for painting.
+        format.setProperty(PreviewInset, gap);
+        SpacedImageRenderer::install(*document->documentLayout());
+    }
     format.setProperty(Width, width);
     format.setProperty(Alignment, int(alignment));
     if (spacing > 0) {
@@ -399,3 +442,5 @@ const QString& DocumentImage::alignmentLatexDefinitions()
         "\\newcommand{\\MedleyAlignedPicture}[3]{\\nobreak\\hskip-\\parindent\\makebox[\\dimexpr\\linewidth-\\leftskip-\\rightskip\\relax][#1]{\\raisebox{0pt}[\\dimexpr\\height+#2bp\\relax][\\dimexpr\\depth+#2bp\\relax]{#3}}}\n");
     return definitions;
 }
+
+#include "document_image.moc"
