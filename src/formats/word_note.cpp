@@ -1025,13 +1025,24 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         wordValue(xml, u"w:numId", number);
         xml.writeEndElement();
     }
-    if (block.blockFormat().boolProperty(DocumentImage::LegacyLayout)) {
-        const auto alignment = block.blockFormat().alignment();
+    const auto runs = NoteStyles::runsOf(block);
+    const auto paragraph = block.blockFormat();
+    if (std::ranges::any_of(runs, [](const Run& run) { return run.image.has_value(); })) {
+        // Word clips inline pictures when their line inherits an exact height.
+        const auto heightType = paragraph.lineHeightType();
+        const int minimum = heightType == QTextBlockFormat::MinimumHeight || heightType == QTextBlockFormat::FixedHeight
+            ? qRound(paragraph.lineHeight() * 15) : 0;
+        xml.writeEmptyElement(QStringLiteral("w:spacing"));
+        xml.writeAttribute(QStringLiteral("w:line"), QString::number(minimum));
+        xml.writeAttribute(QStringLiteral("w:lineRule"), QStringLiteral("atLeast"));
+    }
+    if (paragraph.boolProperty(DocumentImage::LegacyLayout)) {
+        const auto alignment = paragraph.alignment();
         wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
             : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
     }
     xml.writeEndElement();
-    for (const auto& run : NoteStyles::runsOf(block)) {
+    for (const auto& run : runs) {
         xml.writeStartElement(QStringLiteral("w:r"));
         if (run.image) {
             if (!images.write(xml, *run.image)) {

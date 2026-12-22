@@ -31,6 +31,27 @@ QByteArray readFile(const QString& path)
     return file.readAll();
 }
 
+void requirePictureLineSpacing(const QByteArray& docx)
+{
+    QString error;
+    const auto parts = ProjectStorage::readZip(docx, error);
+    require(parts.has_value(), error);
+    const auto xml = parts->value(QStringLiteral("word/document.xml"));
+    auto paragraph = xml.indexOf("<w:p>");
+    int pictures = 0;
+    while (paragraph >= 0) {
+        const auto end = xml.indexOf("</w:p>", paragraph);
+        require(end > paragraph, QStringLiteral("Exported paragraph is incomplete"));
+        const auto contents = xml.mid(paragraph, end - paragraph);
+        const bool hasPicture = contents.contains("<w:drawing>");
+        const bool hasMinimum = contents.contains("w:lineRule=\"atLeast\"");
+        require(hasMinimum == hasPicture, QStringLiteral("Only paragraphs with inline pictures should override the inherited line spacing"));
+        pictures += hasPicture;
+        paragraph = xml.indexOf("<w:p>", end);
+    }
+    require(pictures > 0, QStringLiteral("No picture paragraphs to check"));
+}
+
 QByteArray makeWordFixture(const QTemporaryDir& temporary, const QByteArray& image)
 {
     QString error;
@@ -119,6 +140,7 @@ int main(int argc, char** argv)
 
     output = WordNote::exportWithTemplate(reopened, error, saved->resources);
     require(!output.isEmpty(), error);
+    requirePictureLineSpacing(output);
     QTextDocument exported;
     const auto word = WordNote::open(output, exported, error);
     require(bool(word), error);
@@ -174,5 +196,8 @@ int main(int argc, char** argv)
     const auto addedPicture = DocumentImage::standalone(withAddedImage.findBlockByNumber(3));
     require(edited->imageResources().value(originalPicture->path) == imageBytes
         && edited->imageResources().value(addedPicture->path) == jpegBytes, QStringLiteral("Original PNG or added JPEG changed"));
+    output = WordNote::exportWithTemplate(expanded, error, media);
+    require(!output.isEmpty(), error);
+    requirePictureLineSpacing(output);
     return EXIT_SUCCESS;
 }
