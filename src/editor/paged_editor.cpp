@@ -479,11 +479,14 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
         return;
     }
 
+    auto text = source->text();
+    text.remove(QChar::ObjectReplacementCharacter);
+    if (text.isEmpty()) return;
     auto cursor = textCursor();
     const auto first = document()->findBlock(cursor.selectionStart());
     cursor.beginEditBlock();
     // A plain-text fragment can reset the inherited paragraph format after the first line.
-    cursor.insertText(source->text());
+    cursor.insertText(text);
     const auto last = cursor.block();
     for (auto block = first.next(); block.isValid() && block.position() <= last.position(); block = block.next()) {
         PageBreak::instance().setBefore(QTextCursor(block), false);
