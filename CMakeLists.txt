@@ -18,8 +18,12 @@ qt_add_executable(MedleyStew WIN32
     src/document/note_styles.h
     src/document/paragraph_layout.cpp
     src/document/paragraph_layout.h
+    src/document/project_files.cpp
+    src/document/project_files.h
     src/interchange/word/word_note.cpp
     src/interchange/word/word_note.h
+    src/interchange/latex/latex_project.cpp
+    src/interchange/latex/latex_project.h
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
     src/editor/notes_window.cpp
@@ -103,12 +107,19 @@ if(WIN32)
         file(READ "${SAMPLE}" sample)
         file(WRITE "${RUNTIME}/verify.tex"
             "\\documentclass{article}\n\\usepackage{sample-style}\n\\usepackage{xeCJKfntef}\n\\usepackage{graphicx}\n\\begin{document}\n${sample}\\CJKunderline{中文 Latin}\n\\end{document}\n")
+        file(WRITE "${RUNTIME}/verify-project.tex"
+            "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{Default fonts}\nBody \\textbf{bold} \\textit{italic} \\texttt{monospace}.\n\\end{document}\n")
 
         function(compile_fixture result cache)
-            execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TECTONIC_CACHE_DIR=${cache}"
-                "${TECTONIC}" -X compile --untrusted --reruns 0 ${ARGN} verify.tex
-                WORKING_DIRECTORY "${RUNTIME}" TIMEOUT 180
-                RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+            foreach(fixture verify.tex verify-project.tex)
+                execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TECTONIC_CACHE_DIR=${cache}"
+                    "${TECTONIC}" -X compile --untrusted --reruns 0 ${ARGN} "${fixture}"
+                    WORKING_DIRECTORY "${RUNTIME}" TIMEOUT 180
+                    RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+                if(NOT status STREQUAL "0")
+                    break()
+                endif()
+            endforeach()
             set(${result} "${status}" PARENT_SCOPE)
             set(compile_log "${log}\n${errors}" PARENT_SCOPE)
         endfunction()

@@ -37,7 +37,7 @@ public:
     void noteChanged();
     void noteSaved();
     void addResource(const QString& path, const QByteArray& data);
-    void reset(const MedleyResources& resources);
+    void reset(const MedleyResources& resources, const QString& entry);
 
 signals:
     void editorZoomRequested(int steps);
@@ -82,6 +82,7 @@ private:
     QByteArray compilingSource_;
     QByteArray displayedSource_;
     MedleyResources resources_;
+    QString entry_ = QStringLiteral("main.tex");
     PageMode pageMode_ = PageMode::Continuous;
     bool active_ = false;
     bool comparing_ = false;

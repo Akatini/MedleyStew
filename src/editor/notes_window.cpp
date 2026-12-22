@@ -6,6 +6,7 @@
 #include "document/document_image.h"
 #include "document/note_styles.h"
 #include "interchange/word/word_note.h"
+#include "interchange/latex/latex_project.h"
 #include "style_dialog.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
@@ -29,6 +30,7 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -208,11 +210,15 @@ NotesWindow::NotesWindow(QWidget* parent)
     };
     addCommand(fileMenu, tr("新建"), QKeySequence::New, &NotesWindow::createNote);
     addCommand(fileMenu, tr("打开"), QKeySequence::Open, &NotesWindow::openNote);
+    fileMenu->addAction(tr("打开 LaTeX 文件夹…"), this, &NotesWindow::openLatexFolder);
     fileMenu->addSeparator();
     addCommand(fileMenu, tr("保存"), QKeySequence::Save, [this] { saveNote(); });
     addCommand(fileMenu, tr("另存为"), QKeySequence::SaveAs, [this] { saveNote(true); });
     fileMenu->addSeparator();
     fileMenu->addAction(tr("按模板导出 DOCX…"), this, &NotesWindow::exportWord);
+    auto* exportLatex = fileMenu->addMenu(tr("导出 LaTeX 项目"));
+    exportLatex->addAction(tr("ZIP 压缩包…"), this, [this] { exportLatexProject(true); });
+    exportLatex->addAction(tr("文件夹…"), this, [this] { exportLatexProject(false); });
     fileMenu->addAction(tr("导出 PDF…"), this, &NotesWindow::exportPdf);
     auto* undo = addCommand(editMenu, tr("撤销"), QKeySequence::Undo, [this] {
         if (sourceMode_) {
@@ -732,6 +738,7 @@ void NotesWindow::createNote()
     if (confirmClose()) {
         wordNote_.reset();
         resources_.clear();
+        entry_ = QStringLiteral("main.tex");
         NoteStyles::loadJournal(*editor_->document());
         finishLoad({}, tr("未命名笔记"));
     }
@@ -740,18 +747,22 @@ void NotesWindow::createNote()
 void NotesWindow::openNote()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("打开笔记"), path_,
-        tr("可编辑文档 (*.medley *.docx *.tex *.txt);;MedleyStew 文档 (*.medley);;Word 文档 (*.docx);;LaTeX 笔记 (*.tex);;文本笔记 (*.txt)"));
+        tr("可编辑文档 (*.medley *.docx *.tex *.txt *.zip);;MedleyStew 文档 (*.medley);;Word 文档 (*.docx);;LaTeX 项目 (*.zip);;LaTeX 笔记 (*.tex);;文本笔记 (*.txt)"));
     if (path.isEmpty() || !confirmClose()) {
         return;
     }
 
+    const QFileInfo info(path);
+    const auto extension = info.suffix().toLower();
+    if (extension == QStringLiteral("zip")) {
+        importLatexProject(path);
+        return;
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         QMessageBox::warning(this, tr("无法打开笔记"), file.errorString());
         return;
     }
-    const QFileInfo info(path);
-    const auto extension = info.suffix().toLower();
     const bool packaged = extension == QStringLiteral("medley");
     const QByteArray bytes = packaged ? file.read(MedleyFile::MaxArchiveSize + 1) : file.readAll();
     if (file.error() != QFileDevice::NoError) {
@@ -767,6 +778,7 @@ void NotesWindow::openNote()
         }
         wordNote_ = std::move(word);
         resources_.clear();
+        entry_ = QStringLiteral("main.tex");
         finishLoad(path, info.completeBaseName());
         if (wordNote_->hasUnmappedContent()) {
             QMessageBox::information(this, tr("已打开 Word 原稿"),
@@ -774,7 +786,6 @@ void NotesWindow::openNote()
         }
         return;
     }
-    QString text;
     if (packaged) {
         QString error;
         auto note = MedleyFile::open(bytes, error);
@@ -782,40 +793,81 @@ void NotesWindow::openNote()
             QMessageBox::warning(this, tr("无法打开笔记"), error);
             return;
         }
-        text = std::move(note->source);
-        resources_ = std::move(note->resources);
-    } else {
-        QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-        text = decoder.decode(bytes);
-        if (decoder.hasError()) {
-            QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择 UTF-8 编码的文本文件。"));
+        loadLatexDocument(std::move(*note), path, info.completeBaseName(), true);
+        return;
+    }
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    const QString text = decoder.decode(bytes);
+    if (decoder.hasError()) {
+        QMessageBox::warning(this, tr("无法打开笔记"), tr("请选择 UTF-8 编码的文本文件。"));
+        return;
+    }
+    if (extension == QStringLiteral("tex")) {
+        loadLatexDocument(MedleyFile{text, {}}, path, info.completeBaseName(), false);
+        return;
+    }
+    wordNote_.reset();
+    resources_.clear();
+    entry_ = QStringLiteral("main.tex");
+    NoteStyles::loadJournal(*editor_->document(), text);
+    finishLoad(path, info.completeBaseName());
+}
+
+void NotesWindow::openLatexFolder()
+{
+    const auto folder = QFileDialog::getExistingDirectory(this, tr("打开 LaTeX 文件夹"), QFileInfo(path_).absolutePath());
+    if (!folder.isEmpty() && confirmClose()) {
+        importLatexProject(folder);
+    }
+}
+
+void NotesWindow::importLatexProject(const QString& path)
+{
+    QString error;
+    auto files = LatexProject::read(path, error);
+    const auto entries = files ? LatexProject::entryPoints(*files) : QStringList{};
+    if (entries.isEmpty()) {
+        QMessageBox::warning(this, tr("无法打开 LaTeX 项目"), files ? tr("项目中没有 .tex 文件。") : error);
+        return;
+    }
+    auto entry = entries.first();
+    if (entries.size() > 1) {
+        bool accepted = false;
+        entry = QInputDialog::getItem(this, tr("选择 LaTeX 入口"), tr("入口文件"), entries, 0, false, &accepted);
+        if (!accepted) {
             return;
         }
-        resources_.clear();
     }
+    auto note = MedleyFile::fromProject(std::move(*files), entry, error);
+    if (!note) {
+        QMessageBox::warning(this, tr("无法打开 LaTeX 项目"), error);
+        return;
+    }
+    const QFileInfo origin(path);
+    loadLatexDocument(std::move(*note), {}, origin.isDir() ? origin.fileName() : origin.completeBaseName(), true);
+}
 
+void NotesWindow::loadLatexDocument(MedleyFile note, const QString& path, const QString& name, bool preserveSource)
+{
     wordNote_.reset();
-    if (!packaged && extension != QStringLiteral("tex")) {
-        NoteStyles::loadJournal(*editor_->document(), text);
-        finishLoad(path, info.completeBaseName());
-        return;
-    }
+    resources_ = std::move(note.resources);
+    entry_ = std::move(note.entry);
     QString upgradedSource;
-    if (!NoteStyles::fromLatex(*editor_->document(), text, false, &upgradedSource, resources_)) {
+    if (!NoteStyles::fromLatex(*editor_->document(), note.source, false, &upgradedSource, resources_)) {
         NoteStyles::loadPlainText(*editor_->document(), {});
-        finishLoad(path, info.completeBaseName(), &text);
+        finishLoad(path, name, &note.source);
         return;
     }
-    const bool canShowPage = NoteStyles::toLatex(*editor_->document()).trimmed() == upgradedSource.trimmed();
-    // Open recognized generated notes with the current font-loading definitions.
-    finishLoad(path, info.completeBaseName(), canShowPage ? nullptr : &text);
+    const auto generated = NoteStyles::toLatex(*editor_->document());
+    const bool canShowPage = preserveSource ? generated == note.source : generated.trimmed() == upgradedSource.trimmed();
+    finishLoad(path, name, canShowPage ? nullptr : &note.source);
 }
 
 bool NotesWindow::saveNote(bool choosePath)
 {
     QString path = path_;
     auto extension = QFileInfo(path).suffix().toLower();
-    const bool hasResources = !resources_.isEmpty();
+    const bool hasResources = !resources_.isEmpty() || entry_ != QStringLiteral("main.tex");
     const bool canSaveWord = wordNote_ && !hasResources;
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && extension == QStringLiteral("tex"))
@@ -863,7 +915,7 @@ bool NotesWindow::saveNote(bool choosePath)
         return false;
     }
     if (saveMedley) {
-        if (!MedleyFile{latexForOutput(), resources_}.save(path, error)) {
+        if (!MedleyFile{latexForOutput(), resources_, entry_}.save(path, error)) {
             QMessageBox::warning(this, tr("无法保存笔记"), error);
             return false;
         }
@@ -940,7 +992,7 @@ void NotesWindow::insertImage()
             }
         }
         updated.insert(image.path, bytes);
-        if (!MedleyFile::canStoreResources(updated)) {
+        if (!MedleyFile::canStoreResources(updated, entry_)) {
             QMessageBox::warning(this, tr("无法插入图片"), tr("加入此图片会超出文档资源的大小或数量限制。"));
             return;
         }
@@ -1037,6 +1089,35 @@ void NotesWindow::exportWord()
     }
 }
 
+void NotesWindow::exportLatexProject(bool asZip)
+{
+    if (wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::warning(this, tr("无法导出 LaTeX 项目"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+        return;
+    }
+    const auto folder = path_.isEmpty() ? QString{} : QFileInfo(path_).absolutePath();
+    QFileDialog destination(this, asZip ? tr("导出 LaTeX ZIP") : tr("导出 LaTeX 文件夹"), folder,
+        asZip ? tr("ZIP 压缩包 (*.zip)") : QString{});
+    destination.setAcceptMode(QFileDialog::AcceptSave);
+    destination.selectFile(name_ + QStringLiteral("-LaTeX"));
+    if (asZip) {
+        destination.setDefaultSuffix(QStringLiteral("zip"));
+    }
+    if (destination.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto path = destination.selectedFiles().first();
+    if (asZip && QFileInfo(path).suffix().compare(u"zip", Qt::CaseInsensitive) != 0) {
+        QMessageBox::warning(this, tr("无法导出 LaTeX 项目"), tr("请使用 .zip 文件扩展名。"));
+        return;
+    }
+    QString error;
+    const auto files = MedleyFile{latexForOutput(), resources_, entry_}.projectFiles(error);
+    if (!files || !LatexProject::write(path, *files, asZip, error)) {
+        QMessageBox::warning(this, tr("无法导出 LaTeX 项目"), error);
+    }
+}
+
 void NotesWindow::exportPdf()
 {
     const auto showError = [this](const QString& details, bool canRetry = false) {
@@ -1100,7 +1181,7 @@ void NotesWindow::exportPdf()
         error = details;
         progress.accept();
     });
-    QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export, resources_); });
+    QTimer::singleShot(0, &progress, [&] { compiler.compile(source, LatexCompiler::Job::Export, resources_, entry_); });
     if (progress.exec() != QDialog::Accepted) {
         return;
     }
@@ -1158,12 +1239,14 @@ void NotesWindow::finishLoad(const QString& path, const QString& name, const QSt
     editor_->document()->setModified(false);
     sourceBase_.clear();
     sourceEditor_->setPlainText(rawSource ? *rawSource : QString{});
+    loadedSource_ = rawSource ? *rawSource : QString{};
+    loadedEditorText_ = rawSource ? sourceEditor_->document()->toRawText().replace(QChar::ParagraphSeparator, u'\n') : QString{};
     setEditorMode(rawSource != nullptr);
     updateTitle();
     updateCount();
     updateStyleGallery();
     updatePagePosition();
-    reviewPane_->reset(resources_);
+    reviewPane_->reset(resources_, entry_);
     focusEditor();
 }
 
@@ -1305,7 +1388,8 @@ bool NotesWindow::isNoteModified() const
 
 QString NotesWindow::sourceText() const
 {
-    return sourceEditor_->document()->toRawText().replace(QChar::ParagraphSeparator, u'\n');
+    const auto text = sourceEditor_->document()->toRawText().replace(QChar::ParagraphSeparator, u'\n');
+    return !loadedSource_.isNull() && text == loadedEditorText_ ? loadedSource_ : text;
 }
 
 QString NotesWindow::latexForOutput() const

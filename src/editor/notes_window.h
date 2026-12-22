@@ -39,10 +39,14 @@ protected:
 private:
     void createNote();
     void openNote();
+    void openLatexFolder();
+    void importLatexProject(const QString& path);
+    void loadLatexDocument(MedleyFile note, const QString& path, const QString& name, bool preserveSource);
     bool saveNote(bool choosePath = false);
     void insertImage();
     void editImage();
     void exportWord();
+    void exportLatexProject(bool asZip);
     void exportPdf();
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name, const QString* rawSource = nullptr);
@@ -90,7 +94,10 @@ private:
     QString name_;
     // Source text already represented by the page document.
     QString sourceBase_;
+    QString loadedSource_;
+    QString loadedEditorText_;
     bool sourceMode_ = false;
     MedleyResources resources_;
+    QString entry_ = QStringLiteral("main.tex");
     std::unique_ptr<WordNote> wordNote_;
 };

@@ -1,24 +1,25 @@
 #pragma once
 
-#include <QByteArray>
-#include <QMap>
-#include <QString>
+#include "project_files.h"
 
 #include <optional>
 
-using MedleyResources = QMap<QString, QByteArray>;
+using MedleyResources = ProjectFiles;
 
 class MedleyFile final
 {
 public:
-    static constexpr qsizetype MaxResourceSize = 32 * 1024 * 1024;
-    static constexpr qsizetype MaxArchiveSize = 145 * 1024 * 1024;
+    static constexpr qsizetype MaxResourceSize = ProjectStorage::MaxFileSize;
+    static constexpr qsizetype MaxArchiveSize = ProjectStorage::MaxZipSize;
     static bool isResourcePath(QStringView path);
-    static bool canStoreResources(const MedleyResources& resources);
+    static bool canStoreResources(const MedleyResources& resources, const QString& entry = QStringLiteral("main.tex"));
+    static std::optional<MedleyFile> fromProject(ProjectFiles files, const QString& entry, QString& error);
     static std::optional<MedleyFile> open(const QByteArray& contents, QString& error);
 
     bool save(const QString& path, QString& error) const;
+    std::optional<ProjectFiles> projectFiles(QString& error) const;
 
     QString source;
     MedleyResources resources;
+    QString entry = QStringLiteral("main.tex");
 };

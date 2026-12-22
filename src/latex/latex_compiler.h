@@ -22,7 +22,8 @@ public:
     ~LatexCompiler() override;
 
     bool isRunning() const;
-    void compile(const QByteArray& source, Job job, const MedleyResources& resources = {});
+    void compile(const QByteArray& source, Job job, const MedleyResources& resources = {},
+                 const QString& entry = QStringLiteral("note.tex"));
     void cancel();
 
 signals:
@@ -40,4 +41,6 @@ private:
     bool trackSourcePages_ = false;
     bool cancelling_ = false;
     bool timedOut_ = false;
+    QString entry_;
+    QString outputStem_;
 };

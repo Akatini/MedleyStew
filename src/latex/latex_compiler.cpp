@@ -12,7 +12,7 @@
 
 namespace {
 
-QMap<int, int> readSourcePages(const QString& path)
+QMap<int, int> readSourcePages(const QString& path, const QByteArray& entry)
 {
 #ifdef Q_OS_WIN
     auto* input = gzopen_w(path.toStdWString().c_str(), "rb");
@@ -32,8 +32,9 @@ QMap<int, int> readSourcePages(const QString& path)
         if (inputTag == 0 && record.startsWith("Input:")) {
             const auto separator = record.indexOf(':', 6);
             if (separator > 6) {
-                const auto filename = record.sliced(separator + 1).trimmed();
-                if (filename == "note.tex" || filename.endsWith("/note.tex") || filename.endsWith("\\note.tex")) {
+                auto filename = record.sliced(separator + 1).trimmed().toByteArray();
+                filename.replace('\\', '/');
+                if (filename == entry || filename.endsWith('/' + entry)) {
                     inputTag = record.sliced(6, separator - 6).toInt();
                 }
             }
@@ -93,7 +94,7 @@ bool LatexCompiler::isRunning() const
     return job_ != nullptr;
 }
 
-void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResources& resources)
+void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResources& resources, const QString& entry)
 {
     if (isRunning()) {
         return;
@@ -115,39 +116,28 @@ void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResou
         fail(Error::Compile, tr("无法在程序目录中创建编译目录。"));
         return;
     }
-    QString writeError;
-    {
-        QFile input(job_->filePath(QStringLiteral("note.tex")));
-        if (!input.open(QIODevice::WriteOnly) || input.write(source) != source.size() || !input.flush()) {
-            writeError = input.errorString();
-        }
-    }
-    if (!writeError.isEmpty()) {
-        fail(Error::Compile, writeError);
-        return;
-    }
-    if (!MedleyFile::canStoreResources(resources)) {
+    if (!MedleyFile::canStoreResources(resources, entry)) {
         fail(Error::Compile, tr("文档资源的路径或大小不符合 .medley 格式要求。"));
         return;
     }
-    for (auto it = resources.cbegin(); it != resources.cend(); ++it) {
-        const auto path = job_->filePath(it.key());
-        if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-            fail(Error::Compile, tr("无法创建 LaTeX 资源目录。"));
-            return;
-        }
-        QFile resource(path);
-        if (!resource.open(QIODevice::WriteOnly) || resource.write(it.value()) != it.value().size() || !resource.flush()) {
-            const auto error = resource.errorString();
-            resource.close();
-            fail(Error::Compile, error);
-            return;
-        }
+    const auto project = job_->filePath(QStringLiteral("project"));
+    const auto output = job_->filePath(QStringLiteral("output"));
+    if (!QDir().mkpath(output)) {
+        fail(Error::Compile, tr("无法创建 LaTeX 输出目录。"));
+        return;
+    }
+    auto files = resources;
+    files.insert(entry, source);
+    QString error;
+    if (!ProjectStorage::writeFiles(project, files, error)) {
+        fail(Error::Compile, error);
+        return;
     }
 
     QStringList arguments{
         QStringLiteral("-X"), QStringLiteral("compile"), QStringLiteral("--untrusted"), QStringLiteral("--only-cached"),
-        QStringLiteral("--bundle"), QUrl::fromLocalFile(bundle).toString(QUrl::FullyEncoded)
+        QStringLiteral("--bundle"), QUrl::fromLocalFile(bundle).toString(QUrl::FullyEncoded),
+        QStringLiteral("--outdir"), output
     };
     trackSourcePages_ = job == Job::Preview;
     if (job != Job::Export) {
@@ -156,14 +146,16 @@ void LatexCompiler::compile(const QByteArray& source, Job job, const MedleyResou
     if (trackSourcePages_) {
         arguments.append(QStringLiteral("--synctex"));
     }
-    arguments.append(QStringLiteral("note.tex"));
+    arguments.append({QStringLiteral("--"), entry});
+    entry_ = entry;
+    outputStem_ = QDir(output).filePath(QFileInfo(entry).completeBaseName());
 
     cancelling_ = false;
     timedOut_ = false;
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("TECTONIC_CACHE_DIR"), runtime.filePath(QStringLiteral("cache")));
     process_.setProcessEnvironment(environment);
-    process_.setWorkingDirectory(job_->path());
+    process_.setWorkingDirectory(project);
     deadline_.start(job == Job::Export ? 30000 : 8000);
     process_.start(program, arguments);
 }
@@ -203,7 +195,7 @@ void LatexCompiler::finish(int exitCode, QProcess::ExitStatus exitStatus)
     }
     QByteArray pdf;
     {
-        QFile output(job_->filePath(QStringLiteral("note.pdf")));
+        QFile output(outputStem_ + QStringLiteral(".pdf"));
         if (output.open(QIODevice::ReadOnly)) {
             pdf = output.readAll();
             if (output.error() != QFileDevice::NoError) {
@@ -216,7 +208,7 @@ void LatexCompiler::finish(int exitCode, QProcess::ExitStatus exitStatus)
         return;
     }
     const auto sourcePages = trackSourcePages_
-        ? readSourcePages(job_->filePath(QStringLiteral("note.synctex.gz"))) : QMap<int, int>{};
+        ? readSourcePages(outputStem_ + QStringLiteral(".synctex.gz"), entry_.toUtf8()) : QMap<int, int>{};
     job_.reset();
     emit ready(pdf, sourcePages);
 }
