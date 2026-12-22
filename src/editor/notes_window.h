@@ -8,6 +8,7 @@
 #include <memory>
 
 class QButtonGroup;
+class QAction;
 class QCloseEvent;
 class QFrame;
 class QGridLayout;
@@ -45,7 +46,7 @@ private:
     bool saveNote(bool choosePath = false);
     void insertImage();
     void editImage();
-    void exportWord();
+    void exportWord(bool preserveOriginal);
     void exportLatexProject(bool asZip);
     void exportPdf();
     bool confirmClose();
@@ -54,7 +55,7 @@ private:
     QPushButton* createStyleCard(QWidget* parent, const QString& label, bool numbered = false);
     void switchEditor(bool source);
     void setEditorMode(bool source);
-    bool applySourceToPage();
+    bool applySourceToPage(bool explainFailure = true);
     bool isNoteModified() const;
     QString sourceText() const;
     QString latexForOutput() const;
@@ -90,6 +91,7 @@ private:
     QPushButton* sourceModeButton_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QLabel* pagePosition_ = nullptr;
+    QAction* exportWordOriginal_ = nullptr;
     QString path_;
     QString name_;
     // Source text already represented by the page document.

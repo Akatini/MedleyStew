@@ -1,6 +1,7 @@
 #include "medley_file.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -13,9 +14,12 @@ namespace {
 constexpr qsizetype MaxResources = 512;
 constexpr qsizetype MaxSource = 16 * 1024 * 1024;
 constexpr qsizetype MaxTotal = 128 * 1024 * 1024;
+constexpr qsizetype MaxParagraphMap = 16 * 1024 * 1024;
 const auto Manifest = QStringLiteral("manifest.json");
 const auto MainTex = QStringLiteral("main.tex");
 const auto ProjectPrefix = QStringLiteral("project/");
+const auto WordDocument = QStringLiteral("word/original.docx");
+const auto WordParagraphs = QStringLiteral("word/paragraphs.json");
 
 QString message(const char* text)
 {
@@ -24,7 +28,7 @@ QString message(const char* text)
 
 bool canWriteVersionOne(const MedleyFile& document)
 {
-    return document.entry == MainTex
+    return !document.wordOrigin && document.entry == MainTex
         && std::all_of(document.resources.keyBegin(), document.resources.keyEnd(), MedleyFile::isResourcePath);
 }
 
@@ -92,6 +96,27 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
     }
     const auto version = manifest.value("version").toInt();
     const auto entry = manifest.value("entry").toString();
+    std::optional<MedleyWordOrigin> wordOrigin;
+    if (version == 3) {
+        auto original = archive->take(WordDocument);
+        const auto map = archive->take(WordParagraphs);
+        if (original.isEmpty() || map.size() > MaxParagraphMap) {
+            return {};
+        }
+        const auto json = QJsonDocument::fromJson(map);
+        if (!json.isArray()) {
+            return {};
+        }
+        QList<int> links;
+        for (const auto value : json.array()) {
+            const auto link = value.toInt(-1);
+            if (link < 0) {
+                return {};
+            }
+            links.append(link);
+        }
+        wordOrigin = MedleyWordOrigin{std::move(original), std::move(links)};
+    }
     ProjectFiles files;
     if (version == 1) {
         if (entry != MainTex) {
@@ -103,7 +128,7 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
             }
         }
         files = std::move(*archive);
-    } else if (version == 2) {
+    } else if (version == 2 || version == 3) {
         for (auto it = archive->cbegin(); it != archive->cend(); ++it) {
             if (!it.key().startsWith(ProjectPrefix)) {
                 return {};
@@ -114,7 +139,11 @@ std::optional<MedleyFile> MedleyFile::open(const QByteArray& contents, QString& 
         error = message("此 .medley 文件使用了当前版本尚未支持的格式。");
         return {};
     }
-    return fromProject(std::move(files), entry, error);
+    auto note = fromProject(std::move(files), entry, error);
+    if (note) {
+        note->wordOrigin = std::move(wordOrigin);
+    }
+    return note;
 }
 
 std::optional<ProjectFiles> MedleyFile::projectFiles(QString& error) const
@@ -145,8 +174,21 @@ bool MedleyFile::save(const QString& path, QString& error) const
         files = std::move(project);
     }
     const auto manifest = QJsonDocument(QJsonObject{
-        {"format", QStringLiteral("MedleyStew")}, {"version", versionOne ? 1 : 2}, {"entry", entry}
+        {"format", QStringLiteral("MedleyStew")}, {"version", wordOrigin ? 3 : versionOne ? 1 : 2}, {"entry", entry}
     }).toJson(QJsonDocument::Compact);
     files->insert(Manifest, manifest);
+    if (wordOrigin) {
+        QJsonArray links;
+        for (const int link : wordOrigin->paragraphLinks) {
+            links.append(link);
+        }
+        const auto map = QJsonDocument(links).toJson(QJsonDocument::Compact);
+        if (wordOrigin->document.isEmpty() || wordOrigin->document.size() > MaxResourceSize || map.size() > MaxParagraphMap) {
+            error = message("附带的 DOCX 原稿或段落记录超过 .medley 格式限制。");
+            return false;
+        }
+        files->insert(WordDocument, wordOrigin->document);
+        files->insert(WordParagraphs, map);
+    }
     return ProjectStorage::writeZip(path, *files, error);
 }

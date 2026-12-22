@@ -1046,22 +1046,40 @@ bool WordNote::isGalleryStyle(int id) const
     return !package_->styleLibrary.contains(id) || package_->galleryStyles.contains(id);
 }
 
-bool WordNote::applyLatex(QTextDocument& document, const QString& source) const
+const QByteArray& WordNote::originalBytes() const
+{
+    return package_->original;
+}
+
+QList<int> WordNote::paragraphLinks(const QTextDocument& document) const
 {
     QList<int> links;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         links.append(block.blockFormat().intProperty(SourceParagraph));
     }
+    return links;
+}
+
+void WordNote::restoreParagraphLinks(QTextDocument& document, const QList<int>& links) const
+{
+    if (links.size() != document.blockCount()) {
+        return;
+    }
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        auto format = block.blockFormat();
+        format.setProperty(SourceParagraph, links.at(block.blockNumber()));
+        QTextCursor(block).setBlockFormat(format);
+    }
+}
+
+bool WordNote::applyLatex(QTextDocument& document, const QString& source, const MedleyResources& resources) const
+{
+    const auto links = paragraphLinks(document);
     QTextCursor edit(&document);
     edit.beginEditBlock();
-    const bool applied = NoteStyles::fromLatex(document, source, true);
-    if (applied && links.size() == document.blockCount()) {
-        // Preserve original paragraph links for the DOCX save checks.
-        for (auto block = document.begin(); block.isValid(); block = block.next()) {
-            auto format = block.blockFormat();
-            format.setProperty(SourceParagraph, links.at(block.blockNumber()));
-            QTextCursor(block).setBlockFormat(format);
-        }
+    const bool applied = NoteStyles::fromLatex(document, source, true, nullptr, resources);
+    if (applied) {
+        restoreParagraphLinks(document, links);
     }
     edit.endEditBlock();
     return applied;
@@ -1072,17 +1090,21 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error) const
     const auto heading = NoteStyles::headingStyle(document);
     const NoteStyles::HeadingStyle defaultHeading;
     const auto currentStyles = NoteStyles::documentStyles(document);
-    if (document.blockCount() != package_->paragraphs.size() ||
+    const bool emptyBody = package_->paragraphs.isEmpty() && document.isEmpty();
+    if ((!emptyBody && document.blockCount() != package_->paragraphs.size()) ||
         heading.size != defaultHeading.size || heading.font != defaultHeading.font) {
-        error = message("原稿保存支持现有段落的文字和样式引用。段落结构有变化时，请另存为 LaTeX 或按模板导出新 DOCX。");
+        error = message("按原稿导出支持现有段落的文字和样式引用。段落结构的改动可以保存在 .medley 文档中。");
         return {};
     }
     for (auto it = package_->styleLibrary.cbegin(); it != package_->styleLibrary.cend(); ++it) {
         const auto current = currentStyles.constFind(it.key());
         if (current == currentStyles.cend() || current.value() != it.value()) {
-            error = message("原稿样式定义已修改。请按模板导出新 DOCX，或另存为 LaTeX。");
+            error = message("样式定义的改动可以保存在 .medley 文档中。导出新样式请使用按模板导出。");
             return {};
         }
+    }
+    if (emptyBody) {
+        return package_->original;
     }
     QList<Replacement> changes;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
@@ -1131,7 +1153,7 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error) const
             !validStyle ||
             PageBreak::instance().isBefore(block) != original.paragraph.pageBreak ||
             !compareParagraph(block, original, changes)) {
-            error = QObject::tr("第 %1 段的修改超出了原稿往返范围。请另存为 LaTeX，或按模板导出新 DOCX。")
+            error = QObject::tr("第 %1 段的修改超出了原稿往返范围。可保存为 .medley 保留改动。")
                 .arg(block.blockNumber() + 1);
             return {};
         }

@@ -2,9 +2,16 @@
 
 #include "project_files.h"
 
+#include <QList>
+
 #include <optional>
 
 using MedleyResources = ProjectFiles;
+
+struct MedleyWordOrigin {
+    QByteArray document;
+    QList<int> paragraphLinks;
+};
 
 class MedleyFile final
 {
@@ -22,4 +29,5 @@ public:
     QString source;
     MedleyResources resources;
     QString entry = QStringLiteral("main.tex");
+    std::optional<MedleyWordOrigin> wordOrigin;
 };

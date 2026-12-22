@@ -55,7 +55,8 @@ bool addEntry(zip_t* archive, const QString& path, const QByteArray& contents)
     input.release();
     const auto suffix = QFileInfo(path).suffix().toLower();
     const bool compressed = suffix == QStringLiteral("png") || suffix == QStringLiteral("jpg")
-        || suffix == QStringLiteral("jpeg") || suffix == QStringLiteral("pdf") || suffix == QStringLiteral("zip");
+        || suffix == QStringLiteral("jpeg") || suffix == QStringLiteral("pdf") || suffix == QStringLiteral("zip")
+        || suffix == QStringLiteral("docx");
     return zip_set_file_compression(archive, index, compressed ? ZIP_CM_STORE : ZIP_CM_DEFLATE, 0) == 0;
 }
 

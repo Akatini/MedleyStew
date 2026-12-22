@@ -215,7 +215,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     addCommand(fileMenu, tr("保存"), QKeySequence::Save, [this] { saveNote(); });
     addCommand(fileMenu, tr("另存为"), QKeySequence::SaveAs, [this] { saveNote(true); });
     fileMenu->addSeparator();
-    fileMenu->addAction(tr("按模板导出 DOCX…"), this, &NotesWindow::exportWord);
+    fileMenu->addAction(tr("按模板导出 DOCX…"), this, [this] { exportWord(false); });
+    exportWordOriginal_ = fileMenu->addAction(tr("按原稿导出 DOCX…"), this, [this] { exportWord(true); });
     auto* exportLatex = fileMenu->addMenu(tr("导出 LaTeX 项目"));
     exportLatex->addAction(tr("ZIP 压缩包…"), this, [this] { exportLatexProject(true); });
     exportLatex->addAction(tr("文件夹…"), this, [this] { exportLatexProject(false); });
@@ -849,7 +850,17 @@ void NotesWindow::importLatexProject(const QString& path)
 
 void NotesWindow::loadLatexDocument(MedleyFile note, const QString& path, const QString& name, bool preserveSource)
 {
-    wordNote_.reset();
+    std::unique_ptr<WordNote> original;
+    if (note.wordOrigin) {
+        QTextDocument scratch;
+        QString error;
+        original = WordNote::open(note.wordOrigin->document, scratch, error);
+        if (!original) {
+            QMessageBox::warning(this, tr("无法读取附带的 Word 原稿"), error);
+            return;
+        }
+    }
+    wordNote_ = std::move(original);
     resources_ = std::move(note.resources);
     entry_ = std::move(note.entry);
     QString upgradedSource;
@@ -857,6 +868,9 @@ void NotesWindow::loadLatexDocument(MedleyFile note, const QString& path, const 
         NoteStyles::loadPlainText(*editor_->document(), {});
         finishLoad(path, name, &note.source);
         return;
+    }
+    if (wordNote_) {
+        wordNote_->restoreParagraphLinks(*editor_->document(), note.wordOrigin->paragraphLinks);
     }
     const auto generated = NoteStyles::toLatex(*editor_->document());
     const bool canShowPage = preserveSource ? generated == note.source : generated.trimmed() == upgradedSource.trimmed();
@@ -882,7 +896,11 @@ bool NotesWindow::saveNote(bool choosePath)
             filters.append(latexFilter);
         }
         if (canSaveWord) {
-            filters.prepend(wordFilter);
+            if (extension == QStringLiteral("docx")) {
+                filters.prepend(wordFilter);
+            } else {
+                filters.append(wordFilter);
+            }
         }
         QFileDialog dialog(this, tr("保存笔记"), folder, filters.join(QStringLiteral(";;")));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -907,15 +925,20 @@ bool NotesWindow::saveNote(bool choosePath)
         return false;
     }
     QString error;
-    if (!saveWord && wordNote_ && wordNote_->hasUnmappedContent()) {
-        QMessageBox::warning(this, tr("无法转换原稿"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
+    if (!saveMedley && !saveWord && wordNote_ && wordNote_->hasUnmappedContent()) {
+        QMessageBox::warning(this, tr("无法转换原稿"), tr("该原稿含有尚未映射的内容。请保存为 .medley 或 DOCX。"));
         return false;
     }
     if (saveWord && !applySourceToPage()) {
         return false;
     }
     if (saveMedley) {
-        if (!MedleyFile{latexForOutput(), resources_, entry_}.save(path, error)) {
+        MedleyFile note{latexForOutput(), resources_, entry_};
+        if (wordNote_) {
+            auto links = applySourceToPage(false) ? wordNote_->paragraphLinks(*editor_->document()) : QList<int>{};
+            note.wordOrigin = MedleyWordOrigin{wordNote_->originalBytes(), std::move(links)};
+        }
+        if (!note.save(path, error)) {
             QMessageBox::warning(this, tr("无法保存笔记"), error);
             return false;
         }
@@ -930,7 +953,7 @@ bool NotesWindow::saveNote(bool choosePath)
     }
 
     path_ = path;
-    if (!saveWord) {
+    if (!saveWord && !saveMedley) {
         wordNote_.reset();
     }
     name_ = QFileInfo(path).completeBaseName();
@@ -1052,9 +1075,12 @@ void NotesWindow::editImage()
     editor_->setFocus();
 }
 
-void NotesWindow::exportWord()
+void NotesWindow::exportWord(bool preserveOriginal)
 {
-    if (wordNote_ && wordNote_->hasUnmappedContent()) {
+    if (preserveOriginal && !wordNote_) {
+        return;
+    }
+    if (!preserveOriginal && wordNote_ && wordNote_->hasUnmappedContent()) {
         QMessageBox::warning(this, tr("无法按模板导出"), tr("该原稿含有尚未映射的内容。请保存为原格式 DOCX。"));
         return;
     }
@@ -1066,7 +1092,8 @@ void NotesWindow::exportWord()
         return;
     }
     const auto suggested = QFileInfo(path_).dir().filePath(name_ + QStringLiteral("-Word.docx"));
-    auto path = QFileDialog::getSaveFileName(this, tr("按模板导出 DOCX"), suggested, tr("Word 文档 (*.docx)"));
+    auto path = QFileDialog::getSaveFileName(this, preserveOriginal ? tr("按原稿导出 DOCX") : tr("按模板导出 DOCX"),
+        suggested, tr("Word 文档 (*.docx)"));
     if (path.isEmpty()) {
         return;
     }
@@ -1082,7 +1109,8 @@ void NotesWindow::exportWord()
         return;
     }
     QString error;
-    const auto bytes = WordNote::exportWithTemplate(*editor_->document(), error);
+    const auto bytes = preserveOriginal ? wordNote_->save(*editor_->document(), error)
+                                        : WordNote::exportWithTemplate(*editor_->document(), error);
     QSaveFile file(path);
     if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         QMessageBox::warning(this, tr("无法导出 Word 文档"), bytes.isEmpty() ? error : file.errorString());
@@ -1343,7 +1371,7 @@ void NotesWindow::setEditorMode(bool source)
     updateCount();
 }
 
-bool NotesWindow::applySourceToPage()
+bool NotesWindow::applySourceToPage(bool explainFailure)
 {
     if (!sourceMode_) {
         return true;
@@ -1358,15 +1386,17 @@ bool NotesWindow::applySourceToPage()
     QString upgradedSource;
     if (!NoteStyles::fromLatex(candidate, source, false, &upgradedSource, resources_)
         || NoteStyles::toLatex(candidate, &paragraphLines).trimmed() != upgradedSource.trimmed()) {
-        QMessageBox::information(this, tr("保留 LaTeX 源码"),
-            tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .medley。"));
+        if (explainFailure) {
+            QMessageBox::information(this, tr("保留 LaTeX 源码"),
+                tr("当前源码包含页面编辑暂时无法保留的内容。仍可在 LaTeX 编辑中修改、预览 PDF 或保存为 .medley。"));
+        }
         return false;
     }
 
     const bool modified = isNoteModified();
     auto& document = *editor_->document();
-    if (wordNote_ && resources_.isEmpty()) {
-        wordNote_->applyLatex(document, source);
+    if (wordNote_) {
+        wordNote_->applyLatex(document, source, resources_);
     } else {
         NoteStyles::fromLatex(document, source, true, nullptr, resources_);
     }
@@ -1629,6 +1659,7 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
 
 void NotesWindow::updateTitle()
 {
+    exportWordOriginal_->setVisible(bool(wordNote_));
     const auto productName = QCoreApplication::applicationName();
     setWindowTitle(path_.isEmpty() ? productName + "[*]"
                                   : tr("%1[*] · %2").arg(name_, productName));
