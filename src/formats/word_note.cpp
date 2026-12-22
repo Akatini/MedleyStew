@@ -222,6 +222,7 @@ struct WordStyle {
     bool inGallery = false;
     bool isCustom = false;
     int priority = 100000;
+    QString next;
 };
 
 struct ThemeFonts {
@@ -431,6 +432,7 @@ QList<WordStyle> readStyles(const QByteArray& bytes, const ThemeFonts& theme)
                 }
             }
             if (element(xml, u"basedOn")) style.parent = value(xml);
+            if (element(xml, u"next")) style.next = value(xml);
             if (element(xml, u"qFormat")) style.inGallery = enabled(xml);
             if (element(xml, u"pPr") || element(xml, u"rPr")) {
                 readStyleProperties(xml, style);
@@ -929,6 +931,13 @@ QString exportedStyleId(const QTextBlock& block, const QMap<int, NoteStyles::Sty
     return styles.contains(id) ? exportedStyleId(id, replaceNormal) : NoteStyles::wordStyleOf(block);
 }
 
+QString exportedFollowingStyleId(int id, const NoteStyles::StyleSettings& settings,
+    const QMap<int, NoteStyles::StyleSettings>& styles, bool replaceNormal)
+{
+    const int next = NoteStyles::followingStyleId(id, settings, styles);
+    return styles.contains(next) ? exportedStyleId(next, replaceNormal) : NoteStyles::wordStyle(Style(next));
+}
+
 QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool journal, bool replaceNormal)
 {
     QString result;
@@ -960,8 +969,10 @@ QString exportedStyles(const QMap<int, NoteStyles::StyleSettings>& styles, bool 
         if (!journal) {
             wordValue(xml, u"w:basedOn", QStringLiteral("Normal"));
         }
-        if (journal && id != 0) {
-            wordValue(xml, u"w:next", exportedStyleId(0, replaceNormal));
+        const auto next = exportedFollowingStyleId(id, s, styles, replaceNormal);
+        if (!next.isEmpty() && (s.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle
+            || next != exportedStyleId(id, replaceNormal))) {
+            wordValue(xml, u"w:next", next);
         }
         wordValue(xml, u"w:uiPriority", QString::number(priority++));
         xml.writeEmptyElement(QStringLiteral("w:qFormat"));
@@ -1215,12 +1226,20 @@ std::unique_ptr<WordNote> WordNote::open(const QByteArray& bytes, QTextDocument&
     }
     defaultStyle->localId = 0;
     int nextStyleId = 100;
+    QMap<QString, int> wordStyleIds;
     for (auto& style : package->styles) {
         if (style.localId != 0) {
             if (nextStyleId >= 355 || style.id.size() > 253) {
                 continue;
             }
             style.localId = nextStyleId++;
+        }
+        wordStyleIds.insert(style.id, style.localId);
+    }
+    for (auto& style : package->styles) {
+        if (style.localId < 0) continue;
+        if (const auto next = wordStyleIds.constFind(style.next); !style.next.isEmpty() && next != wordStyleIds.cend()) {
+            style.settings.nextStyleId = next.value() == style.localId ? NoteStyles::StyleSettings::SameNextStyle : next.value();
         }
         style.settings.sourceWordId = style.id.left(253);
         package->styleLibrary.insert(style.localId, style.settings);
@@ -1327,8 +1346,13 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
         return {};
     }
     for (auto it = package_->styleLibrary.cbegin(); it != package_->styleLibrary.cend(); ++it) {
+        auto originalStyle = it.value();
         const auto current = currentStyles.constFind(it.key());
-        if (current == currentStyles.cend() || current.value() != it.value()) {
+        if (current != currentStyles.cend() && current->nextStyleId == NoteStyles::StyleSettings::AutomaticNextStyle) {
+            // Older Medley files kept the original Word rule only in the attached DOCX.
+            originalStyle.nextStyleId = NoteStyles::StyleSettings::AutomaticNextStyle;
+        }
+        if (current == currentStyles.cend() || current.value() != originalStyle) {
             error = message("样式定义的改动可以保存在 .medley 文档中。导出新样式请使用按模板导出。");
             return {};
         }
@@ -1542,6 +1566,9 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     const bool replaceNormal = journal && NoteStyles::styleDisplayName(0, documentStyles.value(0), journal) == u"正文";
     bool previousWasList = false;
     QSet<QString> usedStyles;
+    for (auto it = documentStyles.cbegin(); it != documentStyles.cend(); ++it) {
+        usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal));
+    }
     document.documentLayout()->documentSize();
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         usedStyles.insert(exportedStyleId(block, documentStyles, replaceNormal));

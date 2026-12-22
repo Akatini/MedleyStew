@@ -462,10 +462,18 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     }
 
     const auto block = cursor.block();
-    const bool enter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-                       && !event->modifiers().testFlag(Qt::ShiftModifier);
-    const bool bodyOnEnter = !block.textList()
-        && (NoteStyles::styleOf(block) != NoteStyles::Style::Body || block.blockFormat().headingLevel() > 0);
+    const bool enter = event->matches(QKeySequence::InsertParagraphSeparator);
+    int nextStyleId = -1;
+    if (enter) {
+        const int currentStyleId = NoteStyles::styleIdOf(block);
+        const auto styles = NoteStyles::documentStyles(*document());
+        const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
+            : NoteStyles::styleSettings(*document(), currentStyleId);
+        const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles);
+        if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle) {
+            nextStyleId = following;
+        }
+    }
     const bool changesText = enter || !event->text().isEmpty() || event->matches(QKeySequence::Cut)
         || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete;
     auto first = document()->findBlock(cursor.selectionStart());
@@ -478,22 +486,22 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     }
     const bool updateAlignment = changesText
         && (DocumentImage::paragraphAlignment(first) || (first != last && DocumentImage::paragraphAlignment(last)));
-    if (!updateAlignment && (!enter || (!beginsPage && !bodyOnEnter))) {
+    if (!updateAlignment && (!enter || (!beginsPage && nextStyleId < 0))) {
         QTextEdit::keyPressEvent(event);
         return;
     }
 
-    const int previousBlock = cursor.blockNumber();
+    const int insertion = cursor.selectionStart();
     const int scrollPosition = verticalScrollBar()->value();
     cursor.beginEditBlock();
     QTextEdit::keyPressEvent(event);
     auto next = textCursor();
-    const bool newParagraph = enter && next.blockNumber() != previousBlock && next.atBlockStart();
+    const bool newParagraph = enter && next.position() == insertion + 1 && next.atBlockStart();
     if (newParagraph) {
         pageBreak.setBefore(next, false);
-        if (bodyOnEnter) {
-            const auto body = NoteStyles::styleSettings(*document(), int(NoteStyles::Style::Body));
-            NoteStyles::applyStyle(next, body.base, {}, int(NoteStyles::Style::Body));
+        if (nextStyleId >= 0) {
+            const auto nextSettings = NoteStyles::styleSettings(*document(), nextStyleId);
+            NoteStyles::applyStyle(next, nextSettings.base, {}, nextStyleId);
         }
     }
     if (updateAlignment) {

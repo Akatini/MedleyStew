@@ -97,14 +97,18 @@ QByteArray encodeStyles(const QMap<int, StyleSettings>& styles)
         const auto& p = s.paragraph;
         QJsonArray entry{it.key(), s.name, int(s.base), s.chineseFont, s.latinFont, s.color.name(),
             s.size, p.line.value, p.indent.value, p.before.value, p.after.value, int(s.alignment), s.bold, s.italic, s.underline};
-        if (!p.usesLegacyFormat() || s.outlineLevel != 0 || !s.sourceWordId.isEmpty()) {
+        const bool hasNext = s.nextStyleId != StyleSettings::AutomaticNextStyle;
+        if (!p.usesLegacyFormat() || s.outlineLevel != 0 || !s.sourceWordId.isEmpty() || hasNext) {
             QJsonArray options{int(p.line.rule), int(p.indentKind), int(p.indent.unit), int(p.before.unit),
                 int(p.after.unit), p.left.value, int(p.left.unit), p.right.value, int(p.right.unit)};
-            if (s.outlineLevel != 0 || !s.sourceWordId.isEmpty()) {
+            if (s.outlineLevel != 0 || !s.sourceWordId.isEmpty() || hasNext) {
                 options.append(s.outlineLevel);
             }
-            if (!s.sourceWordId.isEmpty()) {
+            if (!s.sourceWordId.isEmpty() || hasNext) {
                 options.append(s.sourceWordId);
+            }
+            if (hasNext) {
+                options.append(s.nextStyleId);
             }
             entry.append(options);
         }
@@ -126,7 +130,7 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
     for (const auto value : json.array()) {
         const auto a = value.toArray();
         const auto units = a.size() == 16 ? a[15].toArray() : QJsonArray{};
-        if (a.size() != 15 && (units.size() < 9 || units.size() > 11)) {
+        if (a.size() != 15 && (units.size() < 9 || units.size() > 12)) {
             return {};
         }
         const int id = a[0].toInt(-1);
@@ -149,7 +153,8 @@ std::optional<QMap<int, StyleSettings>> decodeStyles(const QByteArray& bytes)
         const StyleSettings s{a[1].toString(), static_cast<Style>(base), a[3].toString(), a[4].toString(),
             QColor(a[5].toString()), a[6].toDouble(), p, Qt::Alignment(a[11].toInt()),
             a[12].toBool(), a[13].toBool(), a[14].toBool(), units.size() >= 10 ? units[9].toInt(-1) : 0,
-            units.size() == 11 ? units[10].toString() : QString{}};
+            units.size() >= 11 ? units[10].toString() : QString{},
+            units.size() == 12 ? units[11].toInt(StyleSettings::AutomaticNextStyle) : StyleSettings::AutomaticNextStyle};
         const bool fonts = isStyleFontName(s.chineseFont) && isStyleFontName(s.latinFont);
         const bool alignment = s.alignment == Qt::AlignLeft || s.alignment == Qt::AlignRight
             || s.alignment == Qt::AlignHCenter || s.alignment == Qt::AlignJustify;
@@ -848,6 +853,15 @@ StyleSettings styleSettings(const QTextDocument& document, int id)
     result.paragraph.after.value = spec.spaceAfter;
     result.alignment = spec.alignment;
     return result;
+}
+
+int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles)
+{
+    const int next = settings.nextStyleId;
+    if (next == StyleSettings::SameNextStyle) return id;
+    if (next >= 0 && (next < int(definitions.size()) || styles.contains(next))) return next;
+    const bool returnToBody = settings.base != Style::Checklist && (settings.base != Style::Body || settings.outlineLevel > 0);
+    return returnToBody ? int(Style::Body) : id;
 }
 
 QTextCharFormat characterFormat(const StyleSettings& settings)

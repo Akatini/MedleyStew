@@ -43,6 +43,8 @@ struct Paragraph {
 };
 
 struct StyleSettings {
+    static constexpr int AutomaticNextStyle = -1;
+    static constexpr int SameNextStyle = -2;
     QString name;
     Style base = Style::Body;
     QString chineseFont = QStringLiteral("SimSun");
@@ -56,6 +58,7 @@ struct StyleSettings {
     bool underline = false;
     int outlineLevel = 0;
     QString sourceWordId;
+    int nextStyleId = AutomaticNextStyle;
     bool operator==(const StyleSettings&) const = default;
 };
 
@@ -80,6 +83,7 @@ QList<int> styleOrder(const QMap<int, StyleSettings>& styles);
 QString styleDisplayName(int id, const StyleSettings& setting, bool journal);
 void loadJournal(QTextDocument& document, const QString& text = {});
 StyleSettings styleSettings(const QTextDocument& document, int id);
+int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles);
 QTextCharFormat characterFormat(const StyleSettings& settings);
 bool isParagraphLayoutValid(const StyleSettings& settings);
 bool isStyleFontName(const QString& name);

@@ -38,13 +38,16 @@ void require(bool condition, const QString& message)
     }
 }
 
-void checkHeadingEnter(PageMode mode)
+void checkHeadingEnter(PageMode mode, int following = NoteStyles::StyleSettings::AutomaticNextStyle, int expected = 0)
 {
     const ProjectFiles resources;
     PagedEditor editor(resources);
     editor.resize(806, 700);
     editor.show();
     NoteStyles::loadJournal(*editor.document(), QStringLiteral("First page\nHeading on page two"));
+    auto settings = NoteStyles::styleSettings(*editor.document(), 112);
+    settings.nextStyleId = following;
+    NoteStyles::saveStyle(*editor.document(), 112, settings);
     auto heading = QTextCursor(editor.document()->lastBlock());
     PageBreak::instance().setBefore(heading, true);
     NoteStyles::applyStyle(heading, NoteStyles::Style::Body, {}, 112);
@@ -60,11 +63,11 @@ void checkHeadingEnter(PageMode mode)
     QApplication::sendEvent(&editor, &enter);
     QApplication::processEvents();
     const auto caret = editor.textCursor();
-    require(caret.blockNumber() == 2 && NoteStyles::styleIdOf(caret.block()) == 0
+    require(caret.blockNumber() == 2 && NoteStyles::styleIdOf(caret.block()) == expected
         && NoteStyles::styleIdOf(caret.block().previous()) == 112
         && editor.cursorRect().top() >= 0 && editor.cursorRect().bottom() < editor.viewport()->height()
         && editor.visiblePage() == 2 && editor.verticalScrollBar()->value() == scrollPosition,
-        QStringLiteral("Enter after a heading should show the new body paragraph on the same page"));
+        QStringLiteral("Enter after a heading should show the configured paragraph style on the same page"));
 }
 
 QByteArray readFile(const QString& path)
@@ -72,6 +75,39 @@ QByteArray readFile(const QString& path)
     QFile file(path);
     require(file.open(QIODevice::ReadOnly), file.errorString());
     return file.readAll();
+}
+
+void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document, QStringLiteral("Heading\nBody"));
+    auto heading = NoteStyles::styleSettings(document, 112);
+    heading.nextStyleId = 113;
+    NoteStyles::saveStyle(document, 112, heading);
+    NoteStyles::applyStyle(QTextCursor(document.firstBlock()), heading.base, {}, 112);
+    auto thirdLevel = NoteStyles::styleSettings(document, 113);
+    thirdLevel.nextStyleId = NoteStyles::StyleSettings::SameNextStyle;
+    NoteStyles::saveStyle(document, 113, thirdLevel);
+    const MedleyFile note{NoteStyles::toLatex(document), {}};
+    QString error;
+    const auto path = temporary.filePath(QStringLiteral("following-style.medley"));
+    require(note.save(path, error), error);
+    const auto reopened = MedleyFile::open(readFile(path), error);
+    QTextDocument restored;
+    require(reopened && NoteStyles::fromLatex(restored, reopened->source), QStringLiteral("Could not reopen following styles"));
+    require(NoteStyles::styleSettings(restored, 112).nextStyleId == 113
+        && NoteStyles::styleSettings(restored, 113).nextStyleId == NoteStyles::StyleSettings::SameNextStyle
+        && NoteStyles::toLatex(restored) == note.source, QStringLiteral("Medley lost the following paragraph style"));
+
+    const auto docx = WordNote::exportWithTemplate(restored, error);
+    require(!docx.isEmpty(), error);
+    QTextDocument imported;
+    const auto origin = WordNote::open(docx, imported, error);
+    require(bool(origin), error);
+    const auto settings = NoteStyles::styleSettings(imported, NoteStyles::styleIdOf(imported.firstBlock()));
+    const auto next = NoteStyles::styleSettings(imported, settings.nextStyleId);
+    require(next.sourceWordId == u"MedleyStyle113" && next.nextStyleId == NoteStyles::StyleSettings::SameNextStyle
+        && origin->save(imported, error) == docx, QStringLiteral("Word lost the following paragraph style"));
 }
 
 void requirePictureLineSpacing(const QByteArray& docx)
@@ -588,8 +624,11 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     checkHeadingEnter(PageMode::Continuous);
     checkHeadingEnter(PageMode::SinglePage);
+    checkHeadingEnter(PageMode::Continuous, 113, 113);
+    checkHeadingEnter(PageMode::SinglePage, NoteStyles::StyleSettings::SameNextStyle, 112);
     const QTemporaryDir temporary;
     require(temporary.isValid(), QStringLiteral("Could not create test directory"));
+    checkFollowingStyleRoundTrip(temporary);
 
     QImage pixels(40, 20, QImage::Format_ARGB32);
     pixels.fill(QColor(34, 107, 85, 230));

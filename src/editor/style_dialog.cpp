@@ -218,6 +218,21 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         base->setCurrentIndex(base->findData(sampleId));
         identity->addRow(tr("基于"), base);
     }
+    auto* nextStyle = new StyleComboBox(&dialog);
+    nextStyle->setObjectName("styleNextParagraph");
+    nextStyle->addItem(tr("按默认规则"), StyleSettings::AutomaticNextStyle);
+    nextStyle->addItem(tr("继续使用当前样式"), StyleSettings::SameNextStyle);
+    auto nextNames = names;
+    const auto documentStyles = NoteStyles::documentStyles(document);
+    for (auto it = documentStyles.cbegin(); it != documentStyles.cend(); ++it) {
+        if (!nextNames.contains(it.key())) nextNames.insert(it.key(), it->name);
+    }
+    for (auto it = nextNames.cbegin(); it != nextNames.cend(); ++it) {
+        if (it.key() == id) continue;
+        nextStyle->addItem(it.value(), it.key());
+    }
+    nextStyle->setToolTip(tr("按回车新建段落时使用的样式。"));
+    identity->addRow(tr("后续段落样式"), nextStyle);
     auto* columns = new QHBoxLayout;
     columns->setSpacing(14);
     layout->addLayout(columns);
@@ -373,7 +388,10 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     footer->addWidget(buttons);
     layout->addLayout(footer);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        settings.nextStyleId = nextStyle->currentData().toInt();
+        dialog.accept();
+    });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     QLabel renderStatus;
@@ -463,6 +481,9 @@ std::optional<NoteStyles::StyleSettings> editParagraphStyle(
         before->setLength(p.before);
         after->setLength(p.after);
         alignment->setCurrentIndex(alignment->findData(int(settings.alignment)));
+        const int next = settings.nextStyleId == id && !creating ? StyleSettings::SameNextStyle : settings.nextStyleId;
+        nextStyle->setCurrentIndex(nextStyle->findData(next));
+        if (nextStyle->currentIndex() < 0) nextStyle->setCurrentIndex(0);
         bold->setChecked(settings.bold);
         italic->setChecked(settings.italic);
         underline->setChecked(settings.underline);
