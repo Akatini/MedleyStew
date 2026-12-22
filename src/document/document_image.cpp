@@ -6,6 +6,7 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <QPainter>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -23,6 +24,27 @@ constexpr int Wrapped = QTextFormat::UserProperty + 28;
 constexpr int Independent = QTextFormat::UserProperty + 29;
 const QString ImageScheme = QStringLiteral("medley:/");
 constexpr qreal MaxHeight = 0.94;
+
+void trackFloatingFrames(QTextDocument& document)
+{
+    constexpr auto tracking = "medleyTracksFloatingImages";
+    if (document.property(tracking).toBool()) return;
+    document.documentLayout();
+    document.setProperty(tracking, true);
+    QObject::connect(&document, &QTextDocument::contentsChange, &document,
+        [&document, previous = QList<QPointer<QTextFrame>>{}]() mutable {
+            for (const auto& frame : previous) {
+                if (frame && !frame->parentFrame()) {
+                    // Qt can keep detached frames alive for undo and still reserve their cached width.
+                    frame->setLayoutData(nullptr);
+                }
+            }
+            previous.clear();
+            for (auto* frame : document.rootFrame()->childFrames()) {
+                if (frame->frameFormat().position() != QTextFrameFormat::InFlow) previous.append(frame);
+            }
+        });
+}
 
 }
 
@@ -113,6 +135,7 @@ void DocumentImage::insertFormat(QTextCursor& cursor, QTextImageFormat format)
 {
     format.setObjectIndex(-1);
     if (format.boolProperty(Wrapped)) {
+        trackFloatingFrames(*cursor.document());
         cursor.insertImage(format, format.intProperty(Alignment) == Qt::AlignLeft
             ? QTextFrameFormat::FloatLeft : QTextFrameFormat::FloatRight);
     } else {

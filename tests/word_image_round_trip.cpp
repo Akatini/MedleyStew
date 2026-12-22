@@ -235,6 +235,61 @@ void checkWrappedPicture(const QImage& pixels, const QByteArray& imageBytes)
     require(word->save(wordDocument, error) == docx, QStringLiteral("Original wrapped DOCX should remain byte-identical"));
 }
 
+void checkPictureStyleCycles(const QImage& pixels, int offset)
+{
+    QTextDocument document;
+    const QString body = QString(420, u's');
+    const QString text = QStringLiteral("s\n\n") + body;
+    NoteStyles::loadJournal(document, text);
+    document.setPageSize(QSizeF(794, 1123));
+    const int insertion = document.lastBlock().position() + offset;
+    QTextCursor cursor(&document);
+    cursor.setPosition(insertion);
+    DocumentImage{QStringLiteral("images/cycle.png"), 21}.insert(cursor, pixels);
+    cursor = ImageStyles::apply(DocumentImage::selectAt(&document, insertion), 1);
+    const auto baseline = document.documentLayout()->documentSize();
+    const auto initialText = document.toPlainText();
+    const auto lineWidths = [&] {
+        QList<qreal> result;
+        const auto* layout = document.lastBlock().layout();
+        for (int i = 0; i < layout->lineCount(); ++i) {
+            result.append(layout->lineAt(i).width());
+        }
+        return result;
+    };
+    const auto initialWidths = lineWidths();
+    QSizeF wrappedSize;
+    QList<qreal> wrappedWidths;
+    for (int cycle = 0; cycle < 12; ++cycle) {
+        cursor = ImageStyles::apply(cursor, 2);
+        require(ImageStyles::current(cursor).layout == ImageStyle::Paragraph, QStringLiteral("Could not apply the picture paragraph style"));
+        cursor = ImageStyles::apply(cursor, 3);
+        require(ImageStyles::current(cursor).layout == ImageStyle::Wrap, QStringLiteral("Could not apply the wrapped picture style"));
+        const auto wrappedLayout = document.documentLayout()->documentSize();
+        if (cycle == 0) {
+            wrappedSize = wrappedLayout;
+            wrappedWidths = lineWidths();
+        }
+        require(wrappedLayout == wrappedSize && lineWidths() == wrappedWidths && document.rootFrame()->childFrames().size() == 1,
+            QStringLiteral("Repeatedly wrapping the same picture changed its layout"));
+        cursor = ImageStyles::apply(cursor, 1);
+        const auto size = document.documentLayout()->documentSize();
+        require(document.toPlainText() == initialText && document.blockCount() == 3 && cursor.selectionStart() == insertion,
+            QStringLiteral("Style changes left extra paragraphs or changed the inline insertion point"));
+        require(document.rootFrame()->childFrames().isEmpty() && size == baseline
+            && lineWidths() == initialWidths,
+            QStringLiteral("Wrapping left space reserved in the inline layout on cycle %1").arg(cycle + 1));
+    }
+    cursor = ImageStyles::apply(cursor, 3);
+    document.documentLayout()->documentSize();
+    document.undo();
+    require(document.documentLayout()->documentSize() == baseline && lineWidths() == initialWidths,
+        QStringLiteral("Undoing the wrap should restore the inline line widths"));
+    document.redo();
+    require(document.documentLayout()->documentSize() == wrappedSize && lineWidths() == wrappedWidths,
+        QStringLiteral("Redoing the wrap should reserve space for just the active picture"));
+}
+
 }
 
 int main(int argc, char** argv)
@@ -251,6 +306,7 @@ int main(int argc, char** argv)
     require(pixels.save(&buffer, "PNG"), QStringLiteral("Could not create test image"));
     checkPictureStyles(temporary, pixels, imageBytes);
     checkWrappedPicture(pixels, imageBytes);
+    for (int offset : {0, 158, 420}) checkPictureStyleCycles(pixels, offset);
     const auto input = makeWordFixture(temporary, imageBytes);
 
     QString error;

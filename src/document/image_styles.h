@@ -30,6 +30,7 @@ public:
     static QTextCursor apply(QTextCursor image, int id);
     static void clear(QTextCursor image);
     static void carryBinding(const QTextImageFormat& original, QTextImageFormat& updated, int overrides = 0);
+    static void clearLayoutTransition(QTextImageFormat& image);
 
     static QJsonObject snapshot(const QTextDocument& document);
     static void restore(QTextDocument& document, const QJsonObject& data);

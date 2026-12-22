@@ -12,12 +12,15 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QUuid>
 
 namespace {
 
 constexpr int LibraryProperty = QTextFormat::UserProperty + 25;
 constexpr int StyleProperty = QTextFormat::UserProperty + 26;
 constexpr int OverridesProperty = QTextFormat::UserProperty + 27;
+constexpr int LayoutSplitProperty = QTextFormat::UserProperty + 30;
+constexpr int InlineOffsetProperty = QTextFormat::UserProperty + 31;
 constexpr int OverrideMask = ImageStyles::Width | ImageStyles::Alignment | ImageStyles::Spacing;
 
 ImageStyles::Library factoryStyles()
@@ -86,6 +89,13 @@ struct Occurrence {
 
 QTextBlock wrapAnchor(QTextCursor cursor)
 {
+    const auto split = DocumentImage::selectedFormat(cursor).stringProperty(LayoutSplitProperty);
+    const auto pictureBlock = cursor.block();
+    if (!split.isEmpty() && pictureBlock.blockFormat().stringProperty(LayoutSplitProperty) == split
+        && !PageBreak::instance().isBefore(pictureBlock)) {
+        const auto previous = pictureBlock.previous();
+        if (previous.isValid() && !previous.textList() && !previous.text().trimmed().isEmpty()) return previous;
+    }
     for (auto block = cursor.block(); block.isValid(); block = block.next()) {
         if (block.textList()) return {};
         auto text = block.text();
@@ -112,46 +122,77 @@ QList<Occurrence> occurrences(const QTextDocument& document)
     return result;
 }
 
-QTextCursor setLayout(QTextCursor image, const DocumentImage& settings, ImageStyle::Layout layout)
+bool joinable(const QTextBlock& right, const QString& split)
+{
+    // Only rejoin a boundary inserted when this image was separated from its text.
+    return right.isValid() && right.previous().isValid() && !PageBreak::instance().isBefore(right)
+        && right.blockFormat().stringProperty(LayoutSplitProperty) == split;
+}
+
+QTextCursor rejoinPictureParagraph(QTextCursor image, const QString& split)
+{
+    auto* document = image.document();
+    auto block = document->findBlock(image.selectionStart());
+    if (split.isEmpty() || !DocumentImage::standalone(block)) return image;
+
+    const bool joinedBefore = joinable(block, split);
+    if (joinedBefore) {
+        const auto previous = block.previous();
+        const auto precedingFormat = previous.blockFormat();
+        auto boundary = QTextCursor(previous);
+        boundary.movePosition(QTextCursor::EndOfBlock);
+        boundary.deleteChar();
+        boundary.setBlockFormat(precedingFormat);
+        image = DocumentImage::selectAt(document, boundary.position());
+        block = boundary.block();
+    }
+
+    const auto next = block.next();
+    if (joinable(next, split)) {
+        auto paragraph = joinedBefore ? block.blockFormat() : next.blockFormat();
+        if (!joinedBefore) {
+            const auto leading = block.blockFormat();
+            paragraph.setPageBreakPolicy(leading.pageBreakPolicy());
+            paragraph.setProperty(LayoutSplitProperty, leading.property(LayoutSplitProperty));
+        }
+        auto boundary = QTextCursor(block);
+        boundary.movePosition(QTextCursor::EndOfBlock);
+        boundary.deleteChar();
+        boundary.setBlockFormat(paragraph);
+    }
+    return image;
+}
+
+QTextCursor separatePicture(QTextCursor image, QString& split)
 {
     auto* document = image.document();
     const auto block = document->findBlock(image.selectionStart());
-    const bool own = block.blockFormat().boolProperty(DocumentImage::LegacyLayout);
-    if (layout != ImageStyle::Paragraph) {
-        if (own) {
-            const int id = NoteStyles::styleIdOf(block);
-            NoteStyles::applyStyle(QTextCursor(block), NoteStyles::styleOf(block), NoteStyles::wordStyleOf(block), id);
-        }
-        return image;
-    }
-
     auto cursor = image;
     cursor.setPosition(image.selectionStart());
     const bool hasLeadingText = !cursor.atBlockStart();
     const bool hasFollowingText = image.selectionEnd() < block.position() + block.length() - 1;
     const auto paragraph = cursor.blockFormat();
     const auto text = cursor.blockCharFormat();
+    auto separated = paragraph;
+    if (hasLeadingText || hasFollowingText) {
+        split = QUuid::createUuid().toString(QUuid::Id128);
+        separated.setProperty(LayoutSplitProperty, split);
+    }
     if (hasLeadingText) {
-        cursor.insertBlock(paragraph, text);
+        cursor.insertBlock(separated, text);
         PageBreak::instance().setBefore(cursor, false);
     }
     const int position = cursor.position();
     if (hasFollowingText) {
         cursor.setPosition(position + 1);
-        cursor.insertBlock(paragraph, text);
+        cursor.insertBlock(separated, text);
         PageBreak::instance().setBefore(cursor, false);
         if (hasLeadingText) WordNote::clearParagraphLink(cursor);
     }
     auto pictureBlock = QTextCursor(document->findBlock(position));
     if (hasLeadingText || hasFollowingText) WordNote::clearParagraphLink(pictureBlock);
-    if (own) {
-        const auto pictureParagraph = pictureBlock.block();
-        NoteStyles::applyStyle(pictureBlock, NoteStyles::styleOf(pictureParagraph),
-            NoteStyles::wordStyleOf(pictureParagraph), NoteStyles::styleIdOf(pictureParagraph));
-    }
     auto layoutFormat = pictureBlock.blockFormat();
-    layoutFormat.setAlignment(settings.alignment);
-    layoutFormat.setTextIndent(0);
+    layoutFormat.clearProperty(DocumentImage::LegacyLayout);
     pictureBlock.setBlockFormat(layoutFormat);
     const auto pictureParagraph = document->findBlock(position);
     if (hasLeadingText) NoteStyles::updateImageLineHeight(pictureParagraph.previous());
@@ -180,7 +221,7 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
     }
     if (!(overrides & ImageStyles::Alignment)) image->alignment = style.alignment;
     if (!(overrides & ImageStyles::Spacing)) image->spacing = style.spacing;
-    const bool wasIndependent = image->independent;
+    const bool wasIndependent = image->independent || selection.blockFormat().boolProperty(DocumentImage::LegacyLayout);
     const bool wasWrapped = image->wrapped;
     image->independent = style.layout == ImageStyle::Paragraph;
     image->wrapped = style.layout == ImageStyle::Wrap;
@@ -192,12 +233,37 @@ QTextCursor applyStyle(QTextCursor selection, int id, const ImageStyle& style, i
 
     QTextCursor edit(selection.document());
     edit.beginEditBlock();
+    auto* document = selection.document();
+    auto split = original.stringProperty(LayoutSplitProperty);
+    int inlineOffset = original.intProperty(InlineOffsetProperty);
+    if (wasIndependent && !image->independent) {
+        selection = rejoinPictureParagraph(selection, split);
+        split.clear();
+        auto paragraph = selection.blockFormat();
+        paragraph.clearProperty(DocumentImage::LegacyLayout);
+        selection.setBlockFormat(paragraph);
+    }
+    if (wasWrapped && !image->wrapped && inlineOffset > 0) {
+        const auto block = document->findBlock(selection.selectionStart());
+        auto target = QTextCursor(block);
+        const int offset = qMin(inlineOffset + 1, block.length() - 1);
+        target.setPosition(block.position() + offset);
+        const auto text = block.text();
+        if (offset < text.size() && text.at(offset).isLowSurrogate()) target.setPosition(target.position() - 1);
+        selection.removeSelectedText();
+        const int restored = target.position();
+        target.insertImage(image->format(preview, target.blockFormat(), document));
+        selection = DocumentImage::selectAt(document, restored);
+    }
     const auto source = selection.block();
     const auto destination = image->wrapped && !wasWrapped ? wrapAnchor(selection) : QTextBlock{};
-    selection = setLayout(selection, *image, style.layout);
-    auto format = image->format(preview, selection.blockFormat(), selection.document());
+    if (image->independent) selection = separatePicture(selection, split);
+    auto format = image->format(preview, selection.blockFormat(), document);
     format.setProperty(StyleProperty, id);
     format.setProperty(OverridesProperty, overrides);
+    if (!split.isEmpty()) format.setProperty(LayoutSplitProperty, split);
+    if (image->wrapped && !wasWrapped) inlineOffset = source == destination ? selection.selectionStart() - source.position() : 0;
+    if (image->wrapped && inlineOffset > 0) format.setProperty(InlineOffsetProperty, inlineOffset);
     if (image->wrapped && !wasWrapped && destination.isValid() && selection.selectionStart() != destination.position()) {
         selection.removeSelectedText();
         const int anchor = destination.position();
@@ -337,6 +403,15 @@ void ImageStyles::carryBinding(const QTextImageFormat& original, QTextImageForma
         updated.setProperty(StyleProperty, original.intProperty(StyleProperty));
         updated.setProperty(OverridesProperty, original.intProperty(OverridesProperty) | overrides);
     }
+    for (int property : {LayoutSplitProperty, InlineOffsetProperty}) {
+        if (original.hasProperty(property)) updated.setProperty(property, original.property(property));
+    }
+}
+
+void ImageStyles::clearLayoutTransition(QTextImageFormat& image)
+{
+    image.clearProperty(LayoutSplitProperty);
+    image.clearProperty(InlineOffsetProperty);
 }
 
 QJsonObject ImageStyles::snapshot(const QTextDocument& document)

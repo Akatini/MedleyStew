@@ -218,7 +218,7 @@ void ImageSelection::move(const Boundary& destination)
     if (!destination.block.isValid() || !editor_.viewport()->rect().contains(pointer_.toPoint())) {
         return;
     }
-    const auto format = DocumentImage::selectedFormat(image_);
+    auto format = DocumentImage::selectedFormat(image_);
     const auto source = editor_.document()->findBlock(image_.selectionStart());
     const auto first = destination.after ? destination.block.next() : destination.block;
     const bool standalone = DocumentImage::standalone(source).has_value();
@@ -264,6 +264,7 @@ void ImageSelection::move(const Boundary& destination)
         target.insertBlock(sourceFormat, sourceText);
     }
     const int position = target.position();
+    ImageStyles::clearLayoutTransition(format);
     target.insertImage(format);
     if (!standalone) {
         NoteStyles::applyStyle(QTextCursor(target.block()), style, {}, styleId);
@@ -301,6 +302,7 @@ void ImageSelection::moveInline(QTextCursor target)
     const auto preview = image->preview(*editor_.document());
     auto adjusted = preview.isNull() ? format : image->format(preview, target.blockFormat(), editor_.document());
     ImageStyles::carryBinding(format, adjusted);
+    ImageStyles::clearLayoutTransition(adjusted);
     DocumentImage::insertFormat(target, adjusted);
     NoteStyles::updateImageLineHeight(target.block());
     image_.endEditBlock();
