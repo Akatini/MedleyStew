@@ -1,7 +1,7 @@
 #pragma once
 
 #include <QColor>
-#include "side_module.h"
+#include "tool_pane.h"
 
 #include <QList>
 
@@ -10,7 +10,7 @@ class QLabel;
 class QPushButton;
 class QToolButton;
 
-class ParagraphHoverPalette final : public SideModule
+class ParagraphHoverPalette final : public ToolPane
 {
     Q_OBJECT
 

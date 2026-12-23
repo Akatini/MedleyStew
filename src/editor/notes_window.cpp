@@ -18,7 +18,8 @@
 #include "review/review_pane.h"
 #include "settings/settings_dialog.h"
 #include "settings/user_settings.h"
-#include "side_module_dock.h"
+#include "tool_pane.h"
+#include "tool_pane_dock.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
@@ -498,7 +499,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* columns = new QHBoxLayout(workspace);
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(5);
-    leftModules_ = new SideModuleDock(SideModuleDock::Side::Left, workspace);
+    leftModules_ = new ToolPaneDock(ToolPaneDock::Side::Left, workspace);
     columns->addWidget(leftModules_);
     auto* editorStack = new QStackedWidget(workspace);
     editorStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
@@ -560,9 +561,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     columns->addWidget(reviewPane_, 1);
     paragraphHoverPalette_ = new ParagraphHoverPalette(workspace);
     paragraphHoverPalette_->hide();
-    rightModules_ = new SideModuleDock(SideModuleDock::Side::Right, workspace);
+    rightModules_ = new ToolPaneDock(ToolPaneDock::Side::Right, workspace);
     columns->addWidget(rightModules_);
-    sideModules_.append(paragraphHoverPalette_);
+    toolPanes_.append(paragraphHoverPalette_);
     paragraphHoverModuleSide_ = UserSettings::instance().moduleDockSide(paragraphHoverPalette_->moduleId());
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
@@ -672,13 +673,6 @@ NotesWindow::NotesWindow(QWidget* parent)
         editor_->setParagraphHoverEnabled(enabled);
     });
     connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
-    connect(paragraphHoverPalette_, &SideModule::placementToggleRequested, this, &NotesWindow::toggleParagraphHoverPlacement);
-    connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
-        paragraphHoverPaletteOpen_ = false;
-        paragraphHoverModuleSide_ = 0;
-        UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), 0);
-        updateParagraphHoverPalette();
-    });
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
         auto colors = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
         colors.insert(id, color);
@@ -785,10 +779,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         QToolButton#paragraphHoverOptions { background: transparent; border: 0; border-left: 1px solid #d8e2db; }
         QToolButton#paragraphHoverOptions:hover { background: #eaf1ec; }
         QFrame#paragraphHoverPalette { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px; }
-        QLabel#sideModuleTitle { font-size: 16px; font-weight: 600; }
+        QLabel#toolPaneTitle { font-size: 16px; font-weight: 600; }
         QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
-        QToolButton#sideModuleClose { background: transparent; border: 0; border-radius: 4px; color: #697970; font-size: 22px; }
-        QToolButton#sideModuleClose:hover { background: #eaf1ec; color: #253431; }
+        QToolButton#toolPaneDragHandle { background: transparent; border: 1px solid transparent; border-radius: 6px; }
+        QToolButton#toolPaneDragHandle:hover { background: #eaf1ec; border-color: #d7e4dc; }
         QToolButton#sideModulePlacement { background: transparent; border: 0; border-radius: 4px; padding: 4px; }
         QToolButton#sideModulePlacement:enabled:hover { background: #eaf1ec; }
         QToolButton#sideModulePlacement:disabled { background: transparent; }
@@ -1839,7 +1833,7 @@ void NotesWindow::updateCompactStyles()
 
 void NotesWindow::restoreDockedModules()
 {
-    for (auto* module : sideModules_) {
+    for (auto* module : toolPanes_) {
         const int side = UserSettings::instance().moduleDockSide(module->moduleId());
         if (module == paragraphHoverPalette_) {
             paragraphHoverModuleSide_ = side;
@@ -1849,18 +1843,16 @@ void NotesWindow::restoreDockedModules()
     updateParagraphHoverPalette();
 }
 
-void NotesWindow::placeDockedModule(SideModule* module, int side)
+void NotesWindow::placeDockedModule(ToolPane* module, int side)
 {
     if (!module) return;
     auto* target = side == 1 ? leftModules_ : (side == 2 ? rightModules_ : nullptr);
     if (target && target->contains(module)) {
-        module->setDockedSide(side);
         return;
     }
-    if (leftModules_->contains(module)) leftModules_->removeModule(module);
-    if (rightModules_->contains(module)) rightModules_->removeModule(module);
-    module->setDockedSide(side);
-    if (target) target->addModule(module);
+    if (leftModules_->contains(module)) leftModules_->removePane(module);
+    if (rightModules_->contains(module)) rightModules_->removePane(module);
+    if (target) target->addPane(module);
 }
 
 void NotesWindow::refreshParagraphHoverPalette()
@@ -1882,15 +1874,13 @@ void NotesWindow::refreshParagraphHoverPalette()
 
 void NotesWindow::updateParagraphHoverPalette()
 {
-    paragraphHoverPalette_->setPlacementAvailable(paragraphHoverPaletteDockAvailable_);
-    paragraphHoverPalette_->setDockedSide(paragraphHoverModuleSide_);
     paragraphHoverOptions_->setArrowType(paragraphHoverModuleSide_ == 0 ? Qt::DownArrow : Qt::LeftArrow);
     paragraphHoverOptions_->setToolTip(paragraphHoverModuleSide_ == 0
         ? tr("打开颜色设置") : tr("移回下拉面板"));
     if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
     if (paragraphHoverPaletteOpen_) {
-        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
-        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removeModule(paragraphHoverPalette_);
+        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removePane(paragraphHoverPalette_);
+        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removePane(paragraphHoverPalette_);
         paragraphHoverPaletteDocked_ = false;
         if (paragraphHoverPalette_->parentWidget() != centralWidget()) {
             paragraphHoverPalette_->hide();
@@ -1904,8 +1894,8 @@ void NotesWindow::updateParagraphHoverPalette()
 
     const bool hasSide = paragraphHoverModuleSide_ != 0;
     if (!hasSide) {
-        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
-        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removeModule(paragraphHoverPalette_);
+        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removePane(paragraphHoverPalette_);
+        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removePane(paragraphHoverPalette_);
         paragraphHoverPalette_->hide();
         paragraphHoverPaletteDocked_ = false;
         if (paragraphHoverPalette_->parentWidget() != centralWidget()) paragraphHoverPalette_->setParent(centralWidget());
@@ -1914,10 +1904,10 @@ void NotesWindow::updateParagraphHoverPalette()
 
     auto* target = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
     auto* other = target == leftModules_ ? rightModules_ : leftModules_;
-    if (other->contains(paragraphHoverPalette_)) other->removeModule(paragraphHoverPalette_);
+    if (other->contains(paragraphHoverPalette_)) other->removePane(paragraphHoverPalette_);
     if (!target->contains(paragraphHoverPalette_)) {
         paragraphHoverPalette_->hide();
-        target->addModule(paragraphHoverPalette_);
+        target->addPane(paragraphHoverPalette_);
     }
     paragraphHoverPalette_->setVisible(paragraphHoverPaletteDockAvailable_);
     paragraphHoverPaletteDocked_ = true;
@@ -1933,24 +1923,6 @@ void NotesWindow::toggleParagraphHoverPalette()
         if (!paragraphHoverPaletteAvailable_) return;
         paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
     }
-    updateParagraphHoverPalette();
-}
-
-void NotesWindow::toggleParagraphHoverPlacement()
-{
-    if (paragraphHoverModuleSide_ != 0) {
-        toggleParagraphHoverPalette();
-    } else if (paragraphHoverPaletteDockAvailable_) {
-        placeParagraphHoverModule(2);
-    }
-}
-
-void NotesWindow::placeParagraphHoverModule(int side)
-{
-    if (!paragraphHoverPaletteDockAvailable_ || side < 1 || side > 2) return;
-    paragraphHoverPaletteOpen_ = false;
-    paragraphHoverModuleSide_ = side;
-    UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), side);
     updateParagraphHoverPalette();
 }
 

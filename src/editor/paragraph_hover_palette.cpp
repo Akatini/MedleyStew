@@ -11,7 +11,7 @@
 #include <QWidget>
 
 ParagraphHoverPalette::ParagraphHoverPalette(QWidget* parent)
-    : SideModule(QStringLiteral("paragraphHover"), tr("审阅辅助"), parent)
+    : ToolPane(QStringLiteral("paragraphHover"), tr("审阅辅助"), parent)
 {
     setObjectName("paragraphHoverPalette");
     setFixedWidth(270);

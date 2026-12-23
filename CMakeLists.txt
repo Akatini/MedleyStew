@@ -51,10 +51,10 @@ qt_add_executable(MedleyStew WIN32
     src/editor/paragraph_hover_highlight.h
     src/editor/paragraph_hover_palette.cpp
     src/editor/paragraph_hover_palette.h
-    src/editor/side_module_dock.cpp
-    src/editor/side_module_dock.h
-    src/editor/side_module.cpp
-    src/editor/side_module.h
+    src/editor/tool_pane_dock.cpp
+    src/editor/tool_pane_dock.h
+    src/editor/tool_pane.cpp
+    src/editor/tool_pane.h
     src/editor/style_card_list.cpp
     src/editor/style_card_list.h
     src/editor/paged_editor.cpp
