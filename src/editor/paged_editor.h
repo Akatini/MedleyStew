@@ -11,6 +11,7 @@
 #include <QMap>
 #include <QTextEdit>
 
+class QContextMenuEvent;
 class QGraphicsProxyWidget;
 class DocumentBreak;
 
@@ -37,12 +38,14 @@ public:
 signals:
     void imagePasted(const QMimeData* data);
     void paragraphHoverChanged(int styleId, const QColor& color);
+    void editorContextMenuRequested(const QPoint& globalPos);
 
 protected:
     bool viewportEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     bool canInsertFromMimeData(const QMimeData* source) const override;
     void insertFromMimeData(const QMimeData* source) override;
     QMimeData* createMimeDataFromSelection() const override;

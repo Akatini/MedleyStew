@@ -96,6 +96,7 @@ private:
     void toggleParagraphHoverPalette();
     void closeParagraphHoverPalette();
     void positionParagraphHoverPalette();
+    void showEditorContextMenu(const QPoint& globalPos);
     void updatePagePosition();
 
     ProjectFiles resources_;

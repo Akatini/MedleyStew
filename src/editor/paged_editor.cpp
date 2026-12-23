@@ -9,6 +9,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
+#include <QContextMenuEvent>
 #include <QCursor>
 #include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
@@ -335,6 +336,14 @@ bool PagedEditor::viewportEvent(QEvent* event)
         if (!isReadOnly() && imageSelection_.mouseEvent(*mouse)) {
             return true;
         }
+        if (type == QEvent::MouseButtonPress && mouse->button() == Qt::RightButton) {
+            const auto clicked = cursorForPosition(mouse->position().toPoint());
+            const auto current = textCursor();
+            if (!current.hasSelection() || clicked.position() < current.selectionStart()
+                || clicked.position() > current.selectionEnd()) {
+                setTextCursor(clicked);
+            }
+        }
         if (mouse->button() == Qt::LeftButton || mouse->buttons().testFlag(Qt::LeftButton)) {
             const auto position = mousePositionOnPage(mouse->position());
             if (position != mouse->position()) {
@@ -490,6 +499,12 @@ QList<PagedEditor::BreakMarker> PagedEditor::visibleBreakMarkers(int scrollOffse
         collectMarkers(block.next(), block, false);
     }
     return markers;
+}
+
+void PagedEditor::contextMenuEvent(QContextMenuEvent* event)
+{
+    emit editorContextMenuRequested(event->globalPos());
+    event->accept();
 }
 
 void PagedEditor::keyPressEvent(QKeyEvent* event)

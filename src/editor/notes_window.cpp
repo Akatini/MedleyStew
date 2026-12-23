@@ -1,6 +1,7 @@
 #include "notes_window.h"
 
 #include "image_clipboard.h"
+#include "inline_context_menu.h"
 #include "latex_source_editor.h"
 #include "paged_editor.h"
 #include "paragraph_hover_palette.h"
@@ -313,6 +314,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         editor_->setFocus();
     });
     connect(editor_->document(), &QTextDocument::modificationChanged, this, &NotesWindow::updateTitle);
+    connect(editor_, &PagedEditor::editorContextMenuRequested, this, &NotesWindow::showEditorContextMenu);
 
     auto* insertTools = new QWidget(frame);
     insertTools->setObjectName("insertTools");
@@ -2392,6 +2394,127 @@ void NotesWindow::updateCount()
         count += !QChar::isSpace(character);
     }
     characterCount_->setText(tr("%1 字符").arg(count));
+}
+
+void NotesWindow::showEditorContextMenu(const QPoint& globalPos)
+{
+    if (sourceMode_) {
+        return;
+    }
+    auto* menu = new InlineContextMenu(NoteStyles::inlineFormatState(editor_->textCursor()),
+        editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable(),
+        !editor_->document()->isEmpty(), this);
+
+    connect(menu, &InlineContextMenu::inlinePropertyRequested, this, [this, menu](InlineProperty property) {
+        auto cursor = editor_->textCursor();
+        if (!cursor.hasSelection()) {
+            return;
+        }
+        const auto state = NoteStyles::inlineFormatState(cursor);
+        bool active = false;
+        switch (property) {
+        case InlineProperty::Bold:
+            active = state.bold == InlineFormatState::Toggle::On;
+            break;
+        case InlineProperty::Italic:
+            active = state.italic == InlineFormatState::Toggle::On;
+            break;
+        case InlineProperty::Underline:
+            active = state.underline == InlineFormatState::Toggle::On;
+            break;
+        case InlineProperty::Strike:
+            active = state.strike == InlineFormatState::Toggle::On;
+            break;
+        case InlineProperty::Superscript:
+            active = state.vertical == InlineFormatState::Vertical::Superscript;
+            break;
+        case InlineProperty::Subscript:
+            active = state.vertical == InlineFormatState::Vertical::Subscript;
+            break;
+        }
+        cursor = NoteStyles::transformInlineOverrides(cursor, [property, active](InlineOverride& overrides) {
+            switch (property) {
+            case InlineProperty::Bold:
+                overrides.bold = !active;
+                break;
+            case InlineProperty::Italic:
+                overrides.italic = !active;
+                break;
+            case InlineProperty::Underline:
+                overrides.underline = !active;
+                break;
+            case InlineProperty::Strike:
+                overrides.strike = !active;
+                break;
+            case InlineProperty::Superscript:
+                overrides.vertical = active ? InlineOverride::Vertical::Normal : InlineOverride::Vertical::Superscript;
+                break;
+            case InlineProperty::Subscript:
+                overrides.vertical = active ? InlineOverride::Vertical::Normal : InlineOverride::Vertical::Subscript;
+                break;
+            }
+        });
+        editor_->setTextCursor(cursor);
+        menu->setFormatState(NoteStyles::inlineFormatState(editor_->textCursor()));
+        menu->setHistoryState(editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable());
+    });
+
+    const auto applyColor = [this, menu](bool background, const QColor& color) {
+        auto cursor = NoteStyles::transformInlineOverrides(editor_->textCursor(), [background, color](InlineOverride& overrides) {
+            if (background) {
+                overrides.background = color.isValid() ? color : QColor();
+            } else {
+                overrides.color = color.isValid() ? color : QColor();
+            }
+        });
+        editor_->setTextCursor(cursor);
+        menu->setFormatState(NoteStyles::inlineFormatState(editor_->textCursor()));
+        menu->setHistoryState(editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable());
+    };
+    connect(menu, &InlineContextMenu::textColorRequested, this, [applyColor](const QColor& color) {
+        applyColor(false, color);
+    });
+    connect(menu, &InlineContextMenu::backgroundColorRequested, this, [applyColor](const QColor& color) {
+        applyColor(true, color);
+    });
+    connect(menu, &InlineContextMenu::clearFormattingRequested, this, [this, menu] {
+        auto cursor = NoteStyles::clearInlineOverrides(editor_->textCursor());
+        editor_->setTextCursor(cursor);
+        menu->setFormatState(NoteStyles::inlineFormatState(editor_->textCursor()));
+        menu->setHistoryState(editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable());
+    });
+    connect(menu, &InlineContextMenu::editActionRequested, this, [this](InlineContextMenu::EditAction action) {
+        switch (action) {
+        case InlineContextMenu::EditAction::Undo:
+            editor_->undo();
+            break;
+        case InlineContextMenu::EditAction::Redo:
+            editor_->redo();
+            break;
+        case InlineContextMenu::EditAction::Cut:
+            editor_->cut();
+            break;
+        case InlineContextMenu::EditAction::Copy:
+            editor_->copy();
+            break;
+        case InlineContextMenu::EditAction::Paste:
+            editor_->paste();
+            break;
+        case InlineContextMenu::EditAction::Delete: {
+            auto cursor = editor_->textCursor();
+            if (cursor.hasSelection()) {
+                cursor.removeSelectedText();
+                editor_->setTextCursor(cursor);
+            }
+            break;
+        }
+        case InlineContextMenu::EditAction::SelectAll:
+            editor_->selectAll();
+            break;
+        }
+        QTimer::singleShot(0, editor_, [this] { editor_->setFocus(); });
+    });
+    menu->showAt(globalPos);
 }
 
 void NotesWindow::updatePagePosition()
