@@ -4,6 +4,7 @@
 
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextLayout>
 
 #include <utility>
 
@@ -42,12 +43,15 @@ void ParagraphHoverHighlight::updatePosition(const QPoint& position)
         return;
     }
 
-    auto start = QTextCursor(block);
-    auto end = start;
-    end.movePosition(QTextCursor::EndOfBlock);
-    const int top = editor_.cursorRect(start).top() - 2;
-    const int bottom = qMax(editor_.cursorRect(start).bottom(), editor_.cursorRect(end).bottom()) + 2;
-    if (position.y() < top || position.y() > bottom) {
+    const auto* layout = block.layout();
+    const int relativePosition = qBound(0, cursor.position() - block.position(), block.length() - 1);
+    const auto line = layout ? layout->lineForTextPosition(relativePosition) : QTextLine{};
+    if (!line.isValid()) {
+        clear();
+        return;
+    }
+    const auto caret = editor_.cursorRect(cursor);
+    if (qAbs(position.y() - caret.center().y()) > line.height() / 2 + 4) {
         clear();
         return;
     }
@@ -63,10 +67,11 @@ void ParagraphHoverHighlight::updatePosition(const QPoint& position)
 
 void ParagraphHoverHighlight::clear()
 {
-    if (styleId_ < 0) return;
+    if (styleId_ < 0 && !block_.isValid()) return;
+    block_ = {};
     styleId_ = -1;
     color_ = {};
-    editor_.setExtraSelections({});
+    editor_.viewport()->update();
 }
 
 int ParagraphHoverHighlight::styleId() const
@@ -79,15 +84,38 @@ QColor ParagraphHoverHighlight::color() const
     return color_;
 }
 
+void ParagraphHoverHighlight::paint(QPainter& painter) const
+{
+    if (!block_.isValid() || !block_.layout() || block_.layout()->lineCount() == 0) return;
+
+    const auto* layout = block_.layout();
+    const auto firstLine = layout->lineAt(0);
+    const auto lastLine = layout->lineAt(layout->lineCount() - 1);
+    const auto startCaret = editor_.cursorRect(QTextCursor(block_));
+    const qreal documentOffset = startCaret.top() - firstLine.y();
+    const qreal top = documentOffset + firstLine.y() - 3;
+    const qreal bottom = documentOffset + lastLine.y() + lastLine.height() + 3;
+    QRectF bounds(0, top, editor_.viewport()->width(), bottom - top);
+    bounds = bounds.intersected(QRectF(editor_.viewport()->rect()));
+    if (bounds.isEmpty()) return;
+
+    auto fill = color_;
+    fill.setAlpha(76);
+    auto edge = color_;
+    edge.setAlpha(150);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(edge, 1));
+    painter.setBrush(fill);
+    painter.drawRoundedRect(bounds.adjusted(1, 0, -1, 0), 4, 4);
+    painter.restore();
+}
+
 void ParagraphHoverHighlight::showParagraph(const QTextBlock& block, int styleId, const QColor& color)
 {
-    if (styleId_ == styleId && color_ == color) return;
-    QTextEdit::ExtraSelection selection;
-    selection.cursor = QTextCursor(block);
-    selection.cursor.select(QTextCursor::BlockUnderCursor);
-    selection.format.setBackground(color);
-    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-    editor_.setExtraSelections({selection});
+    if (block_ == block && styleId_ == styleId && color_ == color) return;
+    block_ = block;
     styleId_ = styleId;
     color_ = color;
+    editor_.viewport()->update();
 }

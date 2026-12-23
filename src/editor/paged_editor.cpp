@@ -329,6 +329,8 @@ bool PagedEditor::viewportEvent(QEvent* event)
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (type == QEvent::MouseMove) {
             updateParagraphHover(mouse->buttons() == Qt::NoButton ? mouse->position().toPoint() : QPoint(-1, -1));
+        } else if (type == QEvent::MouseButtonRelease && mouse->buttons() == Qt::NoButton) {
+            updateParagraphHover(mouse->position().toPoint());
         }
         if (!isReadOnly() && imageSelection_.mouseEvent(*mouse)) {
             return true;
@@ -411,6 +413,7 @@ void PagedEditor::paintEvent(QPaintEvent* event)
 {
     QTextEdit::paintEvent(event);
     QPainter painter(viewport());
+    paragraphHover_.paint(painter);
     const int offset = verticalScrollBar()->value();
     const int stride = pageStride();
     const int count = qMax(1, document()->pageCount());

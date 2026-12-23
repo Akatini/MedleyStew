@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QMap>
+#include <QPainter>
 #include <QPoint>
 #include <QTextBlock>
 #include <QTextEdit>
@@ -14,6 +15,7 @@ public:
     void setEnabled(bool enabled);
     void setColors(QMap<int, QColor> colors);
     void updatePosition(const QPoint& position);
+    void paint(QPainter& painter) const;
     void clear();
 
     int styleId() const;
@@ -24,6 +26,7 @@ private:
 
     QTextEdit& editor_;
     QMap<int, QColor> colors_;
+    QTextBlock block_;
     QPoint lastPosition_;
     int styleId_ = -1;
     QColor color_;
