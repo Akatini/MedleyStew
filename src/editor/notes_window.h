@@ -5,6 +5,8 @@
 #include <QList>
 #include <QMap>
 #include <QMainWindow>
+#include <QPoint>
+#include <QRect>
 #include <QString>
 #include <memory>
 
@@ -80,9 +82,19 @@ private:
     void setStyleListExpanded(bool expanded);
     void restoreDockedModules();
     void placeDockedModule(ToolPane* pane, int side);
+    int effectiveDockSide(int side) const;
+    void setToolPaneDockSide(ToolPane* pane, int side);
+    void createToolPaneOverlays();
+    QRect toolPaneWorkspaceRect() const;
+    void updateToolPaneOverlayGeometry();
+    void beginToolPaneDrag(ToolPane* pane, const QPoint& globalPos);
+    void moveToolPaneDrag(const QPoint& globalPos);
+    void finishToolPaneDrag(const QPoint& globalPos);
+    void endToolPaneDrag();
     void refreshParagraphHoverPalette();
     void updateParagraphHoverPalette();
     void toggleParagraphHoverPalette();
+    void closeParagraphHoverPalette();
     void positionParagraphHoverPalette();
     void updatePagePosition();
 
@@ -110,11 +122,21 @@ private:
     bool styleWheelInPixels_ = false;
     bool browsingCompactStyles_ = false;
     bool styleDialogActive_ = false;
+    QWidget* toolPaneSnapLeft_ = nullptr;
+    QWidget* toolPaneSnapRight_ = nullptr;
+    QWidget* toolPaneCloseZone_ = nullptr;
+    bool compareMode_ = false;
     bool paragraphHoverPaletteOpen_ = false;
     bool paragraphHoverPaletteAvailable_ = false;
     bool paragraphHoverPaletteDockAvailable_ = false;
     bool paragraphHoverPaletteDocked_ = false;
+    bool paragraphHoverFreeFloating_ = false;
+    QPoint paragraphHoverFloatingPos_;
     int paragraphHoverModuleSide_ = 0;
+    ToolPane* draggedPane_ = nullptr;
+    QPoint dragOffset_;
+    int dragSnapSide_ = 0;
+    bool dragCloseActive_ = false;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;
     QPushButton* pictureStylesButton_ = nullptr;

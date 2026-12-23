@@ -55,6 +55,7 @@
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QWheelEvent>
 #include <QStringDecoder>
 #include <QTextBlock>
@@ -101,6 +102,16 @@ QPixmap pictureStyleSample(const ImageStyle& style)
         painter.fillRect(QRect(31, 3, 15, 10), QColor("#528475"));
     }
     return sample;
+}
+
+void setSnapZoneActive(QWidget* zone, bool active)
+{
+    if (!zone) return;
+    if (zone->property("active").toBool() == active) return;
+    zone->setProperty("active", active);
+    zone->style()->unpolish(zone);
+    zone->style()->polish(zone);
+    zone->update();
 }
 
 bool isFileHeldOpen(const QString& path)
@@ -588,6 +599,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(sourceEditor_, &QPlainTextEdit::redoAvailable, this, updateCommands);
     const auto updateWorkspace = [=, this] {
         const bool comparing = compare->isChecked();
+        compareMode_ = comparing;
         const bool showEditor = !pdfOnly->isChecked();
         editorStack->setCurrentWidget(sourceMode_ ? static_cast<QWidget*>(sourceEditor_) : paperView_);
         editorStack->setVisible(showEditor);
@@ -606,11 +618,12 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(!editorOnly->isChecked());
         paragraphHoverPaletteAvailable_ = showEditor && !sourceMode_ && reviewTab->isChecked();
-        paragraphHoverPaletteDockAvailable_ = showEditor && !sourceMode_ && editorOnly->isChecked();
+        paragraphHoverPaletteDockAvailable_ = showEditor && !sourceMode_;
         if (paragraphHoverPaletteDockAvailable_ && paragraphHoverModuleSide_ != 0) {
             paragraphHoverPaletteOpen_ = false;
+            paragraphHoverFreeFloating_ = false;
         }
-        leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
+        leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_ && !comparing);
         rightModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
         updateParagraphHoverPalette();
         updateCommands();
@@ -673,6 +686,11 @@ NotesWindow::NotesWindow(QWidget* parent)
         editor_->setParagraphHoverEnabled(enabled);
     });
     connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
+    connect(paragraphHoverPalette_, &ToolPane::dragStarted, this, [this](const QPoint& pos) {
+        beginToolPaneDrag(paragraphHoverPalette_, pos);
+    });
+    connect(paragraphHoverPalette_, &ToolPane::dragMoved, this, &NotesWindow::moveToolPaneDrag);
+    connect(paragraphHoverPalette_, &ToolPane::dragFinished, this, &NotesWindow::finishToolPaneDrag);
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
         auto colors = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
         colors.insert(id, color);
@@ -783,9 +801,6 @@ NotesWindow::NotesWindow(QWidget* parent)
         QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
         QToolButton#toolPaneDragHandle { background: transparent; border: 1px solid transparent; border-radius: 6px; }
         QToolButton#toolPaneDragHandle:hover { background: #eaf1ec; border-color: #d7e4dc; }
-        QToolButton#sideModulePlacement { background: transparent; border: 0; border-radius: 4px; padding: 4px; }
-        QToolButton#sideModulePlacement:enabled:hover { background: #eaf1ec; }
-        QToolButton#sideModulePlacement:disabled { background: transparent; }
         QLabel#paragraphHoverPaletteHint, QLabel#paragraphHoverPaletteFooter { color: #6e7d74; font-size: 12px; }
         QToolButton#paragraphHoverDockHelp { color: #587366; background: transparent; border: 1px solid #91a69a; border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
         QWidget#footer QLabel#paragraphHoverStatusStyle { color: #315f4e; font-size: 12px; }
@@ -814,6 +829,27 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPdfView#reviewPdf { background: #eaf0ec; }
         QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
         QWidget#reviewWorkspace { background: #e3e9e4; }
+        QFrame#toolPaneSnapLeft, QFrame#toolPaneSnapRight {
+            background: rgba(82, 132, 117, 12%);
+            border: 2px dashed #6c9b8b;
+            border-radius: 8px;
+        }
+        QFrame#toolPaneSnapLeft[active="true"], QFrame#toolPaneSnapRight[active="true"] {
+            background: rgba(82, 132, 117, 24%);
+            border-color: #3f7c69;
+        }
+        QLabel#toolPaneSnapLabel {
+            background: #fffefa; color: #285c4e; border: 1px solid #b8c9c0;
+            border-radius: 11px; padding: 4px 10px; font-size: 12px; font-weight: 600;
+        }
+        QLabel#toolPaneCloseLabel {
+            background: rgba(192, 57, 43, 92%); color: #ffffff;
+            border-radius: 9px; padding: 2px 8px; font-size: 10px; font-weight: 600;
+        }
+        QLabel#toolPaneCloseDisc {
+            background: #d64541; border: 2px solid rgba(255, 255, 255, 82%);
+            border-radius: 27px; color: #ffffff; font-size: 26px;
+        }
         QFrame#leftModuleDock, QFrame#rightModuleDock { background: #f3f7f4; }
         QScrollArea#leftModuleScroll, QScrollArea#rightModuleScroll,
         QScrollArea#leftModuleScroll > QWidget > QWidget,
@@ -861,6 +897,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMessageBox QPushButton:default:focus { border-color: #528475; }
     )css"));
 
+    createToolPaneOverlays();
     NoteStyles::loadJournal(*editor_->document());
     finishLoad({}, tr("未命名笔记"));
     editor_->setParagraphHoverEnabled(paragraphHoverEnabled_->isChecked());
@@ -1833,26 +1870,235 @@ void NotesWindow::updateCompactStyles()
 
 void NotesWindow::restoreDockedModules()
 {
-    for (auto* module : toolPanes_) {
-        const int side = UserSettings::instance().moduleDockSide(module->moduleId());
-        if (module == paragraphHoverPalette_) {
+    for (auto* pane : toolPanes_) {
+        const int side = UserSettings::instance().moduleDockSide(pane->moduleId());
+        if (pane == paragraphHoverPalette_) {
             paragraphHoverModuleSide_ = side;
         }
-        placeDockedModule(module, side);
+        placeDockedModule(pane, side);
     }
     updateParagraphHoverPalette();
 }
 
-void NotesWindow::placeDockedModule(ToolPane* module, int side)
+int NotesWindow::effectiveDockSide(int side) const
 {
-    if (!module) return;
-    auto* target = side == 1 ? leftModules_ : (side == 2 ? rightModules_ : nullptr);
-    if (target && target->contains(module)) {
+    return compareMode_ && side == 1 ? 2 : side;
+}
+
+void NotesWindow::placeDockedModule(ToolPane* pane, int side)
+{
+    if (!pane) return;
+    const int targetSide = effectiveDockSide(side);
+    auto* target = targetSide == 1 ? leftModules_ : (targetSide == 2 ? rightModules_ : nullptr);
+    if (leftModules_->contains(pane) && target != leftModules_) leftModules_->removePane(pane);
+    if (rightModules_->contains(pane) && target != rightModules_) rightModules_->removePane(pane);
+    if (target && !target->contains(pane)) target->addPane(pane);
+}
+
+void NotesWindow::setToolPaneDockSide(ToolPane* pane, int side)
+{
+    if (!pane) return;
+    if (pane == paragraphHoverPalette_) {
+        paragraphHoverModuleSide_ = side;
+    }
+    UserSettings::instance().setModuleDockSide(pane->moduleId(), side);
+}
+
+void NotesWindow::createToolPaneOverlays()
+{
+    const auto createSnap = [this](const QString& name, const QString& text) {
+        auto* zone = new QFrame(centralWidget());
+        zone->setObjectName(name);
+        zone->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto* layout = new QVBoxLayout(zone);
+        layout->setContentsMargins(0, 14, 0, 0);
+        layout->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+        auto* label = new QLabel(text, zone);
+        label->setObjectName(QStringLiteral("toolPaneSnapLabel"));
+        label->setAlignment(Qt::AlignCenter);
+        layout->addWidget(label, 0, Qt::AlignHCenter);
+        zone->hide();
+        return zone;
+    };
+    toolPaneSnapLeft_ = createSnap(QStringLiteral("toolPaneSnapLeft"), tr("松手停靠到左侧"));
+    toolPaneSnapRight_ = createSnap(QStringLiteral("toolPaneSnapRight"), tr("松手停靠到右侧"));
+
+    auto* closeZone = new QWidget(centralWidget());
+    closeZone->setObjectName(QStringLiteral("toolPaneCloseZone"));
+    closeZone->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* closeLayout = new QVBoxLayout(closeZone);
+    closeLayout->setContentsMargins(0, 0, 0, 0);
+    closeLayout->setSpacing(4);
+    closeLayout->setAlignment(Qt::AlignCenter);
+    auto* caption = new QLabel(tr("松手关闭"), closeZone);
+    caption->setObjectName(QStringLiteral("toolPaneCloseLabel"));
+    caption->setAlignment(Qt::AlignCenter);
+    auto* disc = new QLabel(QStringLiteral("×"), closeZone);
+    disc->setObjectName(QStringLiteral("toolPaneCloseDisc"));
+    disc->setFixedSize(54, 54);
+    disc->setAlignment(Qt::AlignCenter);
+    closeLayout->addWidget(caption, 0, Qt::AlignHCenter);
+    closeLayout->addWidget(disc, 0, Qt::AlignHCenter);
+    closeZone->adjustSize();
+    closeZone->hide();
+    toolPaneCloseZone_ = closeZone;
+}
+
+QRect NotesWindow::toolPaneWorkspaceRect() const
+{
+    if (!reviewWorkspace_) return {};
+    return QRect(reviewWorkspace_->mapTo(centralWidget(), QPoint(0, 0)), reviewWorkspace_->size());
+}
+
+void NotesWindow::updateToolPaneOverlayGeometry()
+{
+    if (!toolPaneSnapLeft_ || !toolPaneSnapRight_ || !toolPaneCloseZone_) return;
+    const QRect area = toolPaneWorkspaceRect();
+    if (!area.isValid()) return;
+    const int snapWidth = 294;
+    const QRect leftRect(area.left() + 8, area.top() + 8, snapWidth, qMax(0, area.height() - 16));
+    const QRect rightRect(area.right() - 8 - snapWidth + 1, area.top() + 8, snapWidth, qMax(0, area.height() - 16));
+    toolPaneSnapLeft_->setGeometry(leftRect);
+    toolPaneSnapRight_->setGeometry(rightRect);
+    toolPaneCloseZone_->adjustSize();
+    toolPaneCloseZone_->move(area.right() - 14 - toolPaneCloseZone_->width() + 1,
+                             area.bottom() - 12 - toolPaneCloseZone_->height() + 1);
+}
+
+void NotesWindow::beginToolPaneDrag(ToolPane* pane, const QPoint& globalPos)
+{
+    if (!pane) return;
+    draggedPane_ = pane;
+    dragOffset_ = globalPos - pane->mapToGlobal(QPoint(0, 0));
+    dragSnapSide_ = 0;
+    dragCloseActive_ = false;
+    if (pane == paragraphHoverPalette_) {
+        paragraphHoverPaletteOpen_ = true;
+        paragraphHoverFreeFloating_ = true;
+        paragraphHoverPaletteDocked_ = false;
+    }
+    if (leftModules_->contains(pane)) leftModules_->removePane(pane);
+    if (rightModules_->contains(pane)) rightModules_->removePane(pane);
+    if (pane->parentWidget() != centralWidget()) {
+        pane->hide();
+        pane->setParent(centralWidget());
+    }
+    pane->show();
+    pane->raise();
+    if (reviewWorkspace_ && reviewWorkspace_->layout()) reviewWorkspace_->layout()->activate();
+
+    const QRect area = toolPaneWorkspaceRect();
+    const QPoint desired = centralWidget()->mapFromGlobal(globalPos - dragOffset_);
+    const int maxX = qMax(area.left(), area.right() - pane->width() + 1);
+    const int maxY = qMax(area.top(), area.bottom() - pane->height() + 1);
+    const QPoint pos(qBound(area.left(), desired.x(), maxX), qBound(area.top(), desired.y(), maxY));
+    pane->move(pos);
+    if (pane == paragraphHoverPalette_) paragraphHoverFloatingPos_ = pos;
+
+    const bool dockAllowed = paragraphHoverPaletteDockAvailable_;
+    const bool leftAllowed = dockAllowed && !compareMode_;
+    updateToolPaneOverlayGeometry();
+    toolPaneSnapLeft_->setVisible(leftAllowed);
+    toolPaneSnapRight_->setVisible(dockAllowed);
+    setSnapZoneActive(toolPaneSnapLeft_, false);
+    setSnapZoneActive(toolPaneSnapRight_, false);
+    toolPaneCloseZone_->hide();
+    if (toolPaneSnapLeft_->isVisible()) toolPaneSnapLeft_->raise();
+    if (toolPaneSnapRight_->isVisible()) toolPaneSnapRight_->raise();
+    QApplication::setOverrideCursor(Qt::ClosedHandCursor);
+}
+
+void NotesWindow::moveToolPaneDrag(const QPoint& globalPos)
+{
+    if (!draggedPane_) return;
+    auto* pane = draggedPane_;
+    updateToolPaneOverlayGeometry();
+    const QRect area = toolPaneWorkspaceRect();
+    const QPoint desired = centralWidget()->mapFromGlobal(globalPos - dragOffset_);
+    const int maxX = qMax(area.left(), area.right() - pane->width() + 1);
+    const int maxY = qMax(area.top(), area.bottom() - pane->height() + 1);
+    const QPoint pos(qBound(area.left(), desired.x(), maxX), qBound(area.top(), desired.y(), maxY));
+    pane->move(pos);
+    if (pane == paragraphHoverPalette_) paragraphHoverFloatingPos_ = pos;
+
+    const QRect workspaceGlobal(reviewWorkspace_->mapToGlobal(QPoint(0, 0)), reviewWorkspace_->size());
+    const bool inClose = globalPos.x() >= workspaceGlobal.right() - 91
+        && globalPos.y() >= workspaceGlobal.bottom() - 91;
+    dragCloseActive_ = inClose;
+    toolPaneCloseZone_->setVisible(inClose);
+    if (inClose) toolPaneCloseZone_->raise();
+
+    const bool dockAllowed = paragraphHoverPaletteDockAvailable_;
+    const bool leftAllowed = dockAllowed && !compareMode_;
+    int snapSide = 0;
+    if (!inClose && dockAllowed) {
+        const QPoint paneGlobal = pane->mapToGlobal(QPoint(0, 0));
+        const bool nearLeft = leftAllowed
+            && (globalPos.x() < workspaceGlobal.left() + 58 || paneGlobal.x() <= workspaceGlobal.left() + 24);
+        const bool nearRight = globalPos.x() > workspaceGlobal.right() - 58
+            || paneGlobal.x() + pane->width() >= workspaceGlobal.right() - 24;
+        if (nearLeft && !nearRight) snapSide = 1;
+        else if (nearRight) snapSide = 2;
+    }
+    dragSnapSide_ = snapSide;
+    setSnapZoneActive(toolPaneSnapLeft_, snapSide == 1);
+    setSnapZoneActive(toolPaneSnapRight_, snapSide == 2);
+    if (toolPaneSnapLeft_->isVisible()) toolPaneSnapLeft_->raise();
+    if (toolPaneSnapRight_->isVisible()) toolPaneSnapRight_->raise();
+    if (inClose) toolPaneCloseZone_->raise();
+}
+
+void NotesWindow::finishToolPaneDrag(const QPoint& globalPos)
+{
+    if (!draggedPane_) return;
+    moveToolPaneDrag(globalPos);
+    ToolPane* pane = draggedPane_;
+    const int snapSide = dragSnapSide_;
+    const bool close = dragCloseActive_;
+    draggedPane_ = nullptr;
+    dragSnapSide_ = 0;
+    dragCloseActive_ = false;
+    endToolPaneDrag();
+
+    if (pane == paragraphHoverPalette_) {
+        if (close) {
+            closeParagraphHoverPalette();
+            return;
+        }
+        if (snapSide == 1 || snapSide == 2) {
+            paragraphHoverPaletteOpen_ = false;
+            paragraphHoverFreeFloating_ = false;
+            setToolPaneDockSide(pane, snapSide);
+            updateParagraphHoverPalette();
+            return;
+        }
+        setToolPaneDockSide(pane, 0);
+        paragraphHoverPaletteOpen_ = true;
+        paragraphHoverFreeFloating_ = true;
+        updateParagraphHoverPalette();
         return;
     }
-    if (leftModules_->contains(module)) leftModules_->removePane(module);
-    if (rightModules_->contains(module)) rightModules_->removePane(module);
-    if (target) target->addPane(module);
+
+    if (leftModules_->contains(pane)) leftModules_->removePane(pane);
+    if (rightModules_->contains(pane)) rightModules_->removePane(pane);
+    pane->hide();
+    pane->setParent(nullptr);
+    if (close) {
+        setToolPaneDockSide(pane, 0);
+    } else if (snapSide == 1 || snapSide == 2) {
+        setToolPaneDockSide(pane, snapSide);
+        placeDockedModule(pane, snapSide);
+    }
+}
+
+void NotesWindow::endToolPaneDrag()
+{
+    setSnapZoneActive(toolPaneSnapLeft_, false);
+    setSnapZoneActive(toolPaneSnapRight_, false);
+    if (toolPaneSnapLeft_) toolPaneSnapLeft_->hide();
+    if (toolPaneSnapRight_) toolPaneSnapRight_->hide();
+    if (toolPaneCloseZone_) toolPaneCloseZone_->hide();
+    if (QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
 }
 
 void NotesWindow::refreshParagraphHoverPalette()
@@ -1874,10 +2120,14 @@ void NotesWindow::refreshParagraphHoverPalette()
 
 void NotesWindow::updateParagraphHoverPalette()
 {
-    paragraphHoverOptions_->setArrowType(paragraphHoverModuleSide_ == 0 ? Qt::DownArrow : Qt::LeftArrow);
-    paragraphHoverOptions_->setToolTip(paragraphHoverModuleSide_ == 0
-        ? tr("打开颜色设置") : tr("移回下拉面板"));
+    if (draggedPane_ == paragraphHoverPalette_) return;
     if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
+    const bool shown = paragraphHoverPaletteOpen_
+        || (paragraphHoverPaletteDocked_ && paragraphHoverPaletteDockAvailable_);
+    paragraphHoverOptions_->setChecked(shown);
+    paragraphHoverOptions_->setToolTip(paragraphHoverModuleSide_ != 0 ? tr("移回下拉面板")
+        : paragraphHoverPaletteOpen_ ? tr("收起颜色设置") : tr("打开颜色设置"));
+
     if (paragraphHoverPaletteOpen_) {
         if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removePane(paragraphHoverPalette_);
         if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removePane(paragraphHoverPalette_);
@@ -1892,17 +2142,19 @@ void NotesWindow::updateParagraphHoverPalette()
         return;
     }
 
-    const bool hasSide = paragraphHoverModuleSide_ != 0;
-    if (!hasSide) {
+    const int side = effectiveDockSide(paragraphHoverModuleSide_);
+    if (side == 0) {
         if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removePane(paragraphHoverPalette_);
         if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removePane(paragraphHoverPalette_);
         paragraphHoverPalette_->hide();
+        paragraphHoverFreeFloating_ = false;
         paragraphHoverPaletteDocked_ = false;
         if (paragraphHoverPalette_->parentWidget() != centralWidget()) paragraphHoverPalette_->setParent(centralWidget());
         return;
     }
 
-    auto* target = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
+    paragraphHoverFreeFloating_ = false;
+    auto* target = side == 1 ? leftModules_ : rightModules_;
     auto* other = target == leftModules_ ? rightModules_ : leftModules_;
     if (other->contains(paragraphHoverPalette_)) other->removePane(paragraphHoverPalette_);
     if (!target->contains(paragraphHoverPalette_)) {
@@ -1916,22 +2168,40 @@ void NotesWindow::updateParagraphHoverPalette()
 void NotesWindow::toggleParagraphHoverPalette()
 {
     if (paragraphHoverModuleSide_ != 0) {
-        paragraphHoverModuleSide_ = 0;
-        UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), 0);
+        setToolPaneDockSide(paragraphHoverPalette_, 0);
         paragraphHoverPaletteOpen_ = paragraphHoverPaletteAvailable_;
+        paragraphHoverFreeFloating_ = false;
     } else {
         if (!paragraphHoverPaletteAvailable_) return;
         paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
+        paragraphHoverFreeFloating_ = false;
     }
+    updateParagraphHoverPalette();
+}
+
+void NotesWindow::closeParagraphHoverPalette()
+{
+    paragraphHoverPaletteOpen_ = false;
+    paragraphHoverFreeFloating_ = false;
+    paragraphHoverPaletteDocked_ = false;
+    setToolPaneDockSide(paragraphHoverPalette_, 0);
     updateParagraphHoverPalette();
 }
 
 void NotesWindow::positionParagraphHoverPalette()
 {
     if (!paragraphHoverOptions_ || paragraphHoverPalette_->parentWidget() != centralWidget()) return;
+    paragraphHoverPalette_->adjustSize();
+    if (paragraphHoverFreeFloating_) {
+        const QRect area = toolPaneWorkspaceRect();
+        const int maxX = qMax(area.left(), area.right() - paragraphHoverPalette_->width() + 1);
+        const int maxY = qMax(area.top(), area.bottom() - paragraphHoverPalette_->height() + 1);
+        paragraphHoverPalette_->move(qBound(area.left(), paragraphHoverFloatingPos_.x(), maxX),
+                                     qBound(area.top(), paragraphHoverFloatingPos_.y(), maxY));
+        return;
+    }
     const QPoint anchor = paragraphHoverControl_->mapTo(centralWidget(),
         QPoint(0, paragraphHoverControl_->height()));
-    paragraphHoverPalette_->adjustSize();
     const int x = qBound(0, anchor.x(), qMax(0, centralWidget()->width() - paragraphHoverPalette_->width()));
     const int y = qBound(0, anchor.y(), qMax(0, centralWidget()->height() - paragraphHoverPalette_->height()));
     paragraphHoverPalette_->move(x, y);
@@ -1973,10 +2243,9 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
         return QMainWindow::eventFilter(watched, event);
     }
 
-    if (paragraphHoverPaletteOpen_ && !paragraphHoverPaletteDocked_) {
+    if (!draggedPane_ && paragraphHoverPaletteOpen_ && !paragraphHoverPaletteDocked_) {
         if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-            paragraphHoverPaletteOpen_ = false;
-            updateParagraphHoverPalette();
+            closeParagraphHoverPalette();
             paragraphHoverOptions_->setFocus();
             return true;
         }
@@ -1988,8 +2257,7 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
             const bool overPalette = paragraphHoverPalette_->rect().contains(paragraphHoverPalette_->mapFromGlobal(point));
             const bool overControl = paragraphHoverControl_->rect().contains(paragraphHoverControl_->mapFromGlobal(point));
             if (!inside && !overPalette && !overControl) {
-                paragraphHoverPaletteOpen_ = false;
-                updateParagraphHoverPalette();
+                closeParagraphHoverPalette();
             }
         } else if (type == QEvent::Resize && widget == centralWidget()) {
             positionParagraphHoverPalette();
