@@ -191,6 +191,24 @@ void checkInlineFormatRoundTrip(const QTemporaryDir& temporary)
     });
     require(wordBody != wordRuns.cend() && wordBody->inlineFormat == bodyRun->inlineFormat,
         QStringLiteral("Word round trip did not preserve inline overrides"));
+    QTextCursor wordSelection(imported.lastBlock());
+    wordSelection.setPosition(imported.lastBlock().position());
+    wordSelection.setPosition(imported.lastBlock().position() + 4, QTextCursor::KeepAnchor);
+    const QColor wordBackground(QStringLiteral("#cfe9f7"));
+    wordSelection = NoteStyles::transformInlineOverrides(wordSelection, [&](InlineOverride& overrides) {
+        overrides.background = wordBackground;
+    });
+    const auto editedDocx = word->save(imported, error);
+    require(!editedDocx.isEmpty(), error);
+    QTextDocument editedWordDocument;
+    require(bool(WordNote::open(editedDocx, editedWordDocument, error)), error);
+    const auto editedWordRuns = NoteStyles::runsOf(editedWordDocument.lastBlock());
+    const auto editedWordBody = std::find_if(editedWordRuns.cbegin(), editedWordRuns.cend(), [](const NoteStyles::Run& run) {
+        return run.text == QStringLiteral("Body");
+    });
+    require(editedWordBody != editedWordRuns.cend()
+        && editedWordBody->inlineFormat.background == wordBackground,
+        QStringLiteral("Saving a Word original lost the changed inline override"));
 
     QTextCursor cleared = NoteStyles::clearInlineOverrides(selection);
     const auto clearedState = NoteStyles::inlineFormatState(cleared);
@@ -213,6 +231,35 @@ void checkInlineFormatRoundTrip(const QTemporaryDir& temporary)
         }
     }
     require(foundRestoredBody, QStringLiteral("Reopened document lost its body text"));
+
+    QTextDocument undoDocument;
+    NoteStyles::loadJournal(undoDocument, QStringLiteral("Undo"));
+    QTextCursor undoCursor(undoDocument.firstBlock());
+    undoCursor.setPosition(0);
+    undoCursor.setPosition(4, QTextCursor::KeepAnchor);
+    undoCursor = NoteStyles::transformInlineOverrides(undoCursor, [](InlineOverride& overrides) {
+        overrides.bold = true;
+    });
+    require(undoDocument.isUndoAvailable() && NoteStyles::runsOf(undoDocument.firstBlock()).first().inlineFormat.bold == true,
+        QStringLiteral("Inline overrides did not create undo history"));
+    undoDocument.undo();
+    require(!NoteStyles::runsOf(undoDocument.firstBlock()).first().inlineFormat.bold.has_value(),
+        QStringLiteral("Undo did not restore the original inline format"));
+
+    QTextDocument clearStyleDocument;
+    NoteStyles::loadJournal(clearStyleDocument, QStringLiteral("Keep"));
+    NoteStyles::applyStyle(QTextCursor(clearStyleDocument.firstBlock()), NoteStyles::Style::Heading, {}, int(NoteStyles::Style::Heading));
+    QTextCursor clearStyleCursor(clearStyleDocument.firstBlock());
+    clearStyleCursor.setPosition(0);
+    clearStyleCursor.setPosition(4, QTextCursor::KeepAnchor);
+    clearStyleCursor = NoteStyles::transformInlineOverrides(clearStyleCursor, [](InlineOverride& overrides) {
+        overrides.italic = true;
+    });
+    NoteStyles::clearStyle(clearStyleCursor);
+    const auto clearStyleRun = NoteStyles::runsOf(clearStyleDocument.firstBlock()).first();
+    require(clearStyleRun.inlineFormat.italic == true
+        && NoteStyles::styleIdOf(clearStyleDocument.firstBlock()) == int(NoteStyles::Style::Body),
+        QStringLiteral("Clearing paragraph style should keep inline overrides"));
 }
 
 void checkStyleOrderAndPictureContinuation(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& bytes)

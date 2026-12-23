@@ -1524,7 +1524,7 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         QList<Replacement> changes;
         const int link = links.at(block.blockNumber());
-        const auto writeNewParagraph = [&] {
+        const auto writeNewParagraph = [&](QString& output) {
             const auto style = currentStyles.constFind(NoteStyles::styleIdOf(block));
             if (style == currentStyles.cend() || style->base == Style::Checklist) {
                 return false;
@@ -1534,11 +1534,11 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
             if (wordId.isEmpty()) {
                 return false;
             }
-            QXmlStreamWriter xml(&rebuilt);
+            QXmlStreamWriter xml(&output);
             return writeParagraph(xml, block, {}, heading, currentStyles, false, images, wordId);
         };
         if (link == 0) {
-            if (!writeNewParagraph()) {
+            if (!writeNewParagraph(rebuilt)) {
                 error = message("新增段落含有原稿中没有的样式。可按模板导出或保存为 .medley。");
                 return {};
             }
@@ -1593,8 +1593,16 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
         if (!validStyle ||
             PageBreak::instance().isBefore(block) != original.paragraph.pageBreak ||
             !compareParagraph(block, original, package_->xml, changes)) {
-            if (reordered && original.drawings.isEmpty() && writeNewParagraph()) {
+            if (reordered && original.drawings.isEmpty() && writeNewParagraph(rebuilt)) {
                 continue;
+            }
+            if (!reordered && original.drawings.isEmpty() && !original.protectedContent
+                && !original.unmappedFormat && original.knownStyle) {
+                QString replacement;
+                if (writeNewParagraph(replacement)) {
+                    updates.append(Replacement{original.start, original.end - original.start, replacement});
+                    continue;
+                }
             }
             error = QObject::tr("第 %1 段的修改超出了原稿往返范围。可保存为 .medley 保留改动。")
                 .arg(block.blockNumber() + 1);
