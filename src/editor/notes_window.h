@@ -79,8 +79,8 @@ private:
     void setStyleListExpanded(bool expanded);
     void refreshParagraphHoverPalette();
     void updateParagraphHoverPalette();
-    void showParagraphHoverMenu();
-    void openParagraphHoverSettings();
+    void toggleParagraphHoverPalette();
+    void toggleParagraphHoverPlacement();
     void placeParagraphHoverModule(int side);
     void positionParagraphHoverPalette();
     void updatePagePosition();

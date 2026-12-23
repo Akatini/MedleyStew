@@ -670,7 +670,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         UserSettings::instance().setParagraphHoverEnabled(enabled);
         editor_->setParagraphHoverEnabled(enabled);
     });
-    connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::showParagraphHoverMenu);
+    connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
+    connect(paragraphHoverPalette_, &SideModule::placementToggleRequested, this, &NotesWindow::toggleParagraphHoverPlacement);
+    connect(paragraphHoverPalette_, &SideModule::placementSideRequested, this, &NotesWindow::placeParagraphHoverModule);
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
         paragraphHoverPaletteOpen_ = false;
         paragraphHoverModuleSide_ = 0;
@@ -787,6 +789,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
         QToolButton#sideModuleClose { background: transparent; border: 0; border-radius: 4px; color: #697970; font-size: 22px; }
         QToolButton#sideModuleClose:hover { background: #eaf1ec; color: #253431; }
+        QToolButton#sideModulePlacement { background: transparent; border: 0; border-radius: 4px; padding: 4px; }
+        QToolButton#sideModulePlacement:enabled:hover { background: #eaf1ec; }
+        QToolButton#sideModulePlacement:disabled { background: transparent; }
         QLabel#paragraphHoverPaletteHint, QLabel#paragraphHoverPaletteFooter { color: #6e7d74; font-size: 12px; }
         QToolButton#paragraphHoverDockHelp { color: #587366; background: transparent; border: 1px solid #91a69a; border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
         QWidget#footer QLabel#paragraphHoverStatusStyle { color: #315f4e; font-size: 12px; }
@@ -1850,6 +1855,11 @@ void NotesWindow::refreshParagraphHoverPalette()
 
 void NotesWindow::updateParagraphHoverPalette()
 {
+    paragraphHoverPalette_->setPlacementAvailable(paragraphHoverPaletteDockAvailable_);
+    paragraphHoverPalette_->setDockedSide(paragraphHoverModuleSide_);
+    paragraphHoverOptions_->setArrowType(paragraphHoverModuleSide_ == 0 ? Qt::DownArrow : Qt::LeftArrow);
+    paragraphHoverOptions_->setToolTip(paragraphHoverModuleSide_ == 0
+        ? tr("打开颜色设置") : tr("移回下拉面板"));
     if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
     if (paragraphHoverPaletteOpen_) {
         if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
@@ -1882,44 +1892,26 @@ void NotesWindow::updateParagraphHoverPalette()
     paragraphHoverPaletteDocked_ = true;
 }
 
-void NotesWindow::showParagraphHoverMenu()
+void NotesWindow::toggleParagraphHoverPalette()
 {
     if (!paragraphHoverPaletteAvailable_) return;
-    QMenu menu(this);
-    auto* open = menu.addAction(tr("打开颜色设置…"));
-    menu.addSeparator();
-    auto* sideGroup = new QActionGroup(&menu);
-    sideGroup->setExclusive(true);
-    auto* placeLeft = menu.addAction(tr("放到左侧模块区"));
-    auto* placeRight = menu.addAction(tr("放到右侧模块区"));
-    placeLeft->setCheckable(true);
-    placeRight->setCheckable(true);
-    sideGroup->addAction(placeLeft);
-    sideGroup->addAction(placeRight);
-    placeLeft->setChecked(paragraphHoverModuleSide_ == 1);
-    placeRight->setChecked(paragraphHoverModuleSide_ == 2);
-    placeLeft->setEnabled(paragraphHoverPaletteDockAvailable_);
-    placeRight->setEnabled(paragraphHoverPaletteDockAvailable_);
-    const auto* selected = menu.exec(paragraphHoverOptions_->mapToGlobal(QPoint(0, paragraphHoverOptions_->height())));
-    if (selected == open) {
-        openParagraphHoverSettings();
-    } else if (selected == placeLeft) {
-        placeParagraphHoverModule(1);
-    } else if (selected == placeRight) {
-        placeParagraphHoverModule(2);
+    if (paragraphHoverModuleSide_ != 0) {
+        paragraphHoverModuleSide_ = 0;
+        UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), 0);
+        paragraphHoverPaletteOpen_ = true;
+    } else {
+        paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
     }
+    updateParagraphHoverPalette();
 }
 
-void NotesWindow::openParagraphHoverSettings()
+void NotesWindow::toggleParagraphHoverPlacement()
 {
-    if (paragraphHoverModuleSide_ != 0 && paragraphHoverPaletteDockAvailable_) {
-        updateParagraphHoverPalette();
-        auto* dock = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
-        dock->showModule(paragraphHoverPalette_);
-        return;
+    if (paragraphHoverModuleSide_ != 0) {
+        toggleParagraphHoverPalette();
+    } else if (paragraphHoverPaletteDockAvailable_) {
+        placeParagraphHoverModule(2);
     }
-    paragraphHoverPaletteOpen_ = true;
-    updateParagraphHoverPalette();
 }
 
 void NotesWindow::placeParagraphHoverModule(int side)
