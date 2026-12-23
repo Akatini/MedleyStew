@@ -1925,12 +1925,12 @@ void NotesWindow::updateParagraphHoverPalette()
 
 void NotesWindow::toggleParagraphHoverPalette()
 {
-    if (!paragraphHoverPaletteAvailable_) return;
     if (paragraphHoverModuleSide_ != 0) {
         paragraphHoverModuleSide_ = 0;
         UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), 0);
-        paragraphHoverPaletteOpen_ = true;
+        paragraphHoverPaletteOpen_ = paragraphHoverPaletteAvailable_;
     } else {
+        if (!paragraphHoverPaletteAvailable_) return;
         paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
     }
     updateParagraphHoverPalette();
