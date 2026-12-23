@@ -31,8 +31,6 @@ constexpr int HeadingSize = QTextFormat::UserProperty + 3;
 constexpr int WordStyle = QTextFormat::UserProperty + 4;
 constexpr int StyleId = QTextFormat::UserProperty + 5;
 constexpr int StyleLibrary = QTextFormat::UserProperty + 6;
-constexpr int InlineBold = QTextFormat::UserProperty + 7;
-constexpr int InlineItalic = QTextFormat::UserProperty + 8;
 constexpr int PictureAlignment = QTextFormat::UserProperty + 9;
 constexpr int StyleOrderProperty = QTextFormat::UserProperty + 10;
 constexpr int ParagraphHoverColorsProperty = QTextFormat::UserProperty + 11;
@@ -40,6 +38,47 @@ constexpr int CustomStyleStart = 100;
 const auto StyleMarker = QStringLiteral("% MedleyStew styles ");
 const auto StyleOrderMarker = QStringLiteral("% MedleyStew paragraph style order ");
 const auto ParagraphHoverColorsMarker = QStringLiteral("% MedleyStew paragraph hover colors ");
+const auto LegacyHighlightColor = QStringLiteral("#245678");
+
+InlineOverride inlineOverrideOfFormat(const QTextCharFormat& format)
+{
+    auto overrides = InlineFormat::read(format);
+    if (format.hasProperty(Highlight) && format.boolProperty(Highlight) && !overrides.color.isValid()) {
+        overrides.color = QColor(LegacyHighlightColor);
+    }
+    return overrides;
+}
+
+QString htmlColor(const QColor& color)
+{
+    return color.name(QColor::HexRgb).mid(1).toUpper();
+}
+
+const QString& inlineDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\usepackage{xeCJKfntef}\n"
+        "\\providecommand\\MedleyNoUnderline[1]{{#1}}\n"
+        "\\providecommand\\MedleyNoStrike[1]{{#1}}\n"
+        "\\providecommand\\MedleyNormalVertical[1]{{#1}}\n");
+    return definitions;
+}
+
+bool needsInlineDefinitions(const QTextDocument& document)
+{
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto format = it.fragment().charFormat();
+            if (format.isImageFormat()) continue;
+            const auto overrides = InlineFormat::read(format);
+            if (overrides.underline.has_value() || overrides.strike.has_value()
+                || overrides.vertical == InlineOverride::Vertical::Normal) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 struct Definition {
     Style style;
@@ -378,7 +417,7 @@ void setParagraphTopMargin(QTextBlockFormat& format, qreal before, qreal leading
 void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
               int id = -1, const StyleSettings* settings = nullptr)
 {
-    struct RunFormat { int position; int length; bool bold; bool italic; bool highlight; };
+    struct RunFormat { int position; int length; InlineOverride overrides; };
     struct ImageFormat { int position; int length; QTextImageFormat format; };
     QList<RunFormat> runs;
     QList<ImageFormat> images;
@@ -392,9 +431,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
             hasInlineImage |= !image || !image->wrapped;
             continue;
         }
-        runs.append({fragment.position(), fragment.length(),
-            f.hasProperty(InlineBold) ? f.boolProperty(InlineBold) : f.fontWeight() >= QFont::Bold,
-            f.hasProperty(InlineItalic) ? f.boolProperty(InlineItalic) : f.fontItalic(), f.boolProperty(Highlight)});
+        runs.append({fragment.position(), fragment.length(), inlineOverrideOfFormat(f)});
     }
     QTextCursor cursor(block);
     auto* list = cursor.currentList();
@@ -414,8 +451,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
 
     const auto& spec = definition(style);
     auto charFormat = settings ? characterFormat(*settings) : regularFormat(style, heading);
-    charFormat.setProperty(InlineBold, false);
-    charFormat.setProperty(InlineItalic, false);
+    InlineFormat::clearProperties(charFormat);
     QTextBlockFormat format = block.blockFormat();
     format.clearProperty(DocumentImage::LegacyLayout);
     format.setProperty(ParagraphStyle, static_cast<int>(style));
@@ -467,15 +503,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     }
 
     for (const auto& run : runs) {
-        auto runFormat = charFormat;
-        runFormat.setProperty(InlineBold, run.bold);
-        runFormat.setProperty(InlineItalic, run.italic);
-        runFormat.setFontWeight((run.bold || (settings && settings->bold)) ? QFont::Bold : QFont::Normal);
-        runFormat.setFontItalic(run.italic || (settings && settings->italic));
-        if (run.highlight) {
-            runFormat.setProperty(Highlight, true);
-            runFormat.setForeground(QColor("#245678"));
-        }
+        const auto runFormat = InlineFormat::apply(charFormat, run.overrides);
         cursor.setPosition(run.position);
         cursor.setPosition(run.position + run.length, QTextCursor::KeepAnchor);
         cursor.setCharFormat(runFormat);
@@ -519,13 +547,7 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
                 run.image->insert(cursor, images.value(run.image->path));
                 continue;
             }
-            auto format = baseFormat;
-            format.setFontWeight(run.bold ? QFont::Bold : QFont::Normal);
-            format.setFontItalic(run.italic);
-            if (run.highlight) {
-                format.setProperty(Highlight, true);
-                format.setForeground(QColor("#245678"));
-            }
+            const auto format = InlineFormat::apply(baseFormat, run.inlineFormat);
             // An object marker in a text run has no corresponding drawing.
             auto text = run.text;
             text.remove(QChar::ObjectReplacementCharacter);
@@ -584,14 +606,35 @@ QString blockContent(const QTextBlock& block)
             continue;
         }
         QString text = escapedText(run.text);
-        if (run.bold) {
-            text = QStringLiteral("\\textbf{") + text + u'}';
+        const auto& overrides = run.inlineFormat;
+        if (overrides.background.isValid()) {
+            text = QStringLiteral("\\colorbox[HTML]{%1}{%2}").arg(htmlColor(overrides.background), text);
         }
-        if (run.italic) {
-            text = QStringLiteral("\\textit{") + text + u'}';
+        if (overrides.color.isValid()) {
+            if (overrides.color.rgb() == QColor(LegacyHighlightColor).rgb()) {
+                text = QStringLiteral("\\ArchiveHighlight{") + text + u'}';
+            } else {
+                text = QStringLiteral("\\textcolor[HTML]{%1}{%2}").arg(htmlColor(overrides.color), text);
+            }
         }
-        if (run.highlight) {
-            text = QStringLiteral("\\ArchiveHighlight{") + text + u'}';
+        if (overrides.vertical == InlineOverride::Vertical::Superscript) {
+            text = QStringLiteral("\\textsuperscript{") + text + u'}';
+        } else if (overrides.vertical == InlineOverride::Vertical::Subscript) {
+            text = QStringLiteral("\\textsubscript{") + text + u'}';
+        } else if (overrides.vertical == InlineOverride::Vertical::Normal) {
+            text = QStringLiteral("\\MedleyNormalVertical{") + text + u'}';
+        }
+        if (overrides.strike) {
+            text = (*overrides.strike ? QStringLiteral("\\CJKsout{") : QStringLiteral("\\MedleyNoStrike{")) + text + u'}';
+        }
+        if (overrides.underline) {
+            text = (*overrides.underline ? QStringLiteral("\\CJKunderline{") : QStringLiteral("\\MedleyNoUnderline{")) + text + u'}';
+        }
+        if (overrides.italic) {
+            text = (*overrides.italic ? QStringLiteral("\\textit{") : QStringLiteral("\\textup{")) + text + u'}';
+        }
+        if (overrides.bold) {
+            text = (*overrides.bold ? QStringLiteral("\\textbf{") : QStringLiteral("\\textmd{")) + text + u'}';
         }
         result += text;
     }
@@ -630,7 +673,7 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
             input = input.sliced(escaped->command.size());
             continue;
         }
-        if (depth >= 3) {
+        if (depth >= 10) {
             return false;
         }
         flush();
@@ -641,19 +684,73 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
             if (!image) {
                 return false;
             }
-            runs.append(Run{{}, false, false, false, std::move(image)});
+            runs.append(Run{{}, {}, std::move(image)});
             continue;
         }
         Run nested = format;
+        const auto consume = [&](QStringView command) {
+            input = input.sliced(command.size());
+        };
         if (input.startsWith(u"\\textbf{")) {
-            nested.bold = true;
-            input = input.sliced(8);
+            nested.inlineFormat.bold = true;
+            consume(u"\\textbf{");
+        } else if (input.startsWith(u"\\textmd{")) {
+            nested.inlineFormat.bold = false;
+            consume(u"\\textmd{");
         } else if (input.startsWith(u"\\textit{")) {
-            nested.italic = true;
-            input = input.sliced(8);
+            nested.inlineFormat.italic = true;
+            consume(u"\\textit{");
+        } else if (input.startsWith(u"\\textup{")) {
+            nested.inlineFormat.italic = false;
+            consume(u"\\textup{");
+        } else if (input.startsWith(u"\\underline{")) {
+            nested.inlineFormat.underline = true;
+            consume(u"\\underline{");
+        } else if (input.startsWith(u"\\CJKunderline{")) {
+            nested.inlineFormat.underline = true;
+            consume(u"\\CJKunderline{");
+        } else if (input.startsWith(u"\\MedleyNoUnderline{")) {
+            nested.inlineFormat.underline = false;
+            consume(u"\\MedleyNoUnderline{");
+        } else if (input.startsWith(u"\\sout{")) {
+            nested.inlineFormat.strike = true;
+            consume(u"\\sout{");
+        } else if (input.startsWith(u"\\CJKsout{")) {
+            nested.inlineFormat.strike = true;
+            consume(u"\\CJKsout{");
+        } else if (input.startsWith(u"\\MedleyNoStrike{")) {
+            nested.inlineFormat.strike = false;
+            consume(u"\\MedleyNoStrike{");
+        } else if (input.startsWith(u"\\textsuperscript{")) {
+            nested.inlineFormat.vertical = InlineOverride::Vertical::Superscript;
+            consume(u"\\textsuperscript{");
+        } else if (input.startsWith(u"\\textsubscript{")) {
+            nested.inlineFormat.vertical = InlineOverride::Vertical::Subscript;
+            consume(u"\\textsubscript{");
+        } else if (input.startsWith(u"\\MedleyNormalVertical{")) {
+            nested.inlineFormat.vertical = InlineOverride::Vertical::Normal;
+            consume(u"\\MedleyNormalVertical{");
         } else if (input.startsWith(u"\\ArchiveHighlight{")) {
-            nested.highlight = true;
-            input = input.sliced(18);
+            nested.inlineFormat.color = QColor(LegacyHighlightColor);
+            consume(u"\\ArchiveHighlight{");
+        } else if (input.startsWith(u"\\textcolor[HTML]{") || input.startsWith(u"\\colorbox[HTML]{")) {
+            const bool background = input.startsWith(u"\\colorbox[HTML]{");
+            const QStringView prefix = background ? QStringView(u"\\colorbox[HTML]{") : QStringView(u"\\textcolor[HTML]{");
+            const qsizetype prefixSize = prefix.size();
+            if (input.size() <= prefixSize + 8) {
+                return false;
+            }
+            const QString hex = input.sliced(prefixSize, 6).toString();
+            const QColor color(QStringLiteral("#") + hex);
+            if (!color.isValid() || input.at(prefixSize + 6) != u'}' || input.at(prefixSize + 7) != u'{') {
+                return false;
+            }
+            if (background) {
+                nested.inlineFormat.background = color;
+            } else {
+                nested.inlineFormat.color = color;
+            }
+            input = input.sliced(prefixSize + 8);
         } else {
             return false;
         }
@@ -687,7 +784,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
         if (line.startsWith(u"\\MedleyWrap{")) {
             auto image = DocumentImage::readWrappedLatex(line);
             if (!image) return std::nullopt;
-            wrapping.append(Run{{}, false, false, false, std::move(image)});
+            wrapping.append(Run{{}, {}, std::move(image)});
             continue;
         }
         if (line == PageBreak::instance().latexCommand() && !pendingBreak && !paragraphs.isEmpty()) {
@@ -712,7 +809,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             if (!image || !line.isEmpty() || !wrapping.isEmpty()) {
                 return std::nullopt;
             }
-            append(Paragraph{Style::Body, {Run{{}, false, false, false, std::move(image)}},
+            append(Paragraph{Style::Body, {Run{{}, {}, std::move(image)}},
                 std::exchange(pendingBreak, false), {}, -1, true});
             continue;
         }
@@ -1122,18 +1219,203 @@ QList<Run> runsOf(const QTextBlock& block)
         const auto format = fragment.charFormat();
         if (auto image = DocumentImage::fromFormat(format)) {
             for (int index = 0; index < fragment.length(); ++index) {
-                result.append(Run{{}, false, false, false, image});
+                result.append(Run{{}, {}, image});
             }
             continue;
         }
         auto text = fragment.text();
         text.remove(QChar::ObjectReplacementCharacter);
         if (text.isEmpty()) continue;
-        result.append({std::move(text),
-            format.hasProperty(InlineBold) ? format.boolProperty(InlineBold) : format.fontWeight() >= QFont::Bold,
-            format.hasProperty(InlineItalic) ? format.boolProperty(InlineItalic) : format.fontItalic(), format.boolProperty(Highlight)});
+        result.append({std::move(text), inlineOverrideOfFormat(format), std::nullopt});
     }
     return result;
+}
+
+QTextCharFormat baseCharacterFormat(const QTextBlock& block)
+{
+    if (!block.isValid() || !block.document()) {
+        return {};
+    }
+    const auto styles = documentStyles(*block.document());
+    const auto style = styleOf(block);
+    const int id = styleIdOf(block);
+    const auto settings = styles.constFind(id);
+    auto format = settings == styles.cend()
+        ? regularFormat(style, headingStyle(*block.document()))
+        : characterFormat(settings.value());
+    InlineFormat::clearProperties(format);
+    return format;
+}
+
+InlineFormatState inlineFormatState(const QTextCursor& cursor)
+{
+    InlineFormatState result;
+    if (!cursor.hasSelection() || !cursor.document()) {
+        return result;
+    }
+    const int start = cursor.selectionStart();
+    const int end = cursor.selectionEnd();
+    if (end <= start) {
+        return result;
+    }
+
+    int boldOn = 0, boldOff = 0;
+    int italicOn = 0, italicOff = 0;
+    int underlineOn = 0, underlineOff = 0;
+    int strikeOn = 0, strikeOff = 0;
+    int verticalNormal = 0, verticalSuper = 0, verticalSub = 0;
+    bool firstColor = true;
+    bool colorSame = true;
+    QColor color;
+    bool firstBackground = true;
+    bool backgroundSame = true;
+    QColor background;
+    bool hasOverride = false;
+    int textFragments = 0;
+
+    const auto addBoolean = [](int& on, int& off, bool value) {
+        if (value) ++on;
+        else ++off;
+    };
+    for (auto block = cursor.document()->findBlock(start);
+         block.isValid() && block.position() < end; block = block.next()) {
+        const auto base = baseCharacterFormat(block);
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const int from = qMax(fragment.position(), start);
+            const int to = qMin(fragment.position() + fragment.length(), end);
+            if (to <= from) continue;
+            const auto format = fragment.charFormat();
+            if (format.isImageFormat()) continue;
+            QString text = fragment.text();
+            text.remove(QChar::ObjectReplacementCharacter);
+            if (text.isEmpty()) continue;
+            ++textFragments;
+            const auto overrides = inlineOverrideOfFormat(format);
+            hasOverride |= overrides.hasAny();
+            addBoolean(boldOn, boldOff, overrides.bold.value_or(base.fontWeight() >= QFont::Bold));
+            addBoolean(italicOn, italicOff, overrides.italic.value_or(base.fontItalic()));
+            addBoolean(underlineOn, underlineOff, overrides.underline.value_or(base.fontUnderline()));
+            addBoolean(strikeOn, strikeOff, overrides.strike.value_or(base.fontStrikeOut()));
+
+            auto vertical = overrides.vertical;
+            if (vertical == InlineOverride::Vertical::Inherit) {
+                if (base.verticalAlignment() == QTextCharFormat::AlignSuperScript) {
+                    vertical = InlineOverride::Vertical::Superscript;
+                } else if (base.verticalAlignment() == QTextCharFormat::AlignSubScript) {
+                    vertical = InlineOverride::Vertical::Subscript;
+                } else {
+                    vertical = InlineOverride::Vertical::Normal;
+                }
+            }
+            if (vertical == InlineOverride::Vertical::Superscript) ++verticalSuper;
+            else if (vertical == InlineOverride::Vertical::Subscript) ++verticalSub;
+            else ++verticalNormal;
+
+            if (firstColor) {
+                color = overrides.color;
+                firstColor = false;
+            } else if (color != overrides.color) {
+                colorSame = false;
+            }
+            if (firstBackground) {
+                background = overrides.background;
+                firstBackground = false;
+            } else if (background != overrides.background) {
+                backgroundSame = false;
+            }
+        }
+    }
+    if (textFragments == 0) {
+        return result;
+    }
+
+    auto toggle = [](int on, int off) {
+        if (on > 0 && off == 0) return InlineFormatState::Toggle::On;
+        if (off > 0 && on == 0) return InlineFormatState::Toggle::Off;
+        return InlineFormatState::Toggle::Mixed;
+    };
+    result.hasSelection = true;
+    result.hasOverride = hasOverride;
+    result.bold = toggle(boldOn, boldOff);
+    result.italic = toggle(italicOn, italicOff);
+    result.underline = toggle(underlineOn, underlineOff);
+    result.strike = toggle(strikeOn, strikeOff);
+    if (verticalSuper > 0 && verticalNormal == 0 && verticalSub == 0) {
+        result.vertical = InlineFormatState::Vertical::Superscript;
+    } else if (verticalSub > 0 && verticalNormal == 0 && verticalSuper == 0) {
+        result.vertical = InlineFormatState::Vertical::Subscript;
+    } else if (verticalNormal > 0 && verticalSuper == 0 && verticalSub == 0) {
+        result.vertical = InlineFormatState::Vertical::Normal;
+    } else {
+        result.vertical = InlineFormatState::Vertical::Mixed;
+    }
+    if (!firstColor && colorSame && color.isValid()) {
+        result.color = color;
+    }
+    if (!firstBackground && backgroundSame && background.isValid()) {
+        result.background = background;
+    }
+    return result;
+}
+
+QTextCursor transformInlineOverrides(QTextCursor cursor, const std::function<void(InlineOverride&)>& transform)
+{
+    if (!cursor.hasSelection() || !cursor.document()) {
+        return cursor;
+    }
+    const int start = cursor.selectionStart();
+    const int end = cursor.selectionEnd();
+    auto* document = cursor.document();
+
+    struct Pending {
+        int from;
+        int to;
+        QTextCharFormat base;
+        InlineOverride overrides;
+    };
+    QList<Pending> pending;
+    for (auto block = document->findBlock(start);
+         block.isValid() && block.position() < end; block = block.next()) {
+        const auto base = baseCharacterFormat(block);
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const int from = qMax(fragment.position(), start);
+            const int to = qMin(fragment.position() + fragment.length(), end);
+            if (to <= from) continue;
+            const auto format = fragment.charFormat();
+            if (format.isImageFormat()) continue;
+            QString text = fragment.text();
+            text.remove(QChar::ObjectReplacementCharacter);
+            if (text.isEmpty()) continue;
+            auto original = inlineOverrideOfFormat(format);
+            auto updated = original;
+            transform(updated);
+            if (updated == original) continue;
+            pending.append({from, to, base, updated});
+        }
+    }
+    if (pending.isEmpty()) {
+        return cursor;
+    }
+    cursor.beginEditBlock();
+    for (const auto& item : pending) {
+        const auto format = InlineFormat::apply(item.base, item.overrides);
+        cursor.setPosition(item.from);
+        cursor.setPosition(item.to, QTextCursor::KeepAnchor);
+        cursor.setCharFormat(format);
+    }
+    cursor.endEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    return cursor;
+}
+
+QTextCursor clearInlineOverrides(QTextCursor cursor)
+{
+    return transformInlineOverrides(std::move(cursor), [](InlineOverride& overrides) {
+        overrides = InlineOverride{};
+    });
 }
 
 void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs, const QMap<int, StyleSettings>& styles,
@@ -1290,19 +1572,6 @@ void clearStyle(QTextCursor cursor, const QString& wordStyleId)
     for (auto block = cursor.document()->findBlock(cursor.selectionStart());
          block.isValid() && block.position() <= end; block = block.next()) {
         QTextCursor reset(block);
-        QList<QPair<int, int>> text;
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const auto fragment = it.fragment();
-            if (!fragment.charFormat().isImageFormat()) {
-                text.append({fragment.position(), fragment.length()});
-            }
-        }
-        for (const auto& [position, length] : text) {
-            reset.setPosition(position);
-            reset.setPosition(position + length, QTextCursor::KeepAnchor);
-            reset.setCharFormat(QTextCharFormat{});
-        }
-        reset.setPosition(block.position());
         const auto body = styleSettings(*reset.document(), int(Style::Body));
         applyStyle(reset, body.base, wordStyleId, int(Style::Body));
     }
@@ -1377,6 +1646,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             result += builtInLatexStyles();
             break;
         }
+    }
+    if (needsInlineDefinitions(document)) {
+        result += inlineDefinitions();
     }
     const auto order = preferredStyleOrder(document);
     if (!order.isEmpty()) {
@@ -1486,6 +1758,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     }
     if (QStringView(source).sliced(preambleEnd).startsWith(builtInLatexStyles())) {
         preambleEnd += builtInLatexStyles().size();
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(inlineDefinitions())) {
+        preambleEnd += inlineDefinitions().size();
     }
     QList<int> order;
     if (QStringView(source).sliced(preambleEnd).startsWith(StyleOrderMarker)) {

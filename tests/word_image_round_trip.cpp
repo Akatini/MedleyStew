@@ -25,6 +25,7 @@
 #include <QTextFrame>
 #include <QTextImageFormat>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 
@@ -120,6 +121,98 @@ void checkFollowingStyleRoundTrip(const QTemporaryDir& temporary)
     });
     require(first != importedStyles.cend() && first->nextStyleId == settings.nextStyleId,
         QStringLiteral("Word did not use the current first paragraph style as the continuation"));
+}
+
+void checkInlineFormatRoundTrip(const QTemporaryDir& temporary)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document, QStringLiteral("Body text"));
+    const auto block = document.lastBlock();
+    const QColor color(QStringLiteral("#c0392b"));
+    const QColor background(QStringLiteral("#fff3a8"));
+    QTextCursor selection(block);
+    selection.setPosition(block.position());
+    selection.setPosition(block.position() + 4, QTextCursor::KeepAnchor);
+    selection = NoteStyles::transformInlineOverrides(selection, [&](InlineOverride& overrides) {
+        overrides.bold = false;
+        overrides.italic = true;
+        overrides.underline = true;
+        overrides.strike = true;
+        overrides.color = color;
+        overrides.background = background;
+    });
+    const auto state = NoteStyles::inlineFormatState(selection);
+    require(state.hasSelection && state.hasOverride
+        && state.bold == InlineFormatState::Toggle::Off
+        && state.italic == InlineFormatState::Toggle::On
+        && state.underline == InlineFormatState::Toggle::On
+        && state.strike == InlineFormatState::Toggle::On
+        && state.color == color && state.background == background,
+        QStringLiteral("Inline format state did not report the applied overrides"));
+
+    QTextCursor superscript(block);
+    superscript.setPosition(block.position() + 5);
+    superscript.setPosition(block.position() + 9, QTextCursor::KeepAnchor);
+    superscript = NoteStyles::transformInlineOverrides(superscript, [](InlineOverride& overrides) {
+        overrides.vertical = InlineOverride::Vertical::Superscript;
+    });
+    const auto superscriptState = NoteStyles::inlineFormatState(superscript);
+    require(superscriptState.vertical == InlineFormatState::Vertical::Superscript,
+        QStringLiteral("Superscript state was not reported"));
+
+    const auto source = NoteStyles::toLatex(document);
+    require(source.contains(QStringLiteral("\\textmd{"))
+        && source.contains(QStringLiteral("\\textcolor[HTML]{C0392B}"))
+        && source.contains(QStringLiteral("\\colorbox[HTML]{FFF3A8}"))
+        && source.contains(QStringLiteral("\\textsuperscript{")),
+        QStringLiteral("LaTeX export did not write inline overrides"));
+    QTextDocument reopened;
+    require(NoteStyles::fromLatex(reopened, source, false) && NoteStyles::toLatex(reopened) == source,
+        QStringLiteral("Inline overrides did not survive the LaTeX round trip"));
+    const auto runs = NoteStyles::runsOf(reopened.lastBlock());
+    const auto bodyRun = std::find_if(runs.cbegin(), runs.cend(), [](const NoteStyles::Run& run) {
+        return run.text == QStringLiteral("Body");
+    });
+    require(bodyRun != runs.cend() && bodyRun->inlineFormat.bold == false
+        && bodyRun->inlineFormat.italic == true && bodyRun->inlineFormat.underline == true
+        && bodyRun->inlineFormat.strike == true && bodyRun->inlineFormat.color == color
+        && bodyRun->inlineFormat.background == background,
+        QStringLiteral("LaTeX import did not restore inline overrides"));
+
+    QString error;
+    const auto docx = WordNote::exportWithTemplate(reopened, error);
+    require(!docx.isEmpty(), error);
+    QTextDocument imported;
+    const auto word = WordNote::open(docx, imported, error);
+    require(bool(word), error);
+    const auto wordRuns = NoteStyles::runsOf(imported.lastBlock());
+    const auto wordBody = std::find_if(wordRuns.cbegin(), wordRuns.cend(), [](const NoteStyles::Run& run) {
+        return run.text == QStringLiteral("Body");
+    });
+    require(wordBody != wordRuns.cend() && wordBody->inlineFormat == bodyRun->inlineFormat,
+        QStringLiteral("Word round trip did not preserve inline overrides"));
+
+    QTextCursor cleared = NoteStyles::clearInlineOverrides(selection);
+    const auto clearedState = NoteStyles::inlineFormatState(cleared);
+    require(clearedState.hasSelection && !clearedState.hasOverride,
+        QStringLiteral("Clearing local formatting left inline overrides behind"));
+    auto& savedDocument = *cleared.document();
+    const MedleyFile note{NoteStyles::toLatex(savedDocument), {}};
+    const auto path = temporary.filePath(QStringLiteral("inline-format.medley"));
+    require(note.save(path, error), error);
+    const auto opened = MedleyFile::open(readFile(path), error);
+    QTextDocument restored;
+    require(opened && NoteStyles::fromLatex(restored, opened->source), error);
+    const auto restoredRuns = NoteStyles::runsOf(restored.lastBlock());
+    bool foundRestoredBody = false;
+    for (const auto& run : restoredRuns) {
+        if (run.text.startsWith(QStringLiteral("Body"))) {
+            foundRestoredBody = true;
+            require(!run.inlineFormat.hasAny(),
+                QStringLiteral("Cleared local formatting returned after reopening"));
+        }
+    }
+    require(foundRestoredBody, QStringLiteral("Reopened document lost its body text"));
 }
 
 void checkStyleOrderAndPictureContinuation(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& bytes)
@@ -720,6 +813,7 @@ int main(int argc, char** argv)
     const QTemporaryDir temporary;
     require(temporary.isValid(), QStringLiteral("Could not create test directory"));
     checkFollowingStyleRoundTrip(temporary);
+    checkInlineFormatRoundTrip(temporary);
 
     QImage pixels(40, 20, QImage::Format_ARGB32);
     pixels.fill(QColor(34, 107, 85, 230));

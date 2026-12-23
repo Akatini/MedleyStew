@@ -13,6 +13,8 @@ set(medley_document_sources
     src/document/document_image.h
     src/document/image_styles.cpp
     src/document/image_styles.h
+    src/document/inline_format.cpp
+    src/document/inline_format.h
     src/document/note_styles.cpp
     src/document/note_styles.h
     src/document/paragraph_layout.cpp

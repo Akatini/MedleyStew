@@ -200,6 +200,40 @@ bool enabled(const QXmlStreamReader& xml)
     return flag != u"0" && flag != u"false" && flag != u"off";
 }
 
+QColor wordColor(const QString& value)
+{
+    const auto text = value.trimmed();
+    if (text.size() != 6) {
+        return {};
+    }
+    const QColor color(QStringLiteral("#") + text);
+    return color.isValid() ? color : QColor();
+}
+
+QColor wordHighlightColor(const QString& value)
+{
+    static const QMap<QString, QString> colors{
+        {QStringLiteral("yellow"), QStringLiteral("#FFFF00")},
+        {QStringLiteral("green"), QStringLiteral("#00FF00")},
+        {QStringLiteral("cyan"), QStringLiteral("#00FFFF")},
+        {QStringLiteral("magenta"), QStringLiteral("#FF00FF")},
+        {QStringLiteral("blue"), QStringLiteral("#0000FF")},
+        {QStringLiteral("red"), QStringLiteral("#FF0000")},
+        {QStringLiteral("darkblue"), QStringLiteral("#000080")},
+        {QStringLiteral("darkcyan"), QStringLiteral("#008080")},
+        {QStringLiteral("darkgreen"), QStringLiteral("#008000")},
+        {QStringLiteral("darkmagenta"), QStringLiteral("#800080")},
+        {QStringLiteral("darkred"), QStringLiteral("#800000")},
+        {QStringLiteral("darkyellow"), QStringLiteral("#808000")},
+        {QStringLiteral("darkgray"), QStringLiteral("#808080")},
+        {QStringLiteral("lightgray"), QStringLiteral("#C0C0C0")},
+        {QStringLiteral("black"), QStringLiteral("#000000")},
+        {QStringLiteral("white"), QStringLiteral("#FFFFFF")},
+    };
+    const auto key = value.trimmed().toLower();
+    return colors.contains(key) ? QColor(colors.value(key)) : QColor();
+}
+
 struct WordStyle {
     QString id;
     QString parent;
@@ -544,12 +578,54 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
         if (element(xml, u"rPr")) {
             while (xml.readNextStartElement()) {
                 if (element(xml, u"b")) {
-                    format.bold = enabled(xml);
+                    format.inlineFormat.bold = enabled(xml);
                 } else if (element(xml, u"i")) {
-                    format.italic = enabled(xml);
+                    format.inlineFormat.italic = enabled(xml);
+                } else if (element(xml, u"u")) {
+                    format.inlineFormat.underline = value(xml).compare(u"none", Qt::CaseInsensitive) != 0;
+                } else if (element(xml, u"strike")) {
+                    format.inlineFormat.strike = enabled(xml);
+                } else if (element(xml, u"vertAlign")) {
+                    const auto alignment = value(xml);
+                    if (alignment == u"superscript") {
+                        format.inlineFormat.vertical = InlineOverride::Vertical::Superscript;
+                    } else if (alignment == u"subscript") {
+                        format.inlineFormat.vertical = InlineOverride::Vertical::Subscript;
+                    } else if (alignment == u"baseline") {
+                        format.inlineFormat.vertical = InlineOverride::Vertical::Normal;
+                    } else {
+                        block.unmappedFormat = true;
+                    }
                 } else if (element(xml, u"color")) {
-                    format.highlight = value(xml).compare(QStringLiteral("245678"), Qt::CaseInsensitive) == 0;
-                    block.unmappedFormat |= !format.highlight;
+                    const auto raw = value(xml);
+                    if (raw.compare(u"auto", Qt::CaseInsensitive) != 0) {
+                        const auto color = wordColor(raw);
+                        if (color.isValid()) {
+                            format.inlineFormat.color = color;
+                        } else {
+                            block.unmappedFormat = true;
+                        }
+                    }
+                } else if (element(xml, u"highlight")) {
+                    const auto raw = value(xml);
+                    if (raw.compare(u"none", Qt::CaseInsensitive) != 0) {
+                        const auto color = wordHighlightColor(raw);
+                        if (color.isValid()) {
+                            format.inlineFormat.background = color;
+                        } else {
+                            block.unmappedFormat = true;
+                        }
+                    }
+                } else if (element(xml, u"shd")) {
+                    const auto fill = xml.attributes().value(WordNs, u"fill").toString();
+                    if (!fill.isEmpty() && fill.compare(u"auto", Qt::CaseInsensitive) != 0) {
+                        const auto color = wordColor(fill);
+                        if (color.isValid()) {
+                            format.inlineFormat.background = color;
+                        } else {
+                            block.unmappedFormat = true;
+                        }
+                    }
                 } else if (element(xml, u"noProof")) {
                     noProof = true;
                 } else if (element(xml, u"rStyle") && value(xml) == PictureWrapLine) {
@@ -589,7 +665,7 @@ void readRun(QXmlStreamReader& xml, const QString& source, SourceBlock& block, Q
                 }))) {
                 embeddedImage = true;
                 block.drawings.append({*image, start, xml.characterOffset()});
-                block.paragraph.runs.append(Run{{}, false, false, false, std::move(image)});
+                block.paragraph.runs.append(Run{{}, {}, std::move(image)});
             } else {
                 block.protectedContent = true;
             }
@@ -786,7 +862,7 @@ QList<Run> combineRuns(QList<Run> runs)
         }
         if (!combined.isEmpty()) {
             auto& last = combined.last();
-            if (!last.image && !run.image && last.bold == run.bold && last.italic == run.italic && last.highlight == run.highlight) {
+            if (!last.image && !run.image && last.inlineFormat == run.inlineFormat) {
                 last.text += run.text;
                 continue;
             }
@@ -1110,14 +1186,37 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     const auto writeTextRun = [&](const Run& run, QStringView text, int fitWidth = 0) {
         xml.writeStartElement(QStringLiteral("w:r"));
         xml.writeStartElement(QStringLiteral("w:rPr"));
-        if (run.bold) {
-            xml.writeEmptyElement(QStringLiteral("w:b"));
+        const auto& inlineFormat = run.inlineFormat;
+        if (inlineFormat.bold) {
+            if (*inlineFormat.bold) xml.writeEmptyElement(QStringLiteral("w:b"));
+            else wordValue(xml, u"w:b", QStringLiteral("0"));
         }
-        if (run.italic) {
-            xml.writeEmptyElement(QStringLiteral("w:i"));
+        if (inlineFormat.italic) {
+            if (*inlineFormat.italic) xml.writeEmptyElement(QStringLiteral("w:i"));
+            else wordValue(xml, u"w:i", QStringLiteral("0"));
         }
-        if (run.highlight) {
-            wordValue(xml, u"w:color", QStringLiteral("245678"));
+        if (inlineFormat.underline) {
+            wordValue(xml, u"w:u", *inlineFormat.underline ? QStringLiteral("single") : QStringLiteral("none"));
+        }
+        if (inlineFormat.strike) {
+            if (*inlineFormat.strike) xml.writeEmptyElement(QStringLiteral("w:strike"));
+            else wordValue(xml, u"w:strike", QStringLiteral("0"));
+        }
+        if (inlineFormat.vertical == InlineOverride::Vertical::Superscript) {
+            wordValue(xml, u"w:vertAlign", QStringLiteral("superscript"));
+        } else if (inlineFormat.vertical == InlineOverride::Vertical::Subscript) {
+            wordValue(xml, u"w:vertAlign", QStringLiteral("subscript"));
+        } else if (inlineFormat.vertical == InlineOverride::Vertical::Normal) {
+            wordValue(xml, u"w:vertAlign", QStringLiteral("baseline"));
+        }
+        if (inlineFormat.color.isValid()) {
+            wordValue(xml, u"w:color", inlineFormat.color.name(QColor::HexRgb).mid(1).toUpper());
+        }
+        if (inlineFormat.background.isValid()) {
+            xml.writeEmptyElement(QStringLiteral("w:shd"));
+            xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("clear"));
+            xml.writeAttribute(QStringLiteral("w:color"), QStringLiteral("auto"));
+            xml.writeAttribute(QStringLiteral("w:fill"), inlineFormat.background.name(QColor::HexRgb).mid(1).toUpper());
         }
         if (fitWidth > 0) {
             xml.writeEmptyElement(QStringLiteral("w:fitText"));

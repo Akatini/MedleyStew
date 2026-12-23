@@ -2,6 +2,7 @@
 
 #include "paragraph_layout.h"
 #include "document_image.h"
+#include "inline_format.h"
 #include "project_files.h"
 
 #include <QColor>
@@ -10,6 +11,7 @@
 #include <QString>
 #include <QTextCursor>
 
+#include <functional>
 #include <optional>
 
 class QTextBlock;
@@ -26,9 +28,7 @@ enum class Style {
 
 struct Run {
     QString text;
-    bool bold = false;
-    bool italic = false;
-    bool highlight = false;
+    InlineOverride inlineFormat;
     std::optional<DocumentImage> image;
     bool operator==(const Run&) const = default;
 };
@@ -106,6 +106,10 @@ QString wordStyleOf(const QTextBlock& block);
 std::optional<Style> fromWordStyle(QStringView id);
 QString wordListNumbering();
 QList<Run> runsOf(const QTextBlock& block);
+QTextCharFormat baseCharacterFormat(const QTextBlock& block);
+InlineFormatState inlineFormatState(const QTextCursor& cursor);
+QTextCursor transformInlineOverrides(QTextCursor cursor, const std::function<void(InlineOverride&)>& transform);
+QTextCursor clearInlineOverrides(QTextCursor cursor);
 void loadParagraphs(QTextDocument& document, const QList<Paragraph>& paragraphs,
                     const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {});
 HeadingStyle headingStyle(const QTextDocument& document);
