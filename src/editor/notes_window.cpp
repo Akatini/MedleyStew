@@ -556,7 +556,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     addAction(zoomOut);
     columns->addWidget(reviewPane_, 1);
     paragraphHoverPalette_ = new ParagraphHoverPalette(workspace);
-    paragraphHoverPalette_->setDocked(UserSettings::instance().paragraphHoverDocked());
     columns->addWidget(paragraphHoverPalette_);
     paragraphHoverPalette_->hide();
     layout->addWidget(workspace, 1);
@@ -600,7 +599,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(!editorOnly->isChecked());
         paragraphHoverPaletteAvailable_ = showEditor && !sourceMode_ && reviewTab->isChecked();
-        paragraphHoverPaletteDockAvailable_ = paragraphHoverPaletteAvailable_ && !comparing;
+        paragraphHoverPaletteDockAvailable_ = paragraphHoverPaletteAvailable_
+            && editorOnly->isChecked() && !scrolledPages->isChecked();
         updateParagraphHoverPalette();
         updateCommands();
     };
@@ -662,10 +662,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         editor_->setParagraphHoverEnabled(enabled);
     });
     connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
-    connect(paragraphHoverPalette_, &ParagraphHoverPalette::dockedChanged, this, [this](bool docked) {
-        UserSettings::instance().setParagraphHoverDocked(docked);
-        if (!docked && paragraphHoverPaletteDocked_) paragraphHoverPaletteOpen_ = true;
-        QTimer::singleShot(0, this, &NotesWindow::updateParagraphHoverPalette);
+    connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
+        paragraphHoverPaletteOpen_ = false;
+        updateParagraphHoverPalette();
     });
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
         auto colors = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
@@ -682,6 +681,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         refreshParagraphHoverPalette();
     });
     connect(editor_, &PagedEditor::paragraphHoverChanged, this, [this](int id, const QColor& color) {
+        paragraphHoverPalette_->setCurrentStyle(id);
         if (id < 0) {
             paragraphHoverStyleIndicator_->hide();
             paragraphHoverColorIndicator_->hide();
@@ -773,6 +773,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         QToolButton#paragraphHoverOptions:hover { background: #eaf1ec; }
         QFrame#paragraphHoverPalette { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px; }
         QLabel#paragraphHoverPaletteTitle { font-size: 16px; font-weight: 600; }
+        QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
+        QToolButton#reviewAssistantClose { background: transparent; border: 0; border-radius: 4px; color: #697970; font-size: 22px; }
+        QToolButton#reviewAssistantClose:hover { background: #eaf1ec; color: #253431; }
         QLabel#paragraphHoverPaletteHint, QLabel#paragraphHoverPaletteFooter { color: #6e7d74; font-size: 12px; }
         QToolButton#paragraphHoverDockHelp { color: #587366; background: transparent; border: 1px solid #91a69a; border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
         QWidget#footer QLabel#paragraphHoverStatusStyle { color: #315f4e; font-size: 12px; }
@@ -1826,14 +1829,14 @@ void NotesWindow::refreshParagraphHoverPalette()
         colors.insert(id, color);
     }
     paragraphHoverPalette_->setStyles(entries);
+    paragraphHoverPalette_->setCurrentStyle(editor_->paragraphHoverStyleId());
     editor_->setParagraphHoverColors(std::move(colors));
 }
 
 void NotesWindow::updateParagraphHoverPalette()
 {
-    paragraphHoverPalette_->setDockAvailable(paragraphHoverPaletteDockAvailable_);
     if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
-    const bool docked = UserSettings::instance().paragraphHoverDocked() && paragraphHoverPaletteDockAvailable_;
+    const bool docked = paragraphHoverPaletteOpen_ && paragraphHoverPaletteDockAvailable_;
     if (docked) {
         if (paragraphHoverPalette_->parentWidget() != reviewWorkspace_) {
             paragraphHoverPalette_->hide();
@@ -1841,7 +1844,6 @@ void NotesWindow::updateParagraphHoverPalette()
             reviewColumns_->addWidget(paragraphHoverPalette_);
         }
         paragraphHoverPaletteDocked_ = true;
-        paragraphHoverPaletteOpen_ = false;
         paragraphHoverPalette_->show();
         return;
     }
@@ -1863,10 +1865,6 @@ void NotesWindow::updateParagraphHoverPalette()
 
 void NotesWindow::toggleParagraphHoverPalette()
 {
-    if (paragraphHoverPaletteDocked_) {
-        paragraphHoverPalette_->raise();
-        return;
-    }
     paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
     updateParagraphHoverPalette();
 }

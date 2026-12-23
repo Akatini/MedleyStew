@@ -31,6 +31,7 @@ public:
     void setBreakMarkersVisible(bool visible);
     void setParagraphHoverEnabled(bool enabled);
     void setParagraphHoverColors(QMap<int, QColor> colors);
+    int paragraphHoverStyleId() const;
     QString breakMarkerLabelAt(const QPointF& position, QRect& bounds) const;
 
 signals:

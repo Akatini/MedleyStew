@@ -1,11 +1,11 @@
 #include "paragraph_hover_palette.h"
 
-#include <QCheckBox>
 #include <QColorDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -20,24 +20,25 @@ ParagraphHoverPalette::ParagraphHoverPalette(QWidget* parent) : QFrame(parent)
     layout->setContentsMargins(12, 10, 12, 10);
     layout->setSpacing(8);
 
-    auto* title = new QLabel(tr("颜色与显示"), this);
+    auto* heading = new QHBoxLayout;
+    heading->setSpacing(6);
+    auto* title = new QLabel(tr("审阅辅助"), this);
     title->setObjectName("paragraphHoverPaletteTitle");
-    layout->addWidget(title);
+    auto* close = new QToolButton(this);
+    close->setObjectName("reviewAssistantClose");
+    close->setText(QStringLiteral("×"));
+    close->setFixedSize(28, 28);
+    close->setToolTip(tr("关闭审阅辅助"));
+    close->setAccessibleName(tr("关闭审阅辅助"));
+    heading->addWidget(title);
+    heading->addStretch();
+    heading->addWidget(close);
+    layout->addLayout(heading);
+    connect(close, &QToolButton::clicked, this, &ParagraphHoverPalette::closeRequested);
 
-    auto* display = new QHBoxLayout;
-    display->setSpacing(7);
-    docked_ = new QCheckBox(tr("停靠显示"), this);
-    docked_->setObjectName("paragraphHoverDocked");
-    auto* help = new QToolButton(this);
-    help->setObjectName("paragraphHoverDockHelp");
-    help->setText(QStringLiteral("?"));
-    help->setToolTip(tr("仅编辑页单独显示时停靠在编辑区一侧。并排预览时可点开查看。"));
-    help->setAccessibleName(tr("停靠显示适用范围"));
-    display->addWidget(docked_);
-    display->addWidget(help);
-    display->addStretch();
-    layout->addLayout(display);
-
+    auto* section = new QLabel(tr("段落悬停颜色"), this);
+    section->setObjectName("paragraphHoverPaletteSection");
+    layout->addWidget(section);
     auto* note = new QLabel(tr("按样式顺序查看或修改颜色"), this);
     note->setObjectName("paragraphHoverPaletteHint");
     layout->addWidget(note);
@@ -60,7 +61,6 @@ ParagraphHoverPalette::ParagraphHoverPalette(QWidget* parent) : QFrame(parent)
     footer->setObjectName("paragraphHoverPaletteFooter");
     footer->setWordWrap(true);
     layout->addWidget(footer);
-    connect(docked_, &QCheckBox::toggled, this, &ParagraphHoverPalette::dockedChanged);
 }
 
 void ParagraphHoverPalette::setStyles(const QList<StyleEntry>& styles)
@@ -71,6 +71,7 @@ void ParagraphHoverPalette::setStyles(const QList<StyleEntry>& styles)
         if (auto* widget = item->widget()) delete widget;
         delete item;
     }
+    currentMarkers_.clear();
     for (int index = 0; index < styles_.size(); ++index) {
         const auto& style = styles_.at(index);
         auto* number = new QLabel(QStringLiteral("%1").arg(index + 1, 2, 10, QLatin1Char('0')), rows_->parentWidget());
@@ -86,9 +87,16 @@ void ParagraphHoverPalette::setStyles(const QList<StyleEntry>& styles)
         auto* name = new QLabel(style.name, rows_->parentWidget());
         name->setObjectName(QStringLiteral("paragraphHoverName_%1").arg(style.id));
         name->setToolTip(style.name);
+        auto* current = new QLabel(tr("← 当前"), rows_->parentWidget());
+        current->setObjectName(QStringLiteral("paragraphHoverCurrent_%1").arg(style.id));
+        current->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        current->setStyleSheet(QStringLiteral("color: #315f4e; font-size: 12px; font-weight: 600;"));
+        current->setVisible(style.id == currentStyleId_);
+        currentMarkers_.append(current);
         rows_->addWidget(number, index, 0);
         rows_->addWidget(swatch, index, 1);
         rows_->addWidget(name, index, 2);
+        rows_->addWidget(current, index, 3);
         connect(swatch, &QToolButton::clicked, this, [this, style] { showColorDialog(style.id, style.color); });
         connect(swatch, &QWidget::customContextMenuRequested, this, [this, swatch, style](const QPoint&) {
             showColorMenu(swatch, style.id, style.color, style.customized);
@@ -97,21 +105,13 @@ void ParagraphHoverPalette::setStyles(const QList<StyleEntry>& styles)
     rows_->setColumnStretch(2, 1);
 }
 
-void ParagraphHoverPalette::setDocked(bool docked)
+void ParagraphHoverPalette::setCurrentStyle(int styleId)
 {
-    if (docked_->isChecked() != docked) docked_->setChecked(docked);
-}
-
-void ParagraphHoverPalette::setDockAvailable(bool available)
-{
-    docked_->setEnabled(available);
-    docked_->setToolTip(available ? tr("把颜色面板停靠在编辑区一侧")
-                                  : tr("并排预览时不占用编辑区宽度，请切换到仅编辑模式设置停靠"));
-}
-
-bool ParagraphHoverPalette::isDocked() const
-{
-    return docked_->isChecked();
+    if (currentStyleId_ == styleId) return;
+    currentStyleId_ = styleId;
+    for (int index = 0; index < currentMarkers_.size(); ++index) {
+        currentMarkers_.at(index)->setVisible(styles_.at(index).id == styleId);
+    }
 }
 
 void ParagraphHoverPalette::showColorDialog(int styleId, const QColor& initial)

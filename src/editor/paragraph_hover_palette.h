@@ -4,8 +4,9 @@
 #include <QFrame>
 #include <QList>
 
-class QCheckBox;
 class QGridLayout;
+class QLabel;
+class QPushButton;
 class QToolButton;
 
 class ParagraphHoverPalette final : public QFrame
@@ -24,12 +25,10 @@ public:
     explicit ParagraphHoverPalette(QWidget* parent = nullptr);
 
     void setStyles(const QList<StyleEntry>& styles);
-    void setDocked(bool docked);
-    void setDockAvailable(bool available);
-    bool isDocked() const;
+    void setCurrentStyle(int styleId);
 
 signals:
-    void dockedChanged(bool docked);
+    void closeRequested();
     void colorChanged(int styleId, const QColor& color);
     void colorResetRequested(int styleId);
 
@@ -37,7 +36,8 @@ private:
     void showColorDialog(int styleId, const QColor& initial);
     void showColorMenu(QToolButton* button, int styleId, const QColor& initial, bool customized);
 
-    QCheckBox* docked_ = nullptr;
     QGridLayout* rows_ = nullptr;
     QList<StyleEntry> styles_;
+    QList<QLabel*> currentMarkers_;
+    int currentStyleId_ = -1;
 };

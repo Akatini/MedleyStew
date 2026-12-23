@@ -15,8 +15,6 @@ public:
     void setScrollAcceleration(double multiplier);
     bool paragraphHoverEnabled() const;
     void setParagraphHoverEnabled(bool enabled);
-    bool paragraphHoverDocked() const;
-    void setParagraphHoverDocked(bool docked);
 
 private:
     UserSettings();
@@ -24,5 +22,4 @@ private:
     QSettings storage_;
     double scrollAcceleration_ = DefaultScrollAcceleration;
     bool paragraphHoverEnabled_ = false;
-    bool paragraphHoverDocked_ = false;
 };

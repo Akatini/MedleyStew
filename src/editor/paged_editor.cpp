@@ -386,6 +386,11 @@ void PagedEditor::setParagraphHoverColors(QMap<int, QColor> colors)
     }
 }
 
+int PagedEditor::paragraphHoverStyleId() const
+{
+    return paragraphHover_.styleId();
+}
+
 void PagedEditor::updateParagraphHover(const QPoint& position)
 {
     const int previousStyle = paragraphHover_.styleId();
