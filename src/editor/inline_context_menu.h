@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/inline_format.h"
+#include "editor_menu_actions.h"
 
 #include <QColor>
 #include <QFont>
@@ -17,16 +18,6 @@ class InlineContextMenu final : public QWidget
     Q_OBJECT
 
 public:
-    enum class EditAction {
-        Undo,
-        Redo,
-        Cut,
-        Copy,
-        Paste,
-        Delete,
-        SelectAll,
-    };
-
     InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
                       QWidget* parent = nullptr);
 
@@ -39,7 +30,7 @@ signals:
     void textColorRequested(const QColor& color);
     void backgroundColorRequested(const QColor& color);
     void clearFormattingRequested();
-    void editActionRequested(EditAction action);
+    void editActionRequested(EditorMenuAction action);
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;

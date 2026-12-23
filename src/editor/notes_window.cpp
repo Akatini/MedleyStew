@@ -1,6 +1,8 @@
 #include "notes_window.h"
 
 #include "image_clipboard.h"
+#include "image_context_menu.h"
+#include "image_tool_window.h"
 #include "inline_context_menu.h"
 #include "latex_source_editor.h"
 #include "paged_editor.h"
@@ -8,6 +10,7 @@
 #include "picture_style_dialog.h"
 #include "document/document_break.h"
 #include "document/document_image.h"
+#include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "formats/latex_project.h"
@@ -2401,6 +2404,51 @@ void NotesWindow::showEditorContextMenu(const QPoint& globalPos)
     if (sourceMode_) {
         return;
     }
+    const auto content = ImageSize::selectionContent(editor_->textCursor());
+    if (content.hasImages() && !content.hasText()) {
+        auto* menu = new ImageContextMenu(ImageSize::selectionState(editor_->textCursor()),
+            editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable(),
+            !editor_->document()->isEmpty(), this);
+        const auto updateMenu = [this, menu] {
+            menu->setSizeState(ImageSize::selectionState(editor_->textCursor()));
+            menu->setHistoryState(editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable());
+        };
+        connect(menu, &ImageContextMenu::widthCommitted, this, [this, updateMenu](double centimetres, bool lockRatio) {
+            const auto updated = ImageSize::resize(editor_->textCursor(), centimetres, std::nullopt, lockRatio);
+            editor_->setTextCursor(updated);
+            updateMenu();
+        });
+        connect(menu, &ImageContextMenu::heightCommitted, this, [this, updateMenu](double centimetres, bool lockRatio) {
+            const auto updated = ImageSize::resize(editor_->textCursor(), std::nullopt, centimetres, lockRatio);
+            editor_->setTextCursor(updated);
+            updateMenu();
+        });
+        connect(menu, &ImageContextMenu::editActionRequested, this, [this](EditorMenuAction action) {
+            performEditorMenuAction(action);
+        });
+        connect(menu, &ImageContextMenu::moreSettingsRequested, this, [this] {
+            auto* window = new ImageToolWindow(ImageSize::selectionState(editor_->textCursor()), this);
+            const auto updateWindow = [this, window] {
+                window->setSizeState(ImageSize::selectionState(editor_->textCursor()));
+            };
+            connect(window, &ImageToolWindow::widthCommitted, this, [this, updateWindow](double centimetres, bool lockRatio) {
+                editor_->setTextCursor(ImageSize::resize(editor_->textCursor(), centimetres, std::nullopt, lockRatio));
+                updateWindow();
+            });
+            connect(window, &ImageToolWindow::heightCommitted, this, [this, updateWindow](double centimetres, bool lockRatio) {
+                editor_->setTextCursor(ImageSize::resize(editor_->textCursor(), std::nullopt, centimetres, lockRatio));
+                updateWindow();
+            });
+            connect(window, &QDialog::finished, this, [this] {
+                QTimer::singleShot(0, editor_, [this] { editor_->setFocus(); });
+            });
+            window->show();
+            window->raise();
+            window->activateWindow();
+        });
+        menu->showAt(globalPos);
+        return;
+    }
     auto* menu = new InlineContextMenu(NoteStyles::inlineFormatState(editor_->textCursor()),
         editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable(),
         !editor_->document()->isEmpty(), this);
@@ -2483,38 +2531,43 @@ void NotesWindow::showEditorContextMenu(const QPoint& globalPos)
         menu->setFormatState(NoteStyles::inlineFormatState(editor_->textCursor()));
         menu->setHistoryState(editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable());
     });
-    connect(menu, &InlineContextMenu::editActionRequested, this, [this](InlineContextMenu::EditAction action) {
-        switch (action) {
-        case InlineContextMenu::EditAction::Undo:
-            editor_->undo();
-            break;
-        case InlineContextMenu::EditAction::Redo:
-            editor_->redo();
-            break;
-        case InlineContextMenu::EditAction::Cut:
-            editor_->cut();
-            break;
-        case InlineContextMenu::EditAction::Copy:
-            editor_->copy();
-            break;
-        case InlineContextMenu::EditAction::Paste:
-            editor_->paste();
-            break;
-        case InlineContextMenu::EditAction::Delete: {
-            auto cursor = editor_->textCursor();
-            if (cursor.hasSelection()) {
-                cursor.removeSelectedText();
-                editor_->setTextCursor(cursor);
-            }
-            break;
-        }
-        case InlineContextMenu::EditAction::SelectAll:
-            editor_->selectAll();
-            break;
-        }
-        QTimer::singleShot(0, editor_, [this] { editor_->setFocus(); });
+    connect(menu, &InlineContextMenu::editActionRequested, this, [this](EditorMenuAction action) {
+        performEditorMenuAction(action);
     });
     menu->showAt(globalPos);
+}
+
+void NotesWindow::performEditorMenuAction(EditorMenuAction action)
+{
+    switch (action) {
+    case EditorMenuAction::Undo:
+        editor_->undo();
+        break;
+    case EditorMenuAction::Redo:
+        editor_->redo();
+        break;
+    case EditorMenuAction::Cut:
+        editor_->cut();
+        break;
+    case EditorMenuAction::Copy:
+        editor_->copy();
+        break;
+    case EditorMenuAction::Paste:
+        editor_->paste();
+        break;
+    case EditorMenuAction::Delete: {
+        auto cursor = editor_->textCursor();
+        if (cursor.hasSelection()) {
+            cursor.removeSelectedText();
+            editor_->setTextCursor(cursor);
+        }
+        break;
+    }
+    case EditorMenuAction::SelectAll:
+        editor_->selectAll();
+        break;
+    }
+    QTimer::singleShot(0, editor_, [this] { editor_->setFocus(); });
 }
 
 void NotesWindow::updatePagePosition()

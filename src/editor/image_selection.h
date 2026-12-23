@@ -17,6 +17,7 @@ public:
     bool mouseEvent(QMouseEvent& event);
     bool cancel();
     void paint(QPainter& painter) const;
+    QTextCursor imageAt(const QPointF& point) const;
 
 private:
     struct Boundary {
@@ -24,7 +25,6 @@ private:
         bool after = false;
     };
 
-    QTextCursor imageAt(const QPointF& point) const;
     QRectF bounds(const QTextCursor& image) const;
     Qt::Edges handleAt(const QRectF& rect, const QPointF& point) const;
     Boundary insertionBoundary() const;

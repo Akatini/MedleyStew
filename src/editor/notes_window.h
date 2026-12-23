@@ -26,6 +26,7 @@ class QPushButton;
 class ReviewPane;
 class ToolPane;
 class ToolPaneDock;
+enum class EditorMenuAction;
 class QToolButton;
 class StyleCardList;
 class WordNote;
@@ -97,6 +98,7 @@ private:
     void closeParagraphHoverPalette();
     void positionParagraphHoverPalette();
     void showEditorContextMenu(const QPoint& globalPos);
+    void performEditorMenuAction(EditorMenuAction action);
     void updatePagePosition();
 
     ProjectFiles resources_;

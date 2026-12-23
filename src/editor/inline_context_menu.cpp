@@ -16,165 +16,6 @@
 #include <QStyle>
 #include <QVBoxLayout>
 
-namespace {
-
-enum class MenuIcon {
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    Delete,
-    SelectAll,
-};
-
-QPixmap drawMenuIcon(MenuIcon type, const QColor& color)
-{
-    QPixmap pixmap(18, 18);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    switch (type) {
-    case MenuIcon::Undo: {
-        painter.drawLine(QPointF(6.2, 5.2), QPointF(3.0, 8.4));
-        painter.drawLine(QPointF(3.0, 8.4), QPointF(6.2, 11.6));
-        QPainterPath path(QPointF(3.2, 8.4));
-        path.lineTo(10.2, 8.4);
-        path.cubicTo(14.6, 8.4, 14.6, 15.8, 10.2, 15.8);
-        path.lineTo(8.2, 15.8);
-        painter.drawPath(path);
-        break;
-    }
-    case MenuIcon::Redo: {
-        painter.drawLine(QPointF(11.8, 5.2), QPointF(15.0, 8.4));
-        painter.drawLine(QPointF(15.0, 8.4), QPointF(11.8, 11.6));
-        QPainterPath path(QPointF(14.8, 8.4));
-        path.lineTo(7.8, 8.4);
-        path.cubicTo(3.4, 8.4, 3.4, 15.8, 7.8, 15.8);
-        path.lineTo(9.8, 15.8);
-        painter.drawPath(path);
-        break;
-    }
-    case MenuIcon::Cut: {
-        painter.drawEllipse(QPointF(5.2, 13.2), 2.2, 2.2);
-        painter.drawEllipse(QPointF(12.8, 13.2), 2.2, 2.2);
-        painter.drawLine(QPointF(6.8, 11.6), QPointF(12.2, 3.8));
-        painter.drawLine(QPointF(11.2, 11.6), QPointF(6.8, 5.5));
-        break;
-    }
-    case MenuIcon::Copy: {
-        painter.drawRoundedRect(QRectF(6.2, 6.2, 8.6, 8.6), 1.5, 1.5);
-        QPainterPath path(QPointF(4.2, 11.2));
-        path.lineTo(3.8, 11.2);
-        path.cubicTo(3.0, 11.2, 2.4, 10.6, 2.4, 9.8);
-        path.lineTo(2.4, 3.9);
-        path.cubicTo(2.4, 3.1, 3.0, 2.4, 3.9, 2.4);
-        path.lineTo(9.1, 2.4);
-        path.cubicTo(9.9, 2.4, 10.5, 3.0, 10.5, 3.8);
-        path.lineTo(10.5, 4.2);
-        painter.drawPath(path);
-        break;
-    }
-    case MenuIcon::Paste: {
-        painter.drawRoundedRect(QRectF(6.4, 5.2, 8.2, 11.2), 1.4, 1.4);
-        QPainterPath path(QPointF(4.6, 12.6));
-        path.lineTo(3.8, 12.6);
-        path.cubicTo(3.0, 12.6, 2.4, 12.0, 2.4, 11.2);
-        path.lineTo(2.4, 4.2);
-        path.cubicTo(2.4, 3.4, 3.0, 2.8, 3.8, 2.8);
-        path.lineTo(11.2, 2.8);
-        path.cubicTo(12.0, 2.8, 12.6, 3.4, 12.6, 4.2);
-        path.lineTo(12.6, 5.1);
-        painter.drawPath(path);
-        break;
-    }
-    case MenuIcon::Delete: {
-        painter.drawLine(QPointF(3.4, 5.2), QPointF(14.6, 5.2));
-        painter.drawLine(QPointF(7.0, 5.2), QPointF(7.0, 3.8));
-        painter.drawLine(QPointF(7.0, 3.8), QPointF(11.0, 3.8));
-        painter.drawLine(QPointF(11.0, 3.8), QPointF(11.0, 5.2));
-        QPainterPath path(QPointF(4.8, 5.2));
-        path.lineTo(5.4, 14.2);
-        path.cubicTo(5.4, 14.9, 6.0, 15.4, 6.7, 15.4);
-        path.lineTo(11.3, 15.4);
-        path.cubicTo(12.0, 15.4, 12.6, 14.9, 12.6, 14.2);
-        path.lineTo(13.2, 5.2);
-        painter.drawPath(path);
-        painter.drawLine(QPointF(7.5, 8.0), QPointF(7.5, 12.6));
-        painter.drawLine(QPointF(10.5, 8.0), QPointF(10.5, 12.6));
-        break;
-    }
-    case MenuIcon::SelectAll: {
-        QPen dashed = painter.pen();
-        dashed.setDashPattern({2.4, 2.2});
-        painter.setPen(dashed);
-        painter.drawRoundedRect(QRectF(2.8, 2.8, 12.4, 12.4), 2, 2);
-        painter.setPen(QPen(color, 1.2));
-        painter.drawRect(QRectF(6, 6, 6, 6));
-        break;
-    }
-    }
-    return pixmap;
-}
-
-class MenuActionRow final : public QPushButton
-{
-public:
-    MenuActionRow(MenuIcon type, const QString& label, const QString& shortcut, QWidget* parent)
-        : QPushButton(parent), label_(label), shortcut_(shortcut)
-    {
-        icon_ = drawMenuIcon(type, QColor(QStringLiteral("#60736a")));
-        setObjectName(QStringLiteral("menuAction"));
-        setFixedHeight(32);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFocusPolicy(Qt::NoFocus);
-        setCursor(Qt::ArrowCursor);
-        setAttribute(Qt::WA_Hover, true);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        if (underMouse() && isEnabled()) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(QStringLiteral("#eaf1ec")));
-            painter.drawRoundedRect(QRectF(rect()), 5, 5);
-        }
-        painter.setOpacity(isEnabled() ? 1.0 : 0.42);
-        painter.drawPixmap(8, (height() - icon_.height()) / 2, icon_);
-        QFont labelFont = font();
-        labelFont.setPixelSize(13);
-        painter.setFont(labelFont);
-        painter.setPen(QColor(isEnabled() ? QStringLiteral("#253431") : QStringLiteral("#a8b4ad")));
-        painter.drawText(QRect(35, 0, width() - 35 - 64, height()), Qt::AlignVCenter | Qt::AlignLeft, label_);
-        QFont shortcutFont = font();
-        shortcutFont.setPixelSize(11);
-        painter.setFont(shortcutFont);
-        painter.setPen(QColor(isEnabled() ? QStringLiteral("#7b8d83") : QStringLiteral("#b7c2bc")));
-        painter.drawText(QRect(0, 0, width() - 10, height()), Qt::AlignVCenter | Qt::AlignRight, shortcut_);
-    }
-    void enterEvent(QEnterEvent* event) override
-    {
-        QPushButton::enterEvent(event);
-        update();
-    }
-    void leaveEvent(QEvent* event) override
-    {
-        QPushButton::leaveEvent(event);
-        update();
-    }
-
-private:
-    QPixmap icon_;
-    QString label_;
-    QString shortcut_;
-};
-
-}
 
 InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
                                      QWidget* parent)
@@ -350,8 +191,8 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
         layout->addSpacing(5);
     };
     addSeparator();
-    const auto addAction = [&](EditAction action, const QString& label, const QString& shortcut, MenuIcon icon) {
-        auto* row = new MenuActionRow(icon, label, shortcut, menuPanel);
+    const auto addAction = [&](EditorMenuAction action) {
+        auto* row = new EditorMenuActionRow(action, menuPanel);
         connect(row, &QPushButton::clicked, this, [this, action] {
             emit editActionRequested(action);
             close();
@@ -359,15 +200,15 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
         layout->addWidget(row);
         return row;
     };
-    undoButton_ = addAction(EditAction::Undo, tr("撤销"), QStringLiteral("Ctrl+Z"), MenuIcon::Undo);
-    redoButton_ = addAction(EditAction::Redo, tr("重做"), QStringLiteral("Ctrl+Y"), MenuIcon::Redo);
+    undoButton_ = addAction(EditorMenuAction::Undo);
+    redoButton_ = addAction(EditorMenuAction::Redo);
     addSeparator();
-    cutButton_ = addAction(EditAction::Cut, tr("剪切"), QStringLiteral("Ctrl+X"), MenuIcon::Cut);
-    copyButton_ = addAction(EditAction::Copy, tr("复制"), QStringLiteral("Ctrl+C"), MenuIcon::Copy);
-    pasteButton_ = addAction(EditAction::Paste, tr("粘贴"), QStringLiteral("Ctrl+V"), MenuIcon::Paste);
-    deleteButton_ = addAction(EditAction::Delete, tr("删除"), QStringLiteral("Delete"), MenuIcon::Delete);
+    cutButton_ = addAction(EditorMenuAction::Cut);
+    copyButton_ = addAction(EditorMenuAction::Copy);
+    pasteButton_ = addAction(EditorMenuAction::Paste);
+    deleteButton_ = addAction(EditorMenuAction::Delete);
     addSeparator();
-    selectAllButton_ = addAction(EditAction::SelectAll, tr("全选"), QStringLiteral("Ctrl+A"), MenuIcon::SelectAll);
+    selectAllButton_ = addAction(EditorMenuAction::SelectAll);
 
     undoButton_->setEnabled(canUndo);
     redoButton_->setEnabled(canRedo);

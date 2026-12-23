@@ -11,6 +11,8 @@ set(medley_document_sources
     src/document/document_break.h
     src/document/document_image.cpp
     src/document/document_image.h
+    src/document/image_size.cpp
+    src/document/image_size.h
     src/document/image_styles.cpp
     src/document/image_styles.h
     src/document/inline_format.cpp
@@ -38,10 +40,18 @@ qt_add_executable(MedleyStew WIN32
     ${medley_document_sources}
     src/editor/latex_source_editor.cpp
     src/editor/latex_source_editor.h
+    src/editor/editor_menu_actions.cpp
+    src/editor/editor_menu_actions.h
     src/editor/image_clipboard.cpp
     src/editor/image_clipboard.h
+    src/editor/image_context_menu.cpp
+    src/editor/image_context_menu.h
     src/editor/image_selection.cpp
     src/editor/image_selection.h
+    src/editor/image_size_controls.cpp
+    src/editor/image_size_controls.h
+    src/editor/image_tool_window.cpp
+    src/editor/image_tool_window.h
     src/editor/inline_color_palette.cpp
     src/editor/inline_color_palette.h
     src/editor/inline_context_menu.cpp

@@ -1,5 +1,6 @@
 #include "document/document_break.h"
 #include "document/document_image.h"
+#include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "editor/image_clipboard.h"
@@ -260,6 +261,53 @@ void checkInlineFormatRoundTrip(const QTemporaryDir& temporary)
     require(clearStyleRun.inlineFormat.italic == true
         && NoteStyles::styleIdOf(clearStyleDocument.firstBlock()) == int(NoteStyles::Style::Body),
         QStringLiteral("Clearing paragraph style should keep inline overrides"));
+}
+
+void checkImageSizeAdjustment(const QImage& pixels)
+{
+    QTextDocument document;
+    NoteStyles::loadJournal(document, QString{});
+    DocumentImage image;
+    image.path = QStringLiteral("images/size.png");
+    image.width = 60;
+    image.extent = QSize(qRound(8.25 * 360000), qRound(6.19 * 360000));
+    const auto paragraphStyle = ImageStyles::library(document).value(ImageStyles::ParagraphPreset);
+    QTextCursor insert(&document);
+    insert.setPosition(0);
+    const auto selection = ImageStyles::insert(insert, image, pixels, paragraphStyle, ImageStyles::ParagraphPreset);
+    const auto content = ImageSize::selectionContent(selection);
+    require(content.images == 1 && !content.hasText(), QStringLiteral("Image-only selection was not recognized"));
+    auto state = ImageSize::selectionState(selection);
+    require(state.uniform && qAbs(state.widthCm - 8.25) < 0.02 && qAbs(state.heightCm - 6.19) < 0.02,
+        QStringLiteral("Image size was not read in centimetres"));
+    const auto resized = ImageSize::resize(selection, 5.0, std::nullopt, true);
+    state = ImageSize::selectionState(resized);
+    require(state.uniform && qAbs(state.widthCm - 5.0) < 0.02
+        && qAbs(state.heightCm - 5.0 * 6.19 / 8.25) < 0.03,
+        QStringLiteral("Locked width adjustment did not preserve the aspect ratio"));
+    require(document.isUndoAvailable(), QStringLiteral("Image resize did not create undo history"));
+    document.undo();
+    state = ImageSize::selectionState(DocumentImage::selectAt(&document, 0));
+    require(qAbs(state.widthCm - 8.25) < 0.02 && qAbs(state.heightCm - 6.19) < 0.02,
+        QStringLiteral("Undo did not restore the image size"));
+    const auto byHeight = ImageSize::resize(DocumentImage::selectAt(&document, 0), std::nullopt, 2.0, false);
+    state = ImageSize::selectionState(byHeight);
+    require(qAbs(state.widthCm - 8.25) < 0.02 && qAbs(state.heightCm - 2.0) < 0.02,
+        QStringLiteral("Unlocked height adjustment changed the width"));
+
+    NoteStyles::loadJournal(document, QStringLiteral("Hello "));
+    QTextCursor inlineInsert(&document);
+    inlineInsert.movePosition(QTextCursor::End);
+    DocumentImage inlineImage = image;
+    inlineImage.extent = QSize(qRound(4.0 * 360000), qRound(3.0 * 360000));
+    const auto inlineStyle = ImageStyles::library(document).value(ImageStyles::InlinePreset);
+    ImageStyles::insert(inlineInsert, inlineImage, pixels, inlineStyle, ImageStyles::InlinePreset);
+    QTextCursor mixed(&document);
+    mixed.setPosition(0);
+    mixed.setPosition(document.characterCount() - 1, QTextCursor::KeepAnchor);
+    const auto mixedContent = ImageSize::selectionContent(mixed);
+    require(mixedContent.hasText() && mixedContent.images == 1,
+        QStringLiteral("Mixed text and image selection was not recognized"));
 }
 
 void checkStyleOrderAndPictureContinuation(const QTemporaryDir& temporary, const QImage& pixels, const QByteArray& bytes)
@@ -864,6 +912,7 @@ int main(int argc, char** argv)
 
     QImage pixels(40, 20, QImage::Format_ARGB32);
     pixels.fill(QColor(34, 107, 85, 230));
+    checkImageSizeAdjustment(pixels);
     QByteArray imageBytes;
     QBuffer buffer(&imageBytes);
     buffer.open(QIODevice::WriteOnly);

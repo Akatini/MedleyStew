@@ -325,6 +325,8 @@ QPointF PagedEditor::mousePositionOnPage(const QPointF& position) const
 bool PagedEditor::viewportEvent(QEvent* event)
 {
     const auto type = event->type();
+    QTextCursor rightPressTarget;
+    bool restoreRightPress = false;
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
         || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove) {
         auto* mouse = static_cast<QMouseEvent*>(event);
@@ -339,10 +341,16 @@ bool PagedEditor::viewportEvent(QEvent* event)
         if (type == QEvent::MouseButtonPress && mouse->button() == Qt::RightButton) {
             const auto clicked = cursorForPosition(mouse->position().toPoint());
             const auto current = textCursor();
-            if (!current.hasSelection() || clicked.position() < current.selectionStart()
-                || clicked.position() > current.selectionEnd()) {
-                setTextCursor(clicked);
+            const bool insideSelection = current.hasSelection()
+                && clicked.position() >= current.selectionStart()
+                && clicked.position() <= current.selectionEnd();
+            if (insideSelection) {
+                rightPressTarget = current;
+            } else {
+                const auto image = imageSelection_.imageAt(mouse->position());
+                rightPressTarget = !image.isNull() ? image : clicked;
             }
+            restoreRightPress = true;
         }
         if (mouse->button() == Qt::LeftButton || mouse->buttons().testFlag(Qt::LeftButton)) {
             const auto position = mousePositionOnPage(mouse->position());
@@ -359,7 +367,11 @@ bool PagedEditor::viewportEvent(QEvent* event)
         }
     }
     if (type == QEvent::Leave) updateParagraphHover(QPoint(-1, -1));
-    return QTextEdit::viewportEvent(event);
+    const bool handled = QTextEdit::viewportEvent(event);
+    if (restoreRightPress && rightPressTarget.document()) {
+        setTextCursor(rightPressTarget);
+    }
+    return handled;
 }
 
 void PagedEditor::resizeEvent(QResizeEvent* event)
