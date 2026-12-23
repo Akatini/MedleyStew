@@ -38,6 +38,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -48,6 +49,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -102,6 +104,56 @@ QPixmap pictureStyleSample(const ImageStyle& style)
         painter.fillRect(QRect(31, 3, 15, 10), QColor("#528475"));
     }
     return sample;
+}
+
+QPixmap paletteIconPixmap(const QColor& stroke, const QColor& dot1, const QColor& dot2,
+                          const QColor& dot3, const QColor& dot4)
+{
+    QPixmap pixmap(40, 40);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(20.0 / 24.0, 20.0 / 24.0);
+    QPainterPath shape;
+    shape.moveTo(12, 3.2);
+    shape.cubicTo(7.2, 3.2, 3.4, 6.9, 3.4, 11.6);
+    shape.cubicTo(3.4, 16.2, 7.2, 19.8, 11.7, 19.8);
+    shape.cubicTo(12.7, 19.8, 13.5, 19.1, 13.5, 18.2);
+    shape.cubicTo(13.5, 17.7, 13.3, 17.3, 13.1, 17.0);
+    shape.cubicTo(12.9, 16.7, 12.9, 16.4, 12.9, 16.1);
+    shape.cubicTo(12.9, 15.3, 13.6, 14.6, 14.4, 14.6);
+    shape.lineTo(16.3, 14.6);
+    shape.cubicTo(18.8, 14.6, 20.7, 12.8, 20.7, 10.3);
+    shape.cubicTo(20.7, 6.2, 16.8, 3.2, 12, 3.2);
+    shape.closeSubpath();
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(stroke, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(shape);
+    painter.setPen(QPen(stroke, 1.2));
+    painter.drawEllipse(QPointF(12.1, 16), 1.35, 1.35);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(dot1);
+    painter.drawEllipse(QPointF(7.1, 11.2), 1.15, 1.15);
+    painter.setBrush(dot2);
+    painter.drawEllipse(QPointF(9.6, 7.7), 1.15, 1.15);
+    painter.setBrush(dot3);
+    painter.drawEllipse(QPointF(14.2, 7.7), 1.15, 1.15);
+    painter.setBrush(dot4);
+    painter.drawEllipse(QPointF(16.9, 11.2), 1.15, 1.15);
+    return pixmap;
+}
+
+QIcon paletteIcon()
+{
+    const QColor dots[] = {QColor("#7b9b8e"), QColor("#9aa9be"), QColor("#c9b58b"), QColor("#c99188")};
+    const QColor activeDots[] = {QColor("#5c8b7a"), QColor("#7d92a8"), QColor("#b39e73"), QColor("#b47b72")};
+    QIcon icon;
+    icon.addPixmap(paletteIconPixmap(QColor("#60736a"), dots[0], dots[1], dots[2], dots[3]), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(paletteIconPixmap(QColor("#253431"), dots[0], dots[1], dots[2], dots[3]), QIcon::Active, QIcon::Off);
+    icon.addPixmap(paletteIconPixmap(QColor("#285c4e"), activeDots[0], activeDots[1], activeDots[2], activeDots[3]), QIcon::Normal, QIcon::On);
+    icon.addPixmap(paletteIconPixmap(QColor("#285c4e"), activeDots[0], activeDots[1], activeDots[2], activeDots[3]), QIcon::Active, QIcon::On);
+    return icon;
 }
 
 void setSnapZoneActive(QWidget* zone, bool active)
@@ -473,7 +525,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     paragraphHoverEnabled_->setToolTip(tr("鼠标移入段落时，使用对应样式色块标记段落范围"));
     paragraphHoverOptions_ = new QToolButton(paragraphHoverControl_);
     paragraphHoverOptions_->setObjectName("paragraphHoverOptions");
-    paragraphHoverOptions_->setArrowType(Qt::DownArrow);
+    paragraphHoverOptions_->setIcon(paletteIcon());
+    paragraphHoverOptions_->setIconSize(QSize(20, 20));
+    paragraphHoverOptions_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    paragraphHoverOptions_->setCheckable(true);
     paragraphHoverOptions_->setFixedSize(30, 32);
     paragraphHoverOptions_->setAccessibleName(tr("查看或设置段落颜色"));
     paragraphHoverOptions_->setToolTip(tr("查看或设置段落颜色"));
@@ -794,8 +849,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
         QFrame#paragraphHoverControl { background: #ffffff; border: 1px solid #b8cbc0; border-radius: 5px; }
         QCheckBox#paragraphHoverEnabled { border: 0; padding: 2px 1px; font-size: 13px; }
-        QToolButton#paragraphHoverOptions { background: transparent; border: 0; border-left: 1px solid #d8e2db; }
+        QToolButton#paragraphHoverOptions { background: transparent; border: 0; border-left: 1px solid #d8e2db; border-radius: 0 4px 4px 0; }
         QToolButton#paragraphHoverOptions:hover { background: #eaf1ec; }
+        QToolButton#paragraphHoverOptions:checked { background: #e2eee7; }
         QFrame#paragraphHoverPalette { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px; }
         QLabel#toolPaneTitle { font-size: 16px; font-weight: 600; }
         QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
