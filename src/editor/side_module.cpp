@@ -53,13 +53,17 @@ SideModule::SideModule(const QString& title, QWidget* parent) : QFrame(parent)
     placement_ = new QToolButton(this);
     placement_->setObjectName("sideModulePlacement");
     placement_->setFixedSize(28, 28);
-    placement_->setPopupMode(QToolButton::MenuButtonPopup);
-    auto* placementMenu = new QMenu(placement_);
+    placementMenu_ = new QToolButton(this);
+    placementMenu_->setObjectName("sideModulePlacementMenu");
+    placementMenu_->setFixedSize(18, 28);
+    placementMenu_->setArrowType(Qt::DownArrow);
+    auto* placementMenu = new QMenu(placementMenu_);
     auto* left = placementMenu->addAction(tr("放到左侧模块区"));
     auto* right = placementMenu->addAction(tr("放到右侧模块区"));
     left->setCheckable(true);
     right->setCheckable(true);
-    placement_->setMenu(placementMenu);
+    placementMenu_->setMenu(placementMenu);
+    placementMenu_->setPopupMode(QToolButton::InstantPopup);
     auto* close = new QToolButton(this);
     close->setObjectName("sideModuleClose");
     close->setText(QStringLiteral("×"));
@@ -69,6 +73,7 @@ SideModule::SideModule(const QString& title, QWidget* parent) : QFrame(parent)
     header->addWidget(heading);
     header->addStretch();
     header->addWidget(placement_);
+    header->addWidget(placementMenu_);
     header->addWidget(close);
     layout->addLayout(header);
     connect(placement_, &QToolButton::clicked, this, &SideModule::placementToggleRequested);
@@ -89,7 +94,9 @@ void SideModule::setDockedSide(int side)
     placement_->setToolTip(dockedSide_ == 0
         ? placementAvailable_ ? tr("放到右侧模块区，或点箭头选择侧栏") : tr("仅编辑单页模式下可放入侧栏")
         : tr("移回下拉面板"));
-    const auto actions = placement_->menu()->actions();
+    placement_->setAccessibleName(dockedSide_ == 0 ? tr("放入侧边模块区") : tr("移回浮层"));
+    placementMenu_->setArrowType(dockedSide_ == 0 ? Qt::DownArrow : Qt::LeftArrow);
+    const auto actions = placementMenu_->menu()->actions();
     for (auto* action : actions) action->setEnabled(dockedSide_ != 0 || placementAvailable_);
     actions.at(0)->setChecked(dockedSide_ == 1);
     actions.at(1)->setChecked(dockedSide_ == 2);
@@ -99,6 +106,7 @@ void SideModule::setPlacementAvailable(bool available)
 {
     placementAvailable_ = available;
     placement_->setEnabled(dockedSide_ != 0 || available);
+    placementMenu_->setEnabled(available);
     setDockedSide(dockedSide_);
 }
 
