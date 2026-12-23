@@ -77,7 +77,7 @@ void SideModule::setDockedSide(int side)
     dockedSide_ = side >= 1 && side <= 2 ? side : 0;
     placement_->setIcon(modulePlacementIcon(dockedSide_ != 0));
     placement_->setToolTip(dockedSide_ == 0
-        ? placementAvailable_ ? tr("放到右侧模块区") : tr("仅编辑单页模式下可放入侧栏")
+        ? placementAvailable_ ? tr("放到右侧模块区") : tr("仅编辑模式下可放入侧栏")
         : tr("移回下拉面板"));
     placement_->setAccessibleName(dockedSide_ == 0 ? tr("放入侧边模块区") : tr("移回浮层"));
 }
@@ -85,8 +85,6 @@ void SideModule::setDockedSide(int side)
 void SideModule::setPlacementAvailable(bool available)
 {
     placementAvailable_ = available;
-    const bool visible = dockedSide_ != 0 || available;
-    placement_->setVisible(visible);
     placement_->setEnabled(dockedSide_ != 0 || available);
     setDockedSide(dockedSide_);
 }

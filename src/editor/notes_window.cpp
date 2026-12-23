@@ -604,8 +604,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(!editorOnly->isChecked());
         paragraphHoverPaletteAvailable_ = showEditor && !sourceMode_ && reviewTab->isChecked();
-        paragraphHoverPaletteDockAvailable_ = showEditor && !sourceMode_
-            && editorOnly->isChecked() && !scrolledPages->isChecked();
+        paragraphHoverPaletteDockAvailable_ = showEditor && !sourceMode_ && editorOnly->isChecked();
         if (paragraphHoverPaletteDockAvailable_ && paragraphHoverModuleSide_ != 0) {
             paragraphHoverPaletteOpen_ = false;
         }
