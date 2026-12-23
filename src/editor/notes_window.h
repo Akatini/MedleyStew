@@ -3,19 +3,23 @@
 #include "document/project_files.h"
 
 #include <QList>
+#include <QMap>
 #include <QMainWindow>
 #include <QString>
 #include <memory>
 
 class QButtonGroup;
+class QCheckBox;
 class QAction;
 class QCloseEvent;
 class QFrame;
+class QHBoxLayout;
 class QLabel;
 class QMimeData;
 class LatexSourceEditor;
 class MedleyFile;
 class PagedEditor;
+class ParagraphHoverPalette;
 class PaperView;
 class QPushButton;
 class ReviewPane;
@@ -73,6 +77,10 @@ private:
     void updateCompactStyles();
     void positionExpandedStyles();
     void setStyleListExpanded(bool expanded);
+    void refreshParagraphHoverPalette();
+    void updateParagraphHoverPalette();
+    void toggleParagraphHoverPalette();
+    void positionParagraphHoverPalette();
     void updatePagePosition();
 
     ProjectFiles resources_;
@@ -83,6 +91,10 @@ private:
     QButtonGroup* styleCards_ = nullptr;
     QFrame* styleStrip_ = nullptr;
     QFrame* expandedStyles_ = nullptr;
+    QFrame* paragraphHoverControl_ = nullptr;
+    ParagraphHoverPalette* paragraphHoverPalette_ = nullptr;
+    QWidget* reviewWorkspace_ = nullptr;
+    QHBoxLayout* reviewColumns_ = nullptr;
     StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
     QList<QPushButton*> compactStyleCards_;
@@ -93,11 +105,21 @@ private:
     bool styleWheelInPixels_ = false;
     bool browsingCompactStyles_ = false;
     bool styleDialogActive_ = false;
+    bool paragraphHoverPaletteOpen_ = false;
+    bool paragraphHoverPaletteAvailable_ = false;
+    bool paragraphHoverPaletteDockAvailable_ = false;
+    bool paragraphHoverPaletteDocked_ = false;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;
     QPushButton* pictureStylesButton_ = nullptr;
     QPushButton* modifyStyleButton_ = nullptr;
     QPushButton* clearStyleButton_ = nullptr;
+    QCheckBox* paragraphHoverEnabled_ = nullptr;
+    QToolButton* paragraphHoverOptions_ = nullptr;
+    QLabel* paragraphHoverColorIndicator_ = nullptr;
+    QLabel* paragraphHoverStyleIndicator_ = nullptr;
+    QList<int> paragraphStyleIds_;
+    QMap<int, QString> paragraphStyleNames_;
     bool pictureStyleCategory_ = false;
     bool styleTargetIsPicture_ = false;
     QPushButton* sourceModeButton_ = nullptr;

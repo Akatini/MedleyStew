@@ -3,6 +3,7 @@
 #include "image_clipboard.h"
 #include "latex_source_editor.h"
 #include "paged_editor.h"
+#include "paragraph_hover_palette.h"
 #include "picture_style_dialog.h"
 #include "document/document_break.h"
 #include "document/document_image.h"
@@ -16,6 +17,7 @@
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
 #include "settings/settings_dialog.h"
+#include "settings/user_settings.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
@@ -446,6 +448,25 @@ NotesWindow::NotesWindow(QWidget* parent)
         return button;
     };
 
+    auto* assistOptions = addReviewGroup(tr("审阅辅助"));
+    paragraphHoverControl_ = new QFrame(reviewTools);
+    paragraphHoverControl_->setObjectName("paragraphHoverControl");
+    auto* hoverControlLayout = new QHBoxLayout(paragraphHoverControl_);
+    hoverControlLayout->setContentsMargins(7, 3, 4, 3);
+    hoverControlLayout->setSpacing(5);
+    paragraphHoverEnabled_ = new QCheckBox(tr("段落悬停提示"), paragraphHoverControl_);
+    paragraphHoverEnabled_->setObjectName("paragraphHoverEnabled");
+    paragraphHoverEnabled_->setChecked(UserSettings::instance().paragraphHoverEnabled());
+    paragraphHoverEnabled_->setToolTip(tr("鼠标移入段落时，使用对应样式色块标记段落范围"));
+    paragraphHoverOptions_ = new QToolButton(paragraphHoverControl_);
+    paragraphHoverOptions_->setObjectName("paragraphHoverOptions");
+    paragraphHoverOptions_->setArrowType(Qt::DownArrow);
+    paragraphHoverOptions_->setFixedSize(24, 28);
+    paragraphHoverOptions_->setToolTip(tr("查看或设置段落颜色"));
+    hoverControlLayout->addWidget(paragraphHoverEnabled_);
+    hoverControlLayout->addWidget(paragraphHoverOptions_);
+    assistOptions->addWidget(paragraphHoverControl_);
+
     auto* previewOptions = addReviewGroup(tr("预览"));
     auto* reviewChoices = new QButtonGroup(reviewTools);
     auto* editorOnly = addReviewChoice(previewOptions, reviewChoices, tr("仅编辑"), "reviewEditorOnly", true);
@@ -471,7 +492,9 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     auto* workspace = new QWidget(frame);
     workspace->setObjectName("reviewWorkspace");
+    reviewWorkspace_ = workspace;
     auto* columns = new QHBoxLayout(workspace);
+    reviewColumns_ = columns;
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(5);
     auto* editorStack = new QStackedWidget(workspace);
@@ -532,6 +555,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     addAction(zoomIn);
     addAction(zoomOut);
     columns->addWidget(reviewPane_, 1);
+    paragraphHoverPalette_ = new ParagraphHoverPalette(workspace);
+    paragraphHoverPalette_->setDocked(UserSettings::instance().paragraphHoverDocked());
+    columns->addWidget(paragraphHoverPalette_);
+    paragraphHoverPalette_->hide();
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
     reviewTools->hide();
@@ -572,6 +599,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setSourceEditing(sourceMode_, !sourceMode_ && followEditor->isChecked());
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(!editorOnly->isChecked());
+        paragraphHoverPaletteAvailable_ = showEditor && !sourceMode_ && reviewTab->isChecked();
+        paragraphHoverPaletteDockAvailable_ = paragraphHoverPaletteAvailable_ && !comparing;
+        updateParagraphHoverPalette();
         updateCommands();
     };
     connect(reviewTab, &QPushButton::toggled, reviewTools, &QWidget::setVisible);
@@ -581,6 +611,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
     });
     connect(reviewChoices, &QButtonGroup::buttonClicked, this, updateWorkspace);
+    connect(pageModes, &QButtonGroup::buttonClicked, this, updateWorkspace);
+    connect(reviewTab, &QPushButton::toggled, this, updateWorkspace);
     connect(this, &NotesWindow::editorModeChanged, this, updateWorkspace);
     connect(pageModeButton_, &QPushButton::clicked, this, [this] { switchEditor(false); });
     connect(sourceModeButton_, &QPushButton::clicked, this, [this] { switchEditor(true); });
@@ -604,8 +636,18 @@ NotesWindow::NotesWindow(QWidget* parent)
     footerLayout->setContentsMargins(26, 0, 26, 0);
     pagePosition_ = new QLabel(footer);
     pagePosition_->setObjectName("editorPagePosition");
+    paragraphHoverColorIndicator_ = new QLabel(footer);
+    paragraphHoverColorIndicator_->setObjectName("paragraphHoverStatusColor");
+    paragraphHoverColorIndicator_->setFixedSize(15, 15);
+    paragraphHoverColorIndicator_->hide();
+    paragraphHoverStyleIndicator_ = new QLabel(footer);
+    paragraphHoverStyleIndicator_->setObjectName("paragraphHoverStatusStyle");
+    paragraphHoverStyleIndicator_->hide();
     characterCount_ = new QLabel(footer);
     footerLayout->addWidget(pagePosition_);
+    footerLayout->addSpacing(9);
+    footerLayout->addWidget(paragraphHoverColorIndicator_);
+    footerLayout->addWidget(paragraphHoverStyleIndicator_);
     footerLayout->addStretch();
     footerLayout->addWidget(reviewPane_->pdfControls());
     footerLayout->addWidget(characterCount_);
@@ -615,6 +657,42 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::selectionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
+    connect(paragraphHoverEnabled_, &QCheckBox::toggled, this, [this](bool enabled) {
+        UserSettings::instance().setParagraphHoverEnabled(enabled);
+        editor_->setParagraphHoverEnabled(enabled);
+    });
+    connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
+    connect(paragraphHoverPalette_, &ParagraphHoverPalette::dockedChanged, this, [this](bool docked) {
+        UserSettings::instance().setParagraphHoverDocked(docked);
+        if (!docked && paragraphHoverPaletteDocked_) paragraphHoverPaletteOpen_ = true;
+        QTimer::singleShot(0, this, &NotesWindow::updateParagraphHoverPalette);
+    });
+    connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
+        auto colors = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
+        colors.insert(id, color);
+        NoteStyles::setParagraphHoverColorOverrides(*editor_->document(), colors);
+        updateTitle();
+        refreshParagraphHoverPalette();
+    });
+    connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorResetRequested, this, [this](int id) {
+        auto colors = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
+        colors.remove(id);
+        NoteStyles::setParagraphHoverColorOverrides(*editor_->document(), colors);
+        updateTitle();
+        refreshParagraphHoverPalette();
+    });
+    connect(editor_, &PagedEditor::paragraphHoverChanged, this, [this](int id, const QColor& color) {
+        if (id < 0) {
+            paragraphHoverStyleIndicator_->hide();
+            paragraphHoverColorIndicator_->hide();
+            return;
+        }
+        paragraphHoverStyleIndicator_->setText(tr("段落样式　%1").arg(paragraphStyleNames_.value(id, tr("正文"))));
+        paragraphHoverColorIndicator_->setStyleSheet(QStringLiteral("background: %1; border: 1px solid #bdcec3; border-radius: 3px;")
+            .arg(color.name(QColor::HexRgb)));
+        paragraphHoverStyleIndicator_->show();
+        paragraphHoverColorIndicator_->show();
+    });
     connect(editor_->verticalScrollBar(), &QScrollBar::valueChanged, this, &NotesWindow::updatePagePosition);
     connect(editor_, &QTextEdit::textChanged, this, &NotesWindow::updatePagePosition, Qt::QueuedConnection);
     connect(editor_->document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
@@ -689,6 +767,15 @@ NotesWindow::NotesWindow(QWidget* parent)
         QFrame#styleStrip QPushButton#styleCard:focus { border-color: #528475; }
         QLabel#styleName { color: #506962; font-size: 12px; }
         QWidget#reviewTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QFrame#paragraphHoverControl { background: #ffffff; border: 1px solid #b8cbc0; border-radius: 5px; }
+        QCheckBox#paragraphHoverEnabled { border: 0; padding: 2px 1px; font-size: 13px; }
+        QToolButton#paragraphHoverOptions { background: transparent; border: 0; border-left: 1px solid #d8e2db; }
+        QToolButton#paragraphHoverOptions:hover { background: #eaf1ec; }
+        QFrame#paragraphHoverPalette { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px; }
+        QLabel#paragraphHoverPaletteTitle { font-size: 16px; font-weight: 600; }
+        QLabel#paragraphHoverPaletteHint, QLabel#paragraphHoverPaletteFooter { color: #6e7d74; font-size: 12px; }
+        QToolButton#paragraphHoverDockHelp { color: #587366; background: transparent; border: 1px solid #91a69a; border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
+        QWidget#footer QLabel#paragraphHoverStatusStyle { color: #315f4e; font-size: 12px; }
         QLabel#reviewGroupLabel, QLabel#reviewPageIndicator { color: #506962; font-size: 12px; }
         QLabel#reviewGroupLabel:disabled { color: #77847e; }
         QFrame#reviewDivider { background: #dbe4de; }
@@ -759,6 +846,8 @@ NotesWindow::NotesWindow(QWidget* parent)
 
     NoteStyles::loadJournal(*editor_->document());
     finishLoad({}, tr("未命名笔记"));
+    editor_->setParagraphHoverEnabled(paragraphHoverEnabled_->isChecked());
+    updateWorkspace();
 }
 
 NotesWindow::~NotesWindow()
@@ -917,7 +1006,9 @@ bool NotesWindow::saveNote(bool choosePath)
     auto extension = QFileInfo(path).suffix().toLower();
     const bool hasResources = !resources_.isEmpty() || entry_ != QStringLiteral("main.tex");
     const bool hasPictureStyles = !ImageStyles::snapshot(*editor_->document()).isEmpty();
-    const bool canSaveWord = wordNote_ && !hasPictureStyles && !NoteStyles::hasCustomStyleOrder(*editor_->document())
+    const bool hasParagraphHoverColors = !NoteStyles::paragraphHoverColorOverrides(*editor_->document()).isEmpty();
+    const bool canSaveWord = wordNote_ && !hasPictureStyles && !hasParagraphHoverColors
+        && !NoteStyles::hasCustomStyleOrder(*editor_->document())
         && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && !hasPictureStyles && extension == QStringLiteral("tex"))
@@ -1595,20 +1686,22 @@ void NotesWindow::updateStyleGallery()
             }
         }
     }
-    auto styles = pictureStyleCategory_ ? QMap<int, NoteStyles::StyleSettings>{} : NoteStyles::documentStyles(*editor_->document());
+    auto paragraphStyles = NoteStyles::documentStyles(*editor_->document());
+    auto galleryStyles = paragraphStyles;
     const auto pictureStyles = pictureStyleCategory_ ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
-    if (!pictureStyleCategory_ && wordNote_) {
-        styles.removeIf([this](auto entry) { return !wordNote_->isGalleryStyle(entry.key()); });
+    if (wordNote_) {
+        galleryStyles.removeIf([this](auto entry) { return !wordNote_->isGalleryStyle(entry.key()); });
     }
-    if (!pictureStyleCategory_ && !wordNote_) {
-        const auto addBuiltIn = [this, &styles](int id) {
+    if (!wordNote_) {
+        const auto addBuiltIn = [this, &paragraphStyles, &galleryStyles](int id) {
             static const QStringList names{tr("正文"), tr("标题"), tr("副标题"), tr("小标题"), tr("落款"),
                 tr("编号清单"), tr("无间隔"), tr("标题 2"), tr("标题 3"), tr("标题 4"), tr("标题 5"),
                 tr("标题 6"), tr("标题 7"), tr("标题 8"), tr("标题 9"), tr("引用"), tr("明显引用"), tr("列表段落")};
-            if (id < 0 || id >= names.size() || styles.contains(id)) return;
+            if (id < 0 || id >= names.size() || paragraphStyles.contains(id)) return;
             auto setting = NoteStyles::styleSettings(*editor_->document(), id);
             setting.name = names.at(id);
-            styles.insert(id, setting);
+            paragraphStyles.insert(id, setting);
+            galleryStyles.insert(id, setting);
         };
         for (auto paragraph = editor_->document()->begin(); paragraph.isValid(); paragraph = paragraph.next()) {
             addBuiltIn(NoteStyles::styleIdOf(paragraph));
@@ -1616,8 +1709,16 @@ void NotesWindow::updateStyleGallery()
         for (int id : NoteStyles::preferredStyleOrder(*editor_->document())) addBuiltIn(id);
         addBuiltIn(int(Style::Body));
     }
+    paragraphStyleIds_ = NoteStyles::styleOrder(*editor_->document(), paragraphStyles);
+    const bool journal = NoteStyles::usesJournalStyles(paragraphStyles);
+    paragraphStyleNames_.clear();
+    for (int id : paragraphStyleIds_) {
+        paragraphStyleNames_.insert(id, NoteStyles::styleDisplayName(id, paragraphStyles.value(id), journal));
+    }
+    refreshParagraphHoverPalette();
+    const auto styles = pictureStyleCategory_ ? QMap<int, NoteStyles::StyleSettings>{} : galleryStyles;
     const auto availableIds = pictureStyleCategory_ ? ImageStyles::order(*editor_->document())
-        : NoteStyles::styleOrder(*editor_->document(), styles);
+        : NoteStyles::styleOrder(*editor_->document(), galleryStyles);
     for (auto* card : styleCards_->buttons()) {
         const int id = styleCards_->id(card);
         if (!availableIds.contains(id)) {
@@ -1626,7 +1727,6 @@ void NotesWindow::updateStyleGallery()
             card->deleteLater();
         }
     }
-    const bool journal = NoteStyles::usesJournalStyles(styles);
     for (int id : availableIds) {
         auto* card = styleCards_->button(id);
         if (!card) {
@@ -1713,6 +1813,75 @@ void NotesWindow::updateCompactStyles()
     }
 }
 
+void NotesWindow::refreshParagraphHoverPalette()
+{
+    const auto overrides = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
+    QList<ParagraphHoverPalette::StyleEntry> entries;
+    QMap<int, QColor> colors;
+    for (int index = 0; index < paragraphStyleIds_.size(); ++index) {
+        const int id = paragraphStyleIds_.at(index);
+        const bool customized = overrides.contains(id);
+        const QColor color = customized ? overrides.value(id) : NoteStyles::defaultParagraphHoverColor(index);
+        entries.append({id, paragraphStyleNames_.value(id, tr("正文")), color, customized});
+        colors.insert(id, color);
+    }
+    paragraphHoverPalette_->setStyles(entries);
+    editor_->setParagraphHoverColors(std::move(colors));
+}
+
+void NotesWindow::updateParagraphHoverPalette()
+{
+    paragraphHoverPalette_->setDockAvailable(paragraphHoverPaletteDockAvailable_);
+    if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
+    const bool docked = UserSettings::instance().paragraphHoverDocked() && paragraphHoverPaletteDockAvailable_;
+    if (docked) {
+        if (paragraphHoverPalette_->parentWidget() != reviewWorkspace_) {
+            paragraphHoverPalette_->hide();
+            paragraphHoverPalette_->setParent(reviewWorkspace_);
+            reviewColumns_->addWidget(paragraphHoverPalette_);
+        }
+        paragraphHoverPaletteDocked_ = true;
+        paragraphHoverPaletteOpen_ = false;
+        paragraphHoverPalette_->show();
+        return;
+    }
+
+    if (paragraphHoverPalette_->parentWidget() == reviewWorkspace_) {
+        reviewColumns_->removeWidget(paragraphHoverPalette_);
+        paragraphHoverPalette_->hide();
+        paragraphHoverPalette_->setParent(centralWidget());
+    }
+    paragraphHoverPaletteDocked_ = false;
+    if (paragraphHoverPaletteOpen_ && paragraphHoverPaletteAvailable_) {
+        positionParagraphHoverPalette();
+        paragraphHoverPalette_->show();
+        paragraphHoverPalette_->raise();
+    } else {
+        paragraphHoverPalette_->hide();
+    }
+}
+
+void NotesWindow::toggleParagraphHoverPalette()
+{
+    if (paragraphHoverPaletteDocked_) {
+        paragraphHoverPalette_->raise();
+        return;
+    }
+    paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
+    updateParagraphHoverPalette();
+}
+
+void NotesWindow::positionParagraphHoverPalette()
+{
+    if (!paragraphHoverOptions_ || paragraphHoverPalette_->parentWidget() != centralWidget()) return;
+    const QPoint anchor = paragraphHoverControl_->mapTo(centralWidget(),
+        QPoint(0, paragraphHoverControl_->height()));
+    paragraphHoverPalette_->adjustSize();
+    const int x = qBound(0, anchor.x(), qMax(0, centralWidget()->width() - paragraphHoverPalette_->width()));
+    const int y = qBound(0, anchor.y(), qMax(0, centralWidget()->height() - paragraphHoverPalette_->height()));
+    paragraphHoverPalette_->move(x, y);
+}
+
 void NotesWindow::positionExpandedStyles()
 {
     const QPoint anchor = styleStrip_->mapTo(centralWidget(), QPoint(0, styleStrip_->height()));
@@ -1747,6 +1916,29 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
     auto* widget = qobject_cast<QWidget*>(watched);
     if (!widget) {
         return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (paragraphHoverPaletteOpen_ && !paragraphHoverPaletteDocked_) {
+        if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            paragraphHoverPaletteOpen_ = false;
+            updateParagraphHoverPalette();
+            paragraphHoverOptions_->setFocus();
+            return true;
+        }
+        if (type == QEvent::MouseButtonPress && !QApplication::activeModalWidget()
+            && !QApplication::activePopupWidget()) {
+            const auto point = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            const bool inside = widget == paragraphHoverPalette_ || paragraphHoverPalette_->isAncestorOf(widget)
+                || widget == paragraphHoverControl_ || paragraphHoverControl_->isAncestorOf(widget);
+            const bool overPalette = paragraphHoverPalette_->rect().contains(paragraphHoverPalette_->mapFromGlobal(point));
+            const bool overControl = paragraphHoverControl_->rect().contains(paragraphHoverControl_->mapFromGlobal(point));
+            if (!inside && !overPalette && !overControl) {
+                paragraphHoverPaletteOpen_ = false;
+                updateParagraphHoverPalette();
+            }
+        } else if (type == QEvent::Resize && widget == centralWidget()) {
+            positionParagraphHoverPalette();
+        }
     }
 
     const bool inStrip = widget == styleStrip_ || styleStrip_->isAncestorOf(widget);

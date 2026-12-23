@@ -9,6 +9,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
+#include <QCursor>
 #include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsScene>
@@ -100,7 +101,7 @@ protected:
 }
 
 PagedEditor::PagedEditor(const ProjectFiles& imageResources)
-    : imageResources_(imageResources), imageSelection_(*this)
+    : imageResources_(imageResources), imageSelection_(*this), paragraphHover_(*this)
 {
     const auto templatePage = NoteStyles::pageLayout();
     paperWidth_ = qRound(templatePage.width * PixelsPerPoint);
@@ -110,6 +111,12 @@ PagedEditor::PagedEditor(const ProjectFiles& imageResources)
     setFrameShape(QFrame::NoFrame);
     viewport()->setMouseTracking(true);
     connect(this, &QTextEdit::selectionChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        updateParagraphHover(viewport()->mapFromGlobal(QCursor::pos()));
+    });
+    connect(document(), &QTextDocument::contentsChanged, this, [this] {
+        if (paragraphHover_.styleId() >= 0) updateParagraphHover(viewport()->mapFromGlobal(QCursor::pos()));
+    });
     // Reserve the scrollbar gutter so its appearance cannot reflow the paper.
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -320,6 +327,9 @@ bool PagedEditor::viewportEvent(QEvent* event)
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
         || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove) {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (type == QEvent::MouseMove) {
+            updateParagraphHover(mouse->buttons() == Qt::NoButton ? mouse->position().toPoint() : QPoint(-1, -1));
+        }
         if (!isReadOnly() && imageSelection_.mouseEvent(*mouse)) {
             return true;
         }
@@ -337,6 +347,7 @@ bool PagedEditor::viewportEvent(QEvent* event)
             }
         }
     }
+    if (type == QEvent::Leave) updateParagraphHover(QPoint(-1, -1));
     return QTextEdit::viewportEvent(event);
 }
 
@@ -351,6 +362,36 @@ void PagedEditor::setBreakMarkersVisible(bool visible)
 {
     showBreakMarkers_ = visible;
     viewport()->update();
+}
+
+void PagedEditor::setParagraphHoverEnabled(bool enabled)
+{
+    const int previousStyle = paragraphHover_.styleId();
+    const QColor previousColor = paragraphHover_.color();
+    paragraphHover_.setEnabled(enabled);
+    if (previousStyle != paragraphHover_.styleId() || previousColor != paragraphHover_.color()) {
+        emit paragraphHoverChanged(paragraphHover_.styleId(), paragraphHover_.color());
+    }
+}
+
+void PagedEditor::setParagraphHoverColors(QMap<int, QColor> colors)
+{
+    const int previousStyle = paragraphHover_.styleId();
+    const QColor previousColor = paragraphHover_.color();
+    paragraphHover_.setColors(std::move(colors));
+    if (previousStyle != paragraphHover_.styleId() || previousColor != paragraphHover_.color()) {
+        emit paragraphHoverChanged(paragraphHover_.styleId(), paragraphHover_.color());
+    }
+}
+
+void PagedEditor::updateParagraphHover(const QPoint& position)
+{
+    const int previousStyle = paragraphHover_.styleId();
+    const QColor previousColor = paragraphHover_.color();
+    paragraphHover_.updatePosition(position);
+    if (previousStyle != paragraphHover_.styleId() || previousColor != paragraphHover_.color()) {
+        emit paragraphHoverChanged(paragraphHover_.styleId(), paragraphHover_.color());
+    }
 }
 
 QString PagedEditor::breakMarkerLabelAt(const QPointF& position, QRect& bounds) const

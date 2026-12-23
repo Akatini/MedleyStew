@@ -47,6 +47,10 @@ qt_add_executable(MedleyStew WIN32
     src/editor/page_navigation.h
     src/editor/style_dialog.cpp
     src/editor/style_dialog.h
+    src/editor/paragraph_hover_highlight.cpp
+    src/editor/paragraph_hover_highlight.h
+    src/editor/paragraph_hover_palette.cpp
+    src/editor/paragraph_hover_palette.h
     src/editor/style_card_list.cpp
     src/editor/style_card_list.h
     src/editor/paged_editor.cpp
@@ -90,7 +94,8 @@ include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp ${medley_document_sources}
         src/editor/image_selection.cpp src/editor/image_clipboard.cpp
-        src/editor/paged_editor.cpp src/editor/paged_editor.h src/editor/view_zoom.cpp
+        src/editor/paged_editor.cpp src/editor/paged_editor.h src/editor/paragraph_hover_highlight.cpp
+        src/editor/paragraph_hover_highlight.h src/editor/view_zoom.cpp
         src/settings/user_settings.cpp)
     target_compile_features(MedleyStewWordRoundTrip PRIVATE cxx_std_20)
     target_include_directories(MedleyStewWordRoundTrip PRIVATE "${PROJECT_SOURCE_DIR}/src")

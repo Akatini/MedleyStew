@@ -3,9 +3,12 @@
 #include "page_navigation.h"
 #include "view_zoom.h"
 #include "image_selection.h"
+#include "paragraph_hover_highlight.h"
 #include "document/project_files.h"
 
 #include <QGraphicsView>
+#include <QColor>
+#include <QMap>
 #include <QTextEdit>
 
 class QGraphicsProxyWidget;
@@ -26,10 +29,13 @@ public:
     void resetPageLayout();
     QByteArray renderPdf() const;
     void setBreakMarkersVisible(bool visible);
+    void setParagraphHoverEnabled(bool enabled);
+    void setParagraphHoverColors(QMap<int, QColor> colors);
     QString breakMarkerLabelAt(const QPointF& position, QRect& bounds) const;
 
 signals:
     void imagePasted(const QMimeData* data);
+    void paragraphHoverChanged(int styleId, const QColor& color);
 
 protected:
     bool viewportEvent(QEvent* event) override;
@@ -49,6 +55,7 @@ private:
     void applyPageSize();
     void extendPageScrollRange();
     void revealCursorPage();
+    void updateParagraphHover(const QPoint& position);
     QTextBlock firstBlockNear(int documentY) const;
     QPointF mousePositionOnPage(const QPointF& position) const;
     QList<BreakMarker> visibleBreakMarkers(int scrollOffset) const;
@@ -61,6 +68,7 @@ private:
     bool showBreakMarkers_ = false;
     const ProjectFiles& imageResources_;
     ImageSelection imageSelection_;
+    ParagraphHoverHighlight paragraphHover_;
 };
 
 class PaperView final : public QGraphicsView

@@ -35,9 +35,11 @@ constexpr int InlineBold = QTextFormat::UserProperty + 7;
 constexpr int InlineItalic = QTextFormat::UserProperty + 8;
 constexpr int PictureAlignment = QTextFormat::UserProperty + 9;
 constexpr int StyleOrderProperty = QTextFormat::UserProperty + 10;
+constexpr int ParagraphHoverColorsProperty = QTextFormat::UserProperty + 11;
 constexpr int CustomStyleStart = 100;
 const auto StyleMarker = QStringLiteral("% MedleyStew styles ");
 const auto StyleOrderMarker = QStringLiteral("% MedleyStew paragraph style order ");
+const auto ParagraphHoverColorsMarker = QStringLiteral("% MedleyStew paragraph hover colors ");
 
 struct Definition {
     Style style;
@@ -181,6 +183,47 @@ void setStyleLibrary(QTextDocument& document, const QMap<int, StyleSettings>& st
         format.clearProperty(StyleLibrary);
     } else {
         format.setProperty(StyleLibrary, encodeStyles(styles));
+    }
+    root->setFrameFormat(format);
+}
+
+QByteArray encodeParagraphHoverColors(const QMap<int, QColor>& colors)
+{
+    QJsonArray entries;
+    for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
+        if (it.key() >= 0 && it.key() <= CustomStyleStart + 255 && it.value().isValid()) {
+            entries.append(QJsonArray{it.key(), it.value().name(QColor::HexRgb)});
+        }
+    }
+    return QJsonDocument(entries).toJson(QJsonDocument::Compact);
+}
+
+std::optional<QMap<int, QColor>> decodeParagraphHoverColors(const QJsonArray& entries)
+{
+    if (entries.size() > 256) return {};
+    QMap<int, QColor> colors;
+    for (const auto& entry : entries) {
+        const auto pair = entry.toArray();
+        const int id = pair.size() == 2 ? pair.at(0).toInt(-1) : -1;
+        const QColor color(pair.size() == 2 ? pair.at(1).toString() : QString{});
+        if (id < 0 || id > CustomStyleStart + 255 || !color.isValid() || colors.contains(id)) return {};
+        colors.insert(id, color);
+    }
+    return colors;
+}
+
+void storeParagraphHoverColors(QTextDocument& document, const QMap<int, QColor>& colors)
+{
+    auto* root = document.rootFrame();
+    auto format = root->frameFormat();
+    const auto current = format.property(ParagraphHoverColorsProperty).toByteArray();
+    if (colors.isEmpty()) {
+        if (current.isEmpty()) return;
+        format.clearProperty(ParagraphHoverColorsProperty);
+    } else {
+        const auto encoded = encodeParagraphHoverColors(colors);
+        if (encoded == current) return;
+        format.setProperty(ParagraphHoverColorsProperty, encoded);
     }
     root->setFrameFormat(format);
 }
@@ -450,7 +493,7 @@ void setHeadingOptions(QTextDocument& document, const HeadingStyle& style)
 
 void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const HeadingStyle& heading,
               bool keepHistory = false, const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {},
-              const QList<int>& order = {})
+              const QList<int>& order = {}, const QMap<int, QColor>& hoverColors = {})
 {
     if (!keepHistory) {
         document.clear();
@@ -464,6 +507,7 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
     setHeadingOptions(document, heading);
     setStyleLibrary(document, styles);
     setStyleOrder(document, order);
+    storeParagraphHoverColors(document, hoverColors);
     for (qsizetype i = 0; i < paragraphs.size(); ++i) {
         const auto& paragraph = paragraphs.at(i);
         if (i > 0) {
@@ -828,6 +872,39 @@ void setStyleOrder(QTextDocument& document, const QList<int>& ids)
     if (ids.isEmpty()) format.clearProperty(StyleOrderProperty);
     else format.setProperty(StyleOrderProperty, QVariant::fromValue(ids));
     root->setFrameFormat(format);
+}
+
+QMap<int, QColor> paragraphHoverColorOverrides(const QTextDocument& document)
+{
+    const auto bytes = document.rootFrame()->frameFormat().property(ParagraphHoverColorsProperty).toByteArray();
+    if (bytes.isEmpty()) return {};
+    const auto json = QJsonDocument::fromJson(bytes);
+    if (!json.isArray()) return {};
+    return decodeParagraphHoverColors(json.array()).value_or(QMap<int, QColor>{});
+}
+
+void setParagraphHoverColorOverrides(QTextDocument& document, const QMap<int, QColor>& colors)
+{
+    const auto previous = paragraphHoverColorOverrides(document);
+    storeParagraphHoverColors(document, colors);
+    if (paragraphHoverColorOverrides(document) != previous) document.setModified(true);
+}
+
+QColor defaultParagraphHoverColor(int index)
+{
+    static const QList<QColor> colors{
+        QColor("#DDEFE3"), QColor("#E2ECF8"), QColor("#F5EED8"), QColor("#F8E6DC"),
+        QColor("#EEE8F7"), QColor("#E5F0E5"), QColor("#F4E7ED"), QColor("#E4F1F2"),
+        QColor("#F1EAD9"), QColor("#E8E7F5"), QColor("#E8F0DC"), QColor("#F2E4E0"),
+        QColor("#DFEAF0"), QColor("#F0E8D5"), QColor("#EDE6F0"), QColor("#E0EFE9"),
+        QColor("#F3E5D7"), QColor("#E7EBF1")
+    };
+    if (index < colors.size()) return colors.at(qMax(0, index));
+    const int additional = index - colors.size();
+    const int hue = (additional * 137) % 360;
+    const int saturation = 72 + additional % 3 * 9;
+    const int lightness = 232 + additional % 4 * 4;
+    return QColor::fromHsl(hue, saturation, lightness);
 }
 
 bool hasCustomStyleOrder(const QTextDocument& document)
@@ -1305,6 +1382,10 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     if (!order.isEmpty()) {
         result += StyleOrderMarker + QString::fromLatin1(QJsonDocument(StyleOrder::encode(order)).toJson(QJsonDocument::Compact)) + u'\n';
     }
+    const auto hoverColors = paragraphHoverColorOverrides(document);
+    if (!hoverColors.isEmpty()) {
+        result += ParagraphHoverColorsMarker + QString::fromLatin1(encodeParagraphHoverColors(hoverColors)) + u'\n';
+    }
     if (!styles.isEmpty()) {
         result += StyleMarker + QString::fromLatin1(encodeStyles(styles).toBase64()) + u'\n' + stylesPreamble(styles);
     }
@@ -1417,6 +1498,18 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         if (order.isEmpty()) return false;
         preambleEnd = end + 1;
     }
+    QMap<int, QColor> hoverColors;
+    if (QStringView(source).sliced(preambleEnd).startsWith(ParagraphHoverColorsMarker)) {
+        const auto start = preambleEnd + ParagraphHoverColorsMarker.size();
+        const auto end = source.indexOf(u'\n', start);
+        if (end < start || end - start > 8192) return false;
+        const auto data = QJsonDocument::fromJson(source.mid(start, end - start).toLatin1());
+        if (!data.isArray()) return false;
+        const auto decoded = decodeParagraphHoverColors(data.array());
+        if (!decoded) return false;
+        hoverColors = *decoded;
+        preambleEnd = end + 1;
+    }
     QMap<int, StyleSettings> styles;
     qsizetype legacyStart = -1;
     qsizetype legacyLength = 0;
@@ -1474,7 +1567,7 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
             }
         }
     }
-    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images, order);
+    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images, order, hoverColors);
     if (upgradedSource) {
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);
