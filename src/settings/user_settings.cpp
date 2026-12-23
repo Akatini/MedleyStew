@@ -5,6 +5,7 @@ namespace {
 const auto ScrollAccelerationKey = QStringLiteral("userInteraction/scrollAcceleration");
 const auto ParagraphHoverEnabledKey = QStringLiteral("review/paragraphHoverEnabled");
 const auto ModuleDockPlacementPrefix = QStringLiteral("moduleDock/placement/");
+constexpr bool DefaultParagraphHoverEnabled = false;
 
 bool validAcceleration(double multiplier)
 {
@@ -28,7 +29,7 @@ UserSettings::UserSettings()
     if (ok && validAcceleration(multiplier)) {
         scrollAcceleration_ = multiplier;
     }
-    paragraphHoverEnabled_ = storage_.value(ParagraphHoverEnabledKey, false).toBool();
+    paragraphHoverEnabled_ = storage_.value(ParagraphHoverEnabledKey, DefaultParagraphHoverEnabled).toBool();
 }
 
 double UserSettings::scrollAcceleration() const
