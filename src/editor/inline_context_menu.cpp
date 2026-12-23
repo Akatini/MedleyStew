@@ -1,0 +1,593 @@
+#include "inline_context_menu.h"
+#include "inline_color_palette.h"
+
+#include <QEvent>
+#include <QFont>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QPushButton>
+#include <QScreen>
+#include <QStyle>
+#include <QVBoxLayout>
+
+namespace {
+
+enum class MenuIcon {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+};
+
+QPixmap drawMenuIcon(MenuIcon type, const QColor& color)
+{
+    QPixmap pixmap(18, 18);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    switch (type) {
+    case MenuIcon::Undo: {
+        painter.drawLine(QPointF(6.2, 5.2), QPointF(3.0, 8.4));
+        painter.drawLine(QPointF(3.0, 8.4), QPointF(6.2, 11.6));
+        QPainterPath path(QPointF(3.2, 8.4));
+        path.lineTo(10.2, 8.4);
+        path.cubicTo(14.6, 8.4, 14.6, 15.8, 10.2, 15.8);
+        path.lineTo(8.2, 15.8);
+        painter.drawPath(path);
+        break;
+    }
+    case MenuIcon::Redo: {
+        painter.drawLine(QPointF(11.8, 5.2), QPointF(15.0, 8.4));
+        painter.drawLine(QPointF(15.0, 8.4), QPointF(11.8, 11.6));
+        QPainterPath path(QPointF(14.8, 8.4));
+        path.lineTo(7.8, 8.4);
+        path.cubicTo(3.4, 8.4, 3.4, 15.8, 7.8, 15.8);
+        path.lineTo(9.8, 15.8);
+        painter.drawPath(path);
+        break;
+    }
+    case MenuIcon::Cut: {
+        painter.drawEllipse(QPointF(5.2, 13.2), 2.2, 2.2);
+        painter.drawEllipse(QPointF(12.8, 13.2), 2.2, 2.2);
+        painter.drawLine(QPointF(6.8, 11.6), QPointF(12.2, 3.8));
+        painter.drawLine(QPointF(11.2, 11.6), QPointF(6.8, 5.5));
+        break;
+    }
+    case MenuIcon::Copy: {
+        painter.drawRoundedRect(QRectF(6.2, 6.2, 8.6, 8.6), 1.5, 1.5);
+        QPainterPath path(QPointF(4.2, 11.2));
+        path.lineTo(3.8, 11.2);
+        path.cubicTo(3.0, 11.2, 2.4, 10.6, 2.4, 9.8);
+        path.lineTo(2.4, 3.9);
+        path.cubicTo(2.4, 3.1, 3.0, 2.4, 3.9, 2.4);
+        path.lineTo(9.1, 2.4);
+        path.cubicTo(9.9, 2.4, 10.5, 3.0, 10.5, 3.8);
+        path.lineTo(10.5, 4.2);
+        painter.drawPath(path);
+        break;
+    }
+    case MenuIcon::Paste: {
+        painter.drawRoundedRect(QRectF(6.4, 5.2, 8.2, 11.2), 1.4, 1.4);
+        QPainterPath path(QPointF(4.6, 12.6));
+        path.lineTo(3.8, 12.6);
+        path.cubicTo(3.0, 12.6, 2.4, 12.0, 2.4, 11.2);
+        path.lineTo(2.4, 4.2);
+        path.cubicTo(2.4, 3.4, 3.0, 2.8, 3.8, 2.8);
+        path.lineTo(11.2, 2.8);
+        path.cubicTo(12.0, 2.8, 12.6, 3.4, 12.6, 4.2);
+        path.lineTo(12.6, 5.1);
+        painter.drawPath(path);
+        break;
+    }
+    case MenuIcon::Delete: {
+        painter.drawLine(QPointF(3.4, 5.2), QPointF(14.6, 5.2));
+        painter.drawLine(QPointF(7.0, 5.2), QPointF(7.0, 3.8));
+        painter.drawLine(QPointF(7.0, 3.8), QPointF(11.0, 3.8));
+        painter.drawLine(QPointF(11.0, 3.8), QPointF(11.0, 5.2));
+        QPainterPath path(QPointF(4.8, 5.2));
+        path.lineTo(5.4, 14.2);
+        path.cubicTo(5.4, 14.9, 6.0, 15.4, 6.7, 15.4);
+        path.lineTo(11.3, 15.4);
+        path.cubicTo(12.0, 15.4, 12.6, 14.9, 12.6, 14.2);
+        path.lineTo(13.2, 5.2);
+        painter.drawPath(path);
+        painter.drawLine(QPointF(7.5, 8.0), QPointF(7.5, 12.6));
+        painter.drawLine(QPointF(10.5, 8.0), QPointF(10.5, 12.6));
+        break;
+    }
+    case MenuIcon::SelectAll: {
+        QPen dashed = painter.pen();
+        dashed.setDashPattern({2.4, 2.2});
+        painter.setPen(dashed);
+        painter.drawRoundedRect(QRectF(2.8, 2.8, 12.4, 12.4), 2, 2);
+        painter.setPen(QPen(color, 1.2));
+        painter.drawRect(QRectF(6, 6, 6, 6));
+        break;
+    }
+    }
+    return pixmap;
+}
+
+class MenuActionRow final : public QPushButton
+{
+public:
+    MenuActionRow(MenuIcon type, const QString& label, const QString& shortcut, QWidget* parent)
+        : QPushButton(parent), label_(label), shortcut_(shortcut)
+    {
+        icon_ = drawMenuIcon(type, QColor(QStringLiteral("#60736a")));
+        setObjectName(QStringLiteral("menuAction"));
+        setFixedHeight(32);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::ArrowCursor);
+        setAttribute(Qt::WA_Hover, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (underMouse() && isEnabled()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(QStringLiteral("#eaf1ec")));
+            painter.drawRoundedRect(QRectF(rect()), 5, 5);
+        }
+        painter.setOpacity(isEnabled() ? 1.0 : 0.42);
+        painter.drawPixmap(8, (height() - icon_.height()) / 2, icon_);
+        QFont labelFont = font();
+        labelFont.setPixelSize(13);
+        painter.setFont(labelFont);
+        painter.setPen(QColor(isEnabled() ? QStringLiteral("#253431") : QStringLiteral("#a8b4ad")));
+        painter.drawText(QRect(35, 0, width() - 35 - 64, height()), Qt::AlignVCenter | Qt::AlignLeft, label_);
+        QFont shortcutFont = font();
+        shortcutFont.setPixelSize(11);
+        painter.setFont(shortcutFont);
+        painter.setPen(QColor(isEnabled() ? QStringLiteral("#7b8d83") : QStringLiteral("#b7c2bc")));
+        painter.drawText(QRect(0, 0, width() - 10, height()), Qt::AlignVCenter | Qt::AlignRight, shortcut_);
+    }
+    void enterEvent(QEnterEvent* event) override
+    {
+        QPushButton::enterEvent(event);
+        update();
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        QPushButton::leaveEvent(event);
+        update();
+    }
+
+private:
+    QPixmap icon_;
+    QString label_;
+    QString shortcut_;
+};
+
+}
+
+InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
+                                     QWidget* parent)
+    : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint), state_(state)
+{
+    setObjectName(QStringLiteral("inlineContextMenu"));
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAttribute(Qt::WA_DeleteOnClose, true);
+    setStyleSheet(QStringLiteral(R"css(
+        QWidget#inlineMenuPanel {
+            background: #fffefa; border: 1px solid #b8c9c0; border-radius: 10px;
+        }
+        QWidget#inlineContextMenu { background: transparent; }
+        QLabel#formatHeadLabel { font-size: 11px; color: #6e7d74; background: transparent; }
+        QPushButton#clearOverride {
+            border: 0; background: transparent; color: #285c4e; font-size: 11px;
+            padding: 2px 6px; border-radius: 4px;
+        }
+        QPushButton#clearOverride:hover { background: #eaf1ec; }
+        QPushButton#clearOverride:disabled { color: #a8b4ad; }
+        QPushButton#formatToggle {
+            border: 1px solid transparent; border-radius: 6px;
+            background: transparent; color: #34443d; padding: 0;
+        }
+        QPushButton#formatToggle:hover { background: #eaf1ec; }
+        QPushButton#formatToggle:checked {
+            background: #e2eee7; border-color: #c9dcd2; color: #285c4e;
+        }
+        QPushButton#formatToggle[mixed="true"] {
+            background: #edf4ef; border-color: #c9dcd2; color: #4d7b6b;
+            border-bottom: 2px solid #4d7b6b;
+        }
+        QPushButton#formatToggle:disabled {
+            color: #a8b4ad; background: transparent; border-color: transparent;
+        }
+        QPushButton#colorChip {
+            border: 1px solid transparent; border-radius: 6px; background: transparent;
+            color: #34443d; font-size: 12px; padding: 0 6px; text-align: left;
+        }
+        QPushButton#colorChip:hover { background: #eaf1ec; }
+        QPushButton#colorChip[open="true"] {
+            background: #e2eee7; border-color: #c9dcd2; color: #285c4e;
+        }
+        QPushButton#colorChip:disabled {
+            color: #a8b4ad; background: transparent; border-color: transparent;
+        }
+        QFrame#menuSeparator { background: #e6ece8; border: 0; }
+        QPushButton#menuAction { border: 0; background: transparent; }
+        QPushButton:focus { outline: none; }
+    )css"));
+    buildUi(canUndo, canRedo, canSelectAll);
+    setFormatState(state_);
+}
+
+void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
+{
+    auto* root = new QHBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(8);
+    root->setAlignment(Qt::AlignTop);
+
+    paletteColumn_ = new QWidget(this);
+    auto* paletteLayout = new QVBoxLayout(paletteColumn_);
+    paletteLayout->setContentsMargins(0, 0, 0, 0);
+    paletteLayout->setSpacing(0);
+    paletteLayout->addSpacing(64);
+    palette_ = new InlineColorPalette(paletteColumn_);
+    paletteLayout->addWidget(palette_);
+    paletteLayout->addStretch();
+    paletteColumn_->hide();
+    root->addWidget(paletteColumn_, 0, Qt::AlignTop);
+    connect(palette_, &InlineColorPalette::colorSelected, this, [this](const QColor& color) {
+        if (paletteTextColor_) emit textColorRequested(color);
+        else emit backgroundColorRequested(color);
+        closePalette();
+    });
+    connect(palette_, &InlineColorPalette::inheritRequested, this, [this] {
+        if (paletteTextColor_) emit textColorRequested(QColor());
+        else emit backgroundColorRequested(QColor());
+        closePalette();
+    });
+    connect(palette_, &InlineColorPalette::dismissRequested, this, &InlineContextMenu::closePalette);
+
+    auto* menuPanel = new QWidget(this);
+    menuPanel->setObjectName(QStringLiteral("inlineMenuPanel"));
+    menuPanel->setAttribute(Qt::WA_StyledBackground, true);
+    menuPanel->setFixedWidth(278);
+    root->addWidget(menuPanel, 0, Qt::AlignTop);
+
+    auto* layout = new QVBoxLayout(menuPanel);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(0);
+
+    auto* header = new QHBoxLayout;
+    header->setContentsMargins(2, 1, 4, 4);
+    header->setSpacing(4);
+    auto* headLabel = new QLabel(tr("行内格式"), menuPanel);
+    headLabel->setObjectName(QStringLiteral("formatHeadLabel"));
+    clearButton_ = new QPushButton(tr("清除局部格式"), menuPanel);
+    clearButton_->setObjectName(QStringLiteral("clearOverride"));
+    clearButton_->setCursor(Qt::PointingHandCursor);
+    clearButton_->setFocusPolicy(Qt::NoFocus);
+    connect(clearButton_, &QPushButton::clicked, this, &InlineContextMenu::clearFormattingRequested);
+    header->addWidget(headLabel);
+    header->addStretch();
+    header->addWidget(clearButton_);
+    layout->addLayout(header);
+    layout->addSpacing(3);
+
+    auto* toggles = new QHBoxLayout;
+    toggles->setContentsMargins(2, 0, 2, 4);
+    toggles->setSpacing(3);
+    QFont boldFont = font();
+    boldFont.setPixelSize(15);
+    boldFont.setBold(true);
+    QFont italicFont = font();
+    italicFont.setPixelSize(16);
+    italicFont.setItalic(true);
+    QFont underlineFont = font();
+    underlineFont.setPixelSize(15);
+    underlineFont.setUnderline(true);
+    QFont strikeFont = font();
+    strikeFont.setPixelSize(15);
+    strikeFont.setStrikeOut(true);
+    QFont verticalFont = font();
+    verticalFont.setPixelSize(14);
+    boldButton_ = addToggleButton(QStringLiteral("B"), InlineProperty::Bold, boldFont);
+    italicButton_ = addToggleButton(QStringLiteral("I"), InlineProperty::Italic, italicFont);
+    underlineButton_ = addToggleButton(QStringLiteral("U"), InlineProperty::Underline, underlineFont);
+    strikeButton_ = addToggleButton(QStringLiteral("S"), InlineProperty::Strike, strikeFont);
+    superscriptButton_ = addToggleButton(QStringLiteral("x²"), InlineProperty::Superscript, verticalFont);
+    subscriptButton_ = addToggleButton(QStringLiteral("x₂"), InlineProperty::Subscript, verticalFont);
+    boldButton_->setToolTip(tr("加粗"));
+    italicButton_->setToolTip(tr("斜体"));
+    underlineButton_->setToolTip(tr("下划线"));
+    strikeButton_->setToolTip(tr("删除线"));
+    superscriptButton_->setToolTip(tr("上标"));
+    subscriptButton_->setToolTip(tr("下标"));
+    for (auto* button : {boldButton_, italicButton_, underlineButton_, strikeButton_, superscriptButton_, subscriptButton_}) {
+        toggles->addWidget(button);
+    }
+    layout->addLayout(toggles);
+
+    auto* colorRow = new QHBoxLayout;
+    colorRow->setContentsMargins(2, 2, 2, 1);
+    colorRow->setSpacing(4);
+    textColorButton_ = new QPushButton(tr("文字颜色 ▾"), menuPanel);
+    textColorButton_->setObjectName(QStringLiteral("colorChip"));
+    textColorButton_->setFixedHeight(32);
+    textColorButton_->setIconSize(QSize(42, 20));
+    textColorButton_->setCursor(Qt::PointingHandCursor);
+    textColorButton_->setFocusPolicy(Qt::NoFocus);
+    textColorButton_->setToolTip(tr("文字颜色"));
+    backgroundButton_ = new QPushButton(tr("背景高亮 ▾"), menuPanel);
+    backgroundButton_->setObjectName(QStringLiteral("colorChip"));
+    backgroundButton_->setFixedHeight(32);
+    backgroundButton_->setIconSize(QSize(42, 20));
+    backgroundButton_->setCursor(Qt::PointingHandCursor);
+    backgroundButton_->setFocusPolicy(Qt::NoFocus);
+    backgroundButton_->setToolTip(tr("背景高亮"));
+    connect(textColorButton_, &QPushButton::clicked, this, [this] { openPalette(true); });
+    connect(backgroundButton_, &QPushButton::clicked, this, [this] { openPalette(false); });
+    colorRow->addWidget(textColorButton_, 1);
+    colorRow->addWidget(backgroundButton_, 1);
+    layout->addLayout(colorRow);
+
+    const auto addSeparator = [&] {
+        layout->addSpacing(5);
+        auto* line = new QFrame(menuPanel);
+        line->setObjectName(QStringLiteral("menuSeparator"));
+        line->setFixedHeight(1);
+        layout->addWidget(line);
+        layout->addSpacing(5);
+    };
+    addSeparator();
+    const auto addAction = [&](EditAction action, const QString& label, const QString& shortcut, MenuIcon icon) {
+        auto* row = new MenuActionRow(icon, label, shortcut, menuPanel);
+        connect(row, &QPushButton::clicked, this, [this, action] {
+            emit editActionRequested(action);
+            close();
+        });
+        layout->addWidget(row);
+        return row;
+    };
+    undoButton_ = addAction(EditAction::Undo, tr("撤销"), QStringLiteral("Ctrl+Z"), MenuIcon::Undo);
+    redoButton_ = addAction(EditAction::Redo, tr("重做"), QStringLiteral("Ctrl+Y"), MenuIcon::Redo);
+    addSeparator();
+    cutButton_ = addAction(EditAction::Cut, tr("剪切"), QStringLiteral("Ctrl+X"), MenuIcon::Cut);
+    copyButton_ = addAction(EditAction::Copy, tr("复制"), QStringLiteral("Ctrl+C"), MenuIcon::Copy);
+    pasteButton_ = addAction(EditAction::Paste, tr("粘贴"), QStringLiteral("Ctrl+V"), MenuIcon::Paste);
+    deleteButton_ = addAction(EditAction::Delete, tr("删除"), QStringLiteral("Delete"), MenuIcon::Delete);
+    addSeparator();
+    selectAllButton_ = addAction(EditAction::SelectAll, tr("全选"), QStringLiteral("Ctrl+A"), MenuIcon::SelectAll);
+
+    undoButton_->setEnabled(canUndo);
+    redoButton_->setEnabled(canRedo);
+    selectAllButton_->setEnabled(canSelectAll);
+}
+
+QPushButton* InlineContextMenu::addToggleButton(const QString& text, InlineProperty property, const QFont& font)
+{
+    auto* button = new QPushButton(text, this);
+    button->setObjectName(QStringLiteral("formatToggle"));
+    button->setFixedSize(34, 30);
+    button->setCheckable(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFont(font);
+    connect(button, &QPushButton::clicked, this, [this, property] {
+        emit inlinePropertyRequested(property);
+    });
+    return button;
+}
+
+QIcon InlineContextMenu::chipIcon(bool background, const QColor& color) const
+{
+    QPixmap pixmap(42, 20);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QColor(QStringLiteral("#34443d")));
+    if (!background) {
+        QFont glyphFont = font();
+        glyphFont.setPixelSize(15);
+        glyphFont.setBold(true);
+        painter.setFont(glyphFont);
+        painter.drawText(QRect(1, 0, 17, 16), Qt::AlignCenter, QStringLiteral("A"));
+        const QRectF bar(3, 16, 13, 3);
+        if (color.isValid()) {
+            painter.setPen(QPen(QColor(QStringLiteral("#c7d5cc")), 1));
+            painter.setBrush(color);
+            painter.drawRoundedRect(bar, 1, 1);
+        } else {
+            painter.setPen(QPen(QColor(QStringLiteral("#c7d5cc")), 1));
+            painter.setBrush(QColor(QStringLiteral("#ffffff")));
+            painter.drawRoundedRect(bar, 1, 1);
+            painter.setPen(QPen(QColor(QStringLiteral("#b8564d")), 1.2));
+            painter.drawLine(QPointF(3.5, 18.5), QPointF(15.5, 16.5));
+        }
+    } else {
+        painter.setPen(QPen(QColor(QStringLiteral("#4b5d55")), 1.5, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(QPointF(4, 3.5), QPointF(15, 3.5));
+        const QRectF marker(3, 5, 14, 11);
+        if (color.isValid()) {
+            painter.setPen(QPen(QColor(QStringLiteral("#c7d5cc")), 1));
+            painter.setBrush(color);
+            painter.drawRoundedRect(marker, 2, 2);
+        } else {
+            painter.setPen(QPen(QColor(QStringLiteral("#c7d5cc")), 1));
+            painter.setBrush(QColor(QStringLiteral("#ffffff")));
+            painter.drawRoundedRect(marker, 2, 2);
+            painter.setPen(QPen(QColor(QStringLiteral("#b8564d")), 1.2));
+            painter.drawLine(QPointF(4.5, 15.0), QPointF(15.5, 6.0));
+        }
+    }
+    const QRectF swatch(24, 4, 13, 13);
+    painter.setPen(QPen(QColor(QStringLiteral("#c7d5cc")), 1));
+    if (color.isValid()) {
+        painter.setBrush(color);
+        painter.drawRoundedRect(swatch, 3, 3);
+    } else {
+        painter.setBrush(QColor(QStringLiteral("#ffffff")));
+        painter.drawRoundedRect(swatch, 3, 3);
+        painter.setPen(QPen(QColor(QStringLiteral("#b8564d")), 1.3));
+        painter.drawLine(QPointF(25.5, 15.5), QPointF(35.5, 5.5));
+    }
+    return QIcon(pixmap);
+}
+
+void InlineContextMenu::setFormatState(const InlineFormatState& state)
+{
+    state_ = state;
+    const auto setToggle = [&](QPushButton* button, InlineFormatState::Toggle toggle) {
+        if (!button) return;
+        button->setChecked(toggle == InlineFormatState::Toggle::On);
+        button->setProperty("mixed", toggle == InlineFormatState::Toggle::Mixed);
+        button->setEnabled(state.hasSelection);
+        updateButtonStyle(button);
+    };
+    setToggle(boldButton_, state.bold);
+    setToggle(italicButton_, state.italic);
+    setToggle(underlineButton_, state.underline);
+    setToggle(strikeButton_, state.strike);
+    const auto setVertical = [&](QPushButton* button, bool checked, bool mixed) {
+        button->setChecked(checked);
+        button->setProperty("mixed", mixed);
+        button->setEnabled(state.hasSelection);
+        updateButtonStyle(button);
+    };
+    setVertical(superscriptButton_, state.vertical == InlineFormatState::Vertical::Superscript,
+                state.vertical == InlineFormatState::Vertical::Mixed);
+    setVertical(subscriptButton_, state.vertical == InlineFormatState::Vertical::Subscript,
+                state.vertical == InlineFormatState::Vertical::Mixed);
+
+    clearButton_->setEnabled(state.hasSelection && state.hasOverride);
+    textColorButton_->setEnabled(state.hasSelection);
+    backgroundButton_->setEnabled(state.hasSelection);
+    textColorButton_->setIcon(chipIcon(false, state.color));
+    backgroundButton_->setIcon(chipIcon(true, state.background));
+    cutButton_->setEnabled(state.hasSelection);
+    copyButton_->setEnabled(state.hasSelection);
+    deleteButton_->setEnabled(state.hasSelection);
+    if (paletteColumn_->isVisible()) {
+        palette_->setCurrentColor(paletteTextColor_ ? state.color : state.background);
+    }
+}
+
+void InlineContextMenu::setHistoryState(bool canUndo, bool canRedo)
+{
+    undoButton_->setEnabled(canUndo);
+    redoButton_->setEnabled(canRedo);
+}
+
+void InlineContextMenu::showAt(const QPoint& globalPos)
+{
+    anchor_ = globalPos;
+    layout()->activate();
+    const QSize size = layout()->totalSizeHint();
+    resize(size);
+    QRect target(globalPos, size);
+    const QScreen* screen = QGuiApplication::screenAt(globalPos);
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (screen) {
+        const QRect available = screen->availableGeometry();
+        target.moveLeft(qBound(available.left(), target.left(),
+            qMax(available.left(), available.right() + 1 - target.width())));
+        target.moveTop(qBound(available.top(), target.top(),
+            qMax(available.top(), available.bottom() + 1 - target.height())));
+    }
+    move(target.topLeft());
+    show();
+    raise();
+    activateWindow();
+    setFocus();
+}
+
+void InlineContextMenu::openPalette(bool textColor)
+{
+    if (!state_.hasSelection) {
+        return;
+    }
+    if (paletteColumn_->isVisible() && paletteTextColor_ == textColor) {
+        closePalette();
+        return;
+    }
+    paletteTextColor_ = textColor;
+    palette_->setTarget(textColor ? InlineColorPalette::Target::TextColor : InlineColorPalette::Target::Background);
+    palette_->setCurrentColor(textColor ? state_.color : state_.background);
+    paletteColumn_->show();
+    textColorButton_->setProperty("open", textColor);
+    backgroundButton_->setProperty("open", !textColor);
+    updateButtonStyle(textColorButton_);
+    updateButtonStyle(backgroundButton_);
+    adjustPopupGeometry(true);
+}
+
+void InlineContextMenu::closePalette()
+{
+    if (!paletteColumn_->isVisible()) {
+        return;
+    }
+    paletteColumn_->hide();
+    textColorButton_->setProperty("open", false);
+    backgroundButton_->setProperty("open", false);
+    updateButtonStyle(textColorButton_);
+    updateButtonStyle(backgroundButton_);
+    adjustPopupGeometry(true);
+}
+
+void InlineContextMenu::adjustPopupGeometry(bool keepRight)
+{
+    const QRect old = geometry();
+    layout()->activate();
+    const QSize size = layout()->totalSizeHint();
+    QRect target(QPoint(0, 0), size);
+    if (keepRight) {
+        target.moveTopRight(QPoint(old.right() + 1, old.top()));
+    } else {
+        target.moveTopLeft(anchor_);
+    }
+    const QScreen* screen = QGuiApplication::screenAt(target.topRight());
+    if (!screen) screen = QGuiApplication::screenAt(anchor_);
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (screen) {
+        const QRect available = screen->availableGeometry();
+        target.moveLeft(qBound(available.left(), target.left(),
+            qMax(available.left(), available.right() + 1 - target.width())));
+        target.moveTop(qBound(available.top(), target.top(),
+            qMax(available.top(), available.bottom() + 1 - target.height())));
+    }
+    setGeometry(target);
+}
+
+void InlineContextMenu::updateButtonStyle(QWidget* widget)
+{
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+    widget->update();
+}
+
+void InlineContextMenu::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+bool InlineContextMenu::event(QEvent* event)
+{
+    if (event->type() == QEvent::WindowDeactivate) {
+        close();
+    }
+    return QWidget::event(event);
+}

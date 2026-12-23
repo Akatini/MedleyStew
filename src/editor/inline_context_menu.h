@@ -1,0 +1,78 @@
+#pragma once
+
+#include "document/inline_format.h"
+
+#include <QColor>
+#include <QFont>
+#include <QIcon>
+#include <QPoint>
+#include <QWidget>
+
+class InlineColorPalette;
+class QPushButton;
+class QLabel;
+
+class InlineContextMenu final : public QWidget
+{
+    Q_OBJECT
+
+public:
+    enum class EditAction {
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        Delete,
+        SelectAll,
+    };
+
+    InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
+                      QWidget* parent = nullptr);
+
+    void setFormatState(const InlineFormatState& state);
+    void setHistoryState(bool canUndo, bool canRedo);
+    void showAt(const QPoint& globalPos);
+
+signals:
+    void inlinePropertyRequested(InlineProperty property);
+    void textColorRequested(const QColor& color);
+    void backgroundColorRequested(const QColor& color);
+    void clearFormattingRequested();
+    void editActionRequested(EditAction action);
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+    bool event(QEvent* event) override;
+
+private:
+    void buildUi(bool canUndo, bool canRedo, bool canSelectAll);
+    QPushButton* addToggleButton(const QString& text, InlineProperty property, const QFont& font);
+    void openPalette(bool textColor);
+    void closePalette();
+    void adjustPopupGeometry(bool keepRight);
+    QIcon chipIcon(bool background, const QColor& color) const;
+    void updateButtonStyle(QWidget* widget);
+
+    InlineFormatState state_;
+    InlineColorPalette* palette_ = nullptr;
+    QWidget* paletteColumn_ = nullptr;
+    QPushButton* textColorButton_ = nullptr;
+    QPushButton* backgroundButton_ = nullptr;
+    QPushButton* clearButton_ = nullptr;
+    QPushButton* boldButton_ = nullptr;
+    QPushButton* italicButton_ = nullptr;
+    QPushButton* underlineButton_ = nullptr;
+    QPushButton* strikeButton_ = nullptr;
+    QPushButton* superscriptButton_ = nullptr;
+    QPushButton* subscriptButton_ = nullptr;
+    QPushButton* undoButton_ = nullptr;
+    QPushButton* redoButton_ = nullptr;
+    QPushButton* cutButton_ = nullptr;
+    QPushButton* copyButton_ = nullptr;
+    QPushButton* pasteButton_ = nullptr;
+    QPushButton* deleteButton_ = nullptr;
+    QPushButton* selectAllButton_ = nullptr;
+    bool paletteTextColor_ = true;
+    QPoint anchor_;
+};

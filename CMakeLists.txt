@@ -42,6 +42,10 @@ qt_add_executable(MedleyStew WIN32
     src/editor/image_clipboard.h
     src/editor/image_selection.cpp
     src/editor/image_selection.h
+    src/editor/inline_color_palette.cpp
+    src/editor/inline_color_palette.h
+    src/editor/inline_context_menu.cpp
+    src/editor/inline_context_menu.h
     src/editor/picture_style_dialog.cpp
     src/editor/picture_style_dialog.h
     src/editor/notes_window.cpp
