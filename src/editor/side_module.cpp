@@ -38,7 +38,8 @@ QIcon modulePlacementIcon(bool docked)
 
 }
 
-SideModule::SideModule(const QString& title, QWidget* parent) : QFrame(parent)
+SideModule::SideModule(const QString& moduleId, const QString& title, QWidget* parent)
+    : QFrame(parent), moduleId_(moduleId)
 {
     setFrameShape(QFrame::StyledPanel);
     auto* layout = new QVBoxLayout(this);
@@ -70,6 +71,11 @@ SideModule::SideModule(const QString& title, QWidget* parent) : QFrame(parent)
     content_->setContentsMargins(0, 0, 0, 0);
     content_->setSpacing(8);
     layout->addLayout(content_, 1);
+}
+
+QString SideModule::moduleId() const
+{
+    return moduleId_;
 }
 
 void SideModule::setDockedSide(int side)

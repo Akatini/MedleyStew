@@ -562,7 +562,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     paragraphHoverPalette_->hide();
     rightModules_ = new SideModuleDock(SideModuleDock::Side::Right, workspace);
     columns->addWidget(rightModules_);
-    paragraphHoverModuleSide_ = UserSettings::instance().moduleDockSide(QStringLiteral("paragraphHover"));
+    sideModules_.append(paragraphHoverPalette_);
+    paragraphHoverModuleSide_ = UserSettings::instance().moduleDockSide(paragraphHoverPalette_->moduleId());
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
     reviewTools->hide();
@@ -675,7 +676,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
         paragraphHoverPaletteOpen_ = false;
         paragraphHoverModuleSide_ = 0;
-        UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), 0);
+        UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), 0);
         updateParagraphHoverPalette();
     });
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
@@ -1444,6 +1445,7 @@ void NotesWindow::finishLoad(const QString& path, const QString& name, const QSt
     loadedSource_ = rawSource ? *rawSource : QString{};
     loadedEditorText_ = rawSource ? sourceEditor_->document()->toRawText().replace(QChar::ParagraphSeparator, u'\n') : QString{};
     setEditorMode(rawSource != nullptr);
+    restoreDockedModules();
     updateTitle();
     updateCount();
     updateStyleGallery();
@@ -1835,6 +1837,32 @@ void NotesWindow::updateCompactStyles()
     }
 }
 
+void NotesWindow::restoreDockedModules()
+{
+    for (auto* module : sideModules_) {
+        const int side = UserSettings::instance().moduleDockSide(module->moduleId());
+        if (module == paragraphHoverPalette_) {
+            paragraphHoverModuleSide_ = side;
+        }
+        placeDockedModule(module, side);
+    }
+    updateParagraphHoverPalette();
+}
+
+void NotesWindow::placeDockedModule(SideModule* module, int side)
+{
+    if (!module) return;
+    auto* target = side == 1 ? leftModules_ : (side == 2 ? rightModules_ : nullptr);
+    if (target && target->contains(module)) {
+        module->setDockedSide(side);
+        return;
+    }
+    if (leftModules_->contains(module)) leftModules_->removeModule(module);
+    if (rightModules_->contains(module)) rightModules_->removeModule(module);
+    module->setDockedSide(side);
+    if (target) target->addModule(module);
+}
+
 void NotesWindow::refreshParagraphHoverPalette()
 {
     const auto overrides = NoteStyles::paragraphHoverColorOverrides(*editor_->document());
@@ -1874,11 +1902,11 @@ void NotesWindow::updateParagraphHoverPalette()
         return;
     }
 
-    paragraphHoverPalette_->hide();
     const bool hasSide = paragraphHoverModuleSide_ != 0;
     if (!hasSide) {
         if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
         if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removeModule(paragraphHoverPalette_);
+        paragraphHoverPalette_->hide();
         paragraphHoverPaletteDocked_ = false;
         if (paragraphHoverPalette_->parentWidget() != centralWidget()) paragraphHoverPalette_->setParent(centralWidget());
         return;
@@ -1887,7 +1915,11 @@ void NotesWindow::updateParagraphHoverPalette()
     auto* target = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
     auto* other = target == leftModules_ ? rightModules_ : leftModules_;
     if (other->contains(paragraphHoverPalette_)) other->removeModule(paragraphHoverPalette_);
-    if (!target->contains(paragraphHoverPalette_)) target->addModule(paragraphHoverPalette_);
+    if (!target->contains(paragraphHoverPalette_)) {
+        paragraphHoverPalette_->hide();
+        target->addModule(paragraphHoverPalette_);
+    }
+    paragraphHoverPalette_->setVisible(paragraphHoverPaletteDockAvailable_);
     paragraphHoverPaletteDocked_ = true;
 }
 
@@ -1896,7 +1928,7 @@ void NotesWindow::toggleParagraphHoverPalette()
     if (!paragraphHoverPaletteAvailable_) return;
     if (paragraphHoverModuleSide_ != 0) {
         paragraphHoverModuleSide_ = 0;
-        UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), 0);
+        UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), 0);
         paragraphHoverPaletteOpen_ = true;
     } else {
         paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
@@ -1918,7 +1950,7 @@ void NotesWindow::placeParagraphHoverModule(int side)
     if (!paragraphHoverPaletteDockAvailable_ || side < 1 || side > 2) return;
     paragraphHoverPaletteOpen_ = false;
     paragraphHoverModuleSide_ = side;
-    UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), side);
+    UserSettings::instance().setModuleDockSide(paragraphHoverPalette_->moduleId(), side);
     updateParagraphHoverPalette();
 }
 

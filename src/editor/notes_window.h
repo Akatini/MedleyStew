@@ -22,6 +22,7 @@ class ParagraphHoverPalette;
 class PaperView;
 class QPushButton;
 class ReviewPane;
+class SideModule;
 class SideModuleDock;
 class QToolButton;
 class StyleCardList;
@@ -77,6 +78,8 @@ private:
     void updateCompactStyles();
     void positionExpandedStyles();
     void setStyleListExpanded(bool expanded);
+    void restoreDockedModules();
+    void placeDockedModule(SideModule* module, int side);
     void refreshParagraphHoverPalette();
     void updateParagraphHoverPalette();
     void toggleParagraphHoverPalette();
@@ -98,6 +101,7 @@ private:
     QWidget* reviewWorkspace_ = nullptr;
     SideModuleDock* leftModules_ = nullptr;
     SideModuleDock* rightModules_ = nullptr;
+    QList<SideModule*> sideModules_;
     StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
     QList<QPushButton*> compactStyleCards_;

@@ -58,7 +58,6 @@ void SideModuleDock::removeModule(QWidget* module)
 
 void SideModuleDock::setAvailable(bool available)
 {
-    if (available_ == available) return;
     available_ = available;
     setVisible(available_ && !items_.isEmpty());
     for (auto* module : items_) module->setVisible(available_);
