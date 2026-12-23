@@ -454,7 +454,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     paragraphHoverControl_->setObjectName("paragraphHoverControl");
     auto* hoverControlLayout = new QHBoxLayout(paragraphHoverControl_);
     hoverControlLayout->setContentsMargins(7, 3, 4, 3);
-    hoverControlLayout->setSpacing(5);
+    hoverControlLayout->setSpacing(8);
     paragraphHoverEnabled_ = new QCheckBox(tr("段落悬停提示"), paragraphHoverControl_);
     paragraphHoverEnabled_->setObjectName("paragraphHoverEnabled");
     paragraphHoverEnabled_->setChecked(UserSettings::instance().paragraphHoverEnabled());
@@ -462,7 +462,8 @@ NotesWindow::NotesWindow(QWidget* parent)
     paragraphHoverOptions_ = new QToolButton(paragraphHoverControl_);
     paragraphHoverOptions_->setObjectName("paragraphHoverOptions");
     paragraphHoverOptions_->setArrowType(Qt::DownArrow);
-    paragraphHoverOptions_->setFixedSize(24, 28);
+    paragraphHoverOptions_->setFixedSize(30, 32);
+    paragraphHoverOptions_->setAccessibleName(tr("查看或设置段落颜色"));
     paragraphHoverOptions_->setToolTip(tr("查看或设置段落颜色"));
     hoverControlLayout->addWidget(paragraphHoverEnabled_);
     hoverControlLayout->addWidget(paragraphHoverOptions_);
@@ -672,7 +673,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     });
     connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
     connect(paragraphHoverPalette_, &SideModule::placementToggleRequested, this, &NotesWindow::toggleParagraphHoverPlacement);
-    connect(paragraphHoverPalette_, &SideModule::placementSideRequested, this, &NotesWindow::placeParagraphHoverModule);
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
         paragraphHoverPaletteOpen_ = false;
         paragraphHoverModuleSide_ = 0;

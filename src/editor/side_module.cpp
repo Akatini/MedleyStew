@@ -3,7 +3,6 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
-#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -47,38 +46,24 @@ SideModule::SideModule(const QString& title, QWidget* parent) : QFrame(parent)
     layout->setSpacing(8);
 
     auto* header = new QHBoxLayout;
-    header->setSpacing(6);
+    header->setSpacing(10);
     auto* heading = new QLabel(title, this);
     heading->setObjectName("sideModuleTitle");
     placement_ = new QToolButton(this);
     placement_->setObjectName("sideModulePlacement");
-    placement_->setFixedSize(28, 28);
-    placementMenu_ = new QToolButton(this);
-    placementMenu_->setObjectName("sideModulePlacementMenu");
-    placementMenu_->setFixedSize(18, 28);
-    placementMenu_->setArrowType(Qt::DownArrow);
-    auto* placementMenu = new QMenu(placementMenu_);
-    auto* left = placementMenu->addAction(tr("放到左侧模块区"));
-    auto* right = placementMenu->addAction(tr("放到右侧模块区"));
-    left->setCheckable(true);
-    right->setCheckable(true);
-    placementMenu_->setMenu(placementMenu);
-    placementMenu_->setPopupMode(QToolButton::InstantPopup);
+    placement_->setFixedSize(32, 32);
     auto* close = new QToolButton(this);
     close->setObjectName("sideModuleClose");
     close->setText(QStringLiteral("×"));
-    close->setFixedSize(28, 28);
+    close->setFixedSize(32, 32);
     close->setToolTip(tr("关闭模块"));
     close->setAccessibleName(tr("关闭模块"));
     header->addWidget(heading);
     header->addStretch();
     header->addWidget(placement_);
-    header->addWidget(placementMenu_);
     header->addWidget(close);
     layout->addLayout(header);
     connect(placement_, &QToolButton::clicked, this, &SideModule::placementToggleRequested);
-    connect(left, &QAction::triggered, this, [this] { emit placementSideRequested(1); });
-    connect(right, &QAction::triggered, this, [this] { emit placementSideRequested(2); });
     connect(close, &QToolButton::clicked, this, &SideModule::closeRequested);
 
     content_ = new QVBoxLayout;
@@ -92,21 +77,17 @@ void SideModule::setDockedSide(int side)
     dockedSide_ = side >= 1 && side <= 2 ? side : 0;
     placement_->setIcon(modulePlacementIcon(dockedSide_ != 0));
     placement_->setToolTip(dockedSide_ == 0
-        ? placementAvailable_ ? tr("放到右侧模块区，或点箭头选择侧栏") : tr("仅编辑单页模式下可放入侧栏")
+        ? placementAvailable_ ? tr("放到右侧模块区") : tr("仅编辑单页模式下可放入侧栏")
         : tr("移回下拉面板"));
     placement_->setAccessibleName(dockedSide_ == 0 ? tr("放入侧边模块区") : tr("移回浮层"));
-    placementMenu_->setArrowType(dockedSide_ == 0 ? Qt::DownArrow : Qt::LeftArrow);
-    const auto actions = placementMenu_->menu()->actions();
-    for (auto* action : actions) action->setEnabled(dockedSide_ != 0 || placementAvailable_);
-    actions.at(0)->setChecked(dockedSide_ == 1);
-    actions.at(1)->setChecked(dockedSide_ == 2);
 }
 
 void SideModule::setPlacementAvailable(bool available)
 {
     placementAvailable_ = available;
+    const bool visible = dockedSide_ != 0 || available;
+    placement_->setVisible(visible);
     placement_->setEnabled(dockedSide_ != 0 || available);
-    placementMenu_->setEnabled(available);
     setDockedSide(dockedSide_);
 }
 

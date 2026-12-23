@@ -18,7 +18,6 @@ public:
 signals:
     void closeRequested();
     void placementToggleRequested();
-    void placementSideRequested(int side);
 
 protected:
     QVBoxLayout* contentLayout() const;
@@ -26,7 +25,6 @@ protected:
 private:
     QVBoxLayout* content_ = nullptr;
     QToolButton* placement_ = nullptr;
-    QToolButton* placementMenu_ = nullptr;
     int dockedSide_ = 0;
     bool placementAvailable_ = false;
 };
