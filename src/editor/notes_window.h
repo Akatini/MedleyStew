@@ -13,7 +13,6 @@ class QCheckBox;
 class QAction;
 class QCloseEvent;
 class QFrame;
-class QHBoxLayout;
 class QLabel;
 class QMimeData;
 class LatexSourceEditor;
@@ -23,6 +22,7 @@ class ParagraphHoverPalette;
 class PaperView;
 class QPushButton;
 class ReviewPane;
+class SideModuleDock;
 class QToolButton;
 class StyleCardList;
 class WordNote;
@@ -79,7 +79,9 @@ private:
     void setStyleListExpanded(bool expanded);
     void refreshParagraphHoverPalette();
     void updateParagraphHoverPalette();
-    void toggleParagraphHoverPalette();
+    void showParagraphHoverMenu();
+    void openParagraphHoverSettings();
+    void placeParagraphHoverModule(int side);
     void positionParagraphHoverPalette();
     void updatePagePosition();
 
@@ -94,7 +96,8 @@ private:
     QFrame* paragraphHoverControl_ = nullptr;
     ParagraphHoverPalette* paragraphHoverPalette_ = nullptr;
     QWidget* reviewWorkspace_ = nullptr;
-    QHBoxLayout* reviewColumns_ = nullptr;
+    SideModuleDock* leftModules_ = nullptr;
+    SideModuleDock* rightModules_ = nullptr;
     StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
     QList<QPushButton*> compactStyleCards_;
@@ -109,6 +112,7 @@ private:
     bool paragraphHoverPaletteAvailable_ = false;
     bool paragraphHoverPaletteDockAvailable_ = false;
     bool paragraphHoverPaletteDocked_ = false;
+    int paragraphHoverModuleSide_ = 0;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;
     QPushButton* pictureStylesButton_ = nullptr;

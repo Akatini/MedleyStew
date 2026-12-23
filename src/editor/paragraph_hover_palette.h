@@ -1,7 +1,8 @@
 #pragma once
 
 #include <QColor>
-#include <QFrame>
+#include "side_module.h"
+
 #include <QList>
 
 class QGridLayout;
@@ -9,7 +10,7 @@ class QLabel;
 class QPushButton;
 class QToolButton;
 
-class ParagraphHoverPalette final : public QFrame
+class ParagraphHoverPalette final : public SideModule
 {
     Q_OBJECT
 
@@ -28,7 +29,6 @@ public:
     void setCurrentStyle(int styleId);
 
 signals:
-    void closeRequested();
     void colorChanged(int styleId, const QColor& color);
     void colorResetRequested(int styleId);
 

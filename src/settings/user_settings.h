@@ -15,6 +15,8 @@ public:
     void setScrollAcceleration(double multiplier);
     bool paragraphHoverEnabled() const;
     void setParagraphHoverEnabled(bool enabled);
+    int moduleDockSide(const QString& moduleId) const;
+    void setModuleDockSide(const QString& moduleId, int side);
 
 private:
     UserSettings();

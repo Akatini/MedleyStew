@@ -4,6 +4,7 @@ namespace {
 
 const auto ScrollAccelerationKey = QStringLiteral("userInteraction/scrollAcceleration");
 const auto ParagraphHoverEnabledKey = QStringLiteral("review/paragraphHoverEnabled");
+const auto ModuleDockPlacementPrefix = QStringLiteral("moduleDock/placement/");
 
 bool validAcceleration(double multiplier)
 {
@@ -54,5 +55,20 @@ void UserSettings::setParagraphHoverEnabled(bool enabled)
     if (enabled == paragraphHoverEnabled_) return;
     paragraphHoverEnabled_ = enabled;
     storage_.setValue(ParagraphHoverEnabledKey, enabled);
+    storage_.sync();
+}
+
+int UserSettings::moduleDockSide(const QString& moduleId) const
+{
+    if (moduleId.isEmpty()) return 0;
+    bool valid = false;
+    const int side = storage_.value(ModuleDockPlacementPrefix + moduleId, 0).toInt(&valid);
+    return valid && side >= 0 && side <= 2 ? side : 0;
+}
+
+void UserSettings::setModuleDockSide(const QString& moduleId, int side)
+{
+    if (moduleId.isEmpty() || side < 0 || side > 2 || moduleDockSide(moduleId) == side) return;
+    storage_.setValue(ModuleDockPlacementPrefix + moduleId, side);
     storage_.sync();
 }

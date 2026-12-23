@@ -18,6 +18,7 @@
 #include "review/review_pane.h"
 #include "settings/settings_dialog.h"
 #include "settings/user_settings.h"
+#include "side_module_dock.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
@@ -494,9 +495,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     workspace->setObjectName("reviewWorkspace");
     reviewWorkspace_ = workspace;
     auto* columns = new QHBoxLayout(workspace);
-    reviewColumns_ = columns;
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(5);
+    leftModules_ = new SideModuleDock(SideModuleDock::Side::Left, workspace);
+    columns->addWidget(leftModules_);
     auto* editorStack = new QStackedWidget(workspace);
     editorStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     editorStack->addWidget(paperView_);
@@ -556,8 +558,10 @@ NotesWindow::NotesWindow(QWidget* parent)
     addAction(zoomOut);
     columns->addWidget(reviewPane_, 1);
     paragraphHoverPalette_ = new ParagraphHoverPalette(workspace);
-    columns->addWidget(paragraphHoverPalette_);
     paragraphHoverPalette_->hide();
+    rightModules_ = new SideModuleDock(SideModuleDock::Side::Right, workspace);
+    columns->addWidget(rightModules_);
+    paragraphHoverModuleSide_ = UserSettings::instance().moduleDockSide(QStringLiteral("paragraphHover"));
     layout->addWidget(workspace, 1);
     reviewPane_->hide();
     reviewTools->hide();
@@ -599,8 +603,13 @@ NotesWindow::NotesWindow(QWidget* parent)
         reviewPane_->setComparing(comparing);
         reviewPane_->setActive(!editorOnly->isChecked());
         paragraphHoverPaletteAvailable_ = showEditor && !sourceMode_ && reviewTab->isChecked();
-        paragraphHoverPaletteDockAvailable_ = paragraphHoverPaletteAvailable_
+        paragraphHoverPaletteDockAvailable_ = showEditor && !sourceMode_
             && editorOnly->isChecked() && !scrolledPages->isChecked();
+        if (paragraphHoverPaletteDockAvailable_ && paragraphHoverModuleSide_ != 0) {
+            paragraphHoverPaletteOpen_ = false;
+        }
+        leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
+        rightModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
         updateParagraphHoverPalette();
         updateCommands();
     };
@@ -661,9 +670,11 @@ NotesWindow::NotesWindow(QWidget* parent)
         UserSettings::instance().setParagraphHoverEnabled(enabled);
         editor_->setParagraphHoverEnabled(enabled);
     });
-    connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::toggleParagraphHoverPalette);
+    connect(paragraphHoverOptions_, &QToolButton::clicked, this, &NotesWindow::showParagraphHoverMenu);
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::closeRequested, this, [this] {
         paragraphHoverPaletteOpen_ = false;
+        paragraphHoverModuleSide_ = 0;
+        UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), 0);
         updateParagraphHoverPalette();
     });
     connect(paragraphHoverPalette_, &ParagraphHoverPalette::colorChanged, this, [this](int id, const QColor& color) {
@@ -772,10 +783,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         QToolButton#paragraphHoverOptions { background: transparent; border: 0; border-left: 1px solid #d8e2db; }
         QToolButton#paragraphHoverOptions:hover { background: #eaf1ec; }
         QFrame#paragraphHoverPalette { background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px; }
-        QLabel#paragraphHoverPaletteTitle { font-size: 16px; font-weight: 600; }
+        QLabel#sideModuleTitle { font-size: 16px; font-weight: 600; }
         QLabel#paragraphHoverPaletteSection { color: #34443d; font-weight: 600; }
-        QToolButton#reviewAssistantClose { background: transparent; border: 0; border-radius: 4px; color: #697970; font-size: 22px; }
-        QToolButton#reviewAssistantClose:hover { background: #eaf1ec; color: #253431; }
+        QToolButton#sideModuleClose { background: transparent; border: 0; border-radius: 4px; color: #697970; font-size: 22px; }
+        QToolButton#sideModuleClose:hover { background: #eaf1ec; color: #253431; }
         QLabel#paragraphHoverPaletteHint, QLabel#paragraphHoverPaletteFooter { color: #6e7d74; font-size: 12px; }
         QToolButton#paragraphHoverDockHelp { color: #587366; background: transparent; border: 1px solid #91a69a; border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
         QWidget#footer QLabel#paragraphHoverStatusStyle { color: #315f4e; font-size: 12px; }
@@ -804,6 +815,10 @@ NotesWindow::NotesWindow(QWidget* parent)
         QPdfView#reviewPdf { background: #eaf0ec; }
         QLabel#reviewPdfStatus { color: #506962; font-size: 12px; }
         QWidget#reviewWorkspace { background: #e3e9e4; }
+        QFrame#leftModuleDock, QFrame#rightModuleDock { background: #f3f7f4; }
+        QScrollArea#leftModuleScroll, QScrollArea#rightModuleScroll,
+        QScrollArea#leftModuleScroll > QWidget > QWidget,
+        QScrollArea#rightModuleScroll > QWidget > QWidget { background: transparent; }
         QPlainTextEdit#latexEditor {
             selection-background-color: #d8eae0; selection-color: #17352b;
         }
@@ -1836,36 +1851,83 @@ void NotesWindow::refreshParagraphHoverPalette()
 void NotesWindow::updateParagraphHoverPalette()
 {
     if (!paragraphHoverPaletteAvailable_) paragraphHoverPaletteOpen_ = false;
-    const bool docked = paragraphHoverPaletteOpen_ && paragraphHoverPaletteDockAvailable_;
-    if (docked) {
-        if (paragraphHoverPalette_->parentWidget() != reviewWorkspace_) {
+    if (paragraphHoverPaletteOpen_) {
+        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
+        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removeModule(paragraphHoverPalette_);
+        paragraphHoverPaletteDocked_ = false;
+        if (paragraphHoverPalette_->parentWidget() != centralWidget()) {
             paragraphHoverPalette_->hide();
-            paragraphHoverPalette_->setParent(reviewWorkspace_);
-            reviewColumns_->addWidget(paragraphHoverPalette_);
+            paragraphHoverPalette_->setParent(centralWidget());
         }
-        paragraphHoverPaletteDocked_ = true;
-        paragraphHoverPalette_->show();
-        return;
-    }
-
-    if (paragraphHoverPalette_->parentWidget() == reviewWorkspace_) {
-        reviewColumns_->removeWidget(paragraphHoverPalette_);
-        paragraphHoverPalette_->hide();
-        paragraphHoverPalette_->setParent(centralWidget());
-    }
-    paragraphHoverPaletteDocked_ = false;
-    if (paragraphHoverPaletteOpen_ && paragraphHoverPaletteAvailable_) {
         positionParagraphHoverPalette();
         paragraphHoverPalette_->show();
         paragraphHoverPalette_->raise();
-    } else {
-        paragraphHoverPalette_->hide();
+        return;
+    }
+
+    paragraphHoverPalette_->hide();
+    const bool hasSide = paragraphHoverModuleSide_ != 0;
+    if (!hasSide) {
+        if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removeModule(paragraphHoverPalette_);
+        if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removeModule(paragraphHoverPalette_);
+        paragraphHoverPaletteDocked_ = false;
+        if (paragraphHoverPalette_->parentWidget() != centralWidget()) paragraphHoverPalette_->setParent(centralWidget());
+        return;
+    }
+
+    auto* target = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
+    auto* other = target == leftModules_ ? rightModules_ : leftModules_;
+    if (other->contains(paragraphHoverPalette_)) other->removeModule(paragraphHoverPalette_);
+    if (!target->contains(paragraphHoverPalette_)) target->addModule(paragraphHoverPalette_);
+    paragraphHoverPaletteDocked_ = true;
+}
+
+void NotesWindow::showParagraphHoverMenu()
+{
+    if (!paragraphHoverPaletteAvailable_) return;
+    QMenu menu(this);
+    auto* open = menu.addAction(tr("打开颜色设置…"));
+    menu.addSeparator();
+    auto* sideGroup = new QActionGroup(&menu);
+    sideGroup->setExclusive(true);
+    auto* placeLeft = menu.addAction(tr("放到左侧模块区"));
+    auto* placeRight = menu.addAction(tr("放到右侧模块区"));
+    placeLeft->setCheckable(true);
+    placeRight->setCheckable(true);
+    sideGroup->addAction(placeLeft);
+    sideGroup->addAction(placeRight);
+    placeLeft->setChecked(paragraphHoverModuleSide_ == 1);
+    placeRight->setChecked(paragraphHoverModuleSide_ == 2);
+    placeLeft->setEnabled(paragraphHoverPaletteDockAvailable_);
+    placeRight->setEnabled(paragraphHoverPaletteDockAvailable_);
+    const auto* selected = menu.exec(paragraphHoverOptions_->mapToGlobal(QPoint(0, paragraphHoverOptions_->height())));
+    if (selected == open) {
+        openParagraphHoverSettings();
+    } else if (selected == placeLeft) {
+        placeParagraphHoverModule(1);
+    } else if (selected == placeRight) {
+        placeParagraphHoverModule(2);
     }
 }
 
-void NotesWindow::toggleParagraphHoverPalette()
+void NotesWindow::openParagraphHoverSettings()
 {
-    paragraphHoverPaletteOpen_ = !paragraphHoverPaletteOpen_;
+    if (paragraphHoverModuleSide_ != 0 && paragraphHoverPaletteDockAvailable_) {
+        updateParagraphHoverPalette();
+        auto* dock = paragraphHoverModuleSide_ == 1 ? leftModules_ : rightModules_;
+        dock->showModule(paragraphHoverPalette_);
+        return;
+    }
+    paragraphHoverPaletteOpen_ = true;
+    updateParagraphHoverPalette();
+}
+
+void NotesWindow::placeParagraphHoverModule(int side)
+{
+    if (!paragraphHoverPaletteDockAvailable_ || side < 1 || side > 2) return;
+    paragraphHoverPaletteOpen_ = false;
+    paragraphHoverModuleSide_ = side;
+    UserSettings::instance().setModuleDockSide(QStringLiteral("paragraphHover"), side);
     updateParagraphHoverPalette();
 }
 

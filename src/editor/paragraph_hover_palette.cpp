@@ -2,7 +2,6 @@
 
 #include <QColorDialog>
 #include <QGridLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
@@ -11,30 +10,11 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
-ParagraphHoverPalette::ParagraphHoverPalette(QWidget* parent) : QFrame(parent)
+ParagraphHoverPalette::ParagraphHoverPalette(QWidget* parent) : SideModule(tr("审阅辅助"), parent)
 {
     setObjectName("paragraphHoverPalette");
-    setFrameShape(QFrame::StyledPanel);
     setFixedWidth(270);
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 10, 12, 10);
-    layout->setSpacing(8);
-
-    auto* heading = new QHBoxLayout;
-    heading->setSpacing(6);
-    auto* title = new QLabel(tr("审阅辅助"), this);
-    title->setObjectName("paragraphHoverPaletteTitle");
-    auto* close = new QToolButton(this);
-    close->setObjectName("reviewAssistantClose");
-    close->setText(QStringLiteral("×"));
-    close->setFixedSize(28, 28);
-    close->setToolTip(tr("关闭审阅辅助"));
-    close->setAccessibleName(tr("关闭审阅辅助"));
-    heading->addWidget(title);
-    heading->addStretch();
-    heading->addWidget(close);
-    layout->addLayout(heading);
-    connect(close, &QToolButton::clicked, this, &ParagraphHoverPalette::closeRequested);
+    auto* layout = contentLayout();
 
     auto* section = new QLabel(tr("段落悬停颜色"), this);
     section->setObjectName("paragraphHoverPaletteSection");
