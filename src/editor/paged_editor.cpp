@@ -846,11 +846,8 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
             const auto styles = NoteStyles::documentStyles(*document());
             const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
                 : NoteStyles::styleSettings(*document(), currentStyleId);
-            const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles, NoteStyles::defaultStyleId(*document()));
-            if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle
-                || block.text().isEmpty()) {
-                nextStyleId = following;
-            }
+            nextStyleId = NoteStyles::followingStyleId(currentStyleId, settings, styles,
+                NoteStyles::defaultStyleId(*document()));
         }
     }
     if (enter && !cursor.hasSelection() && block.text().isEmpty() && nextStyleId >= 0) {
