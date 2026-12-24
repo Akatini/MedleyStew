@@ -491,8 +491,11 @@ void InlineContextMenu::openPalette(bool textColor, bool pin)
         tableButton_->setProperty("open", false);
         updateButtonStyle(tableButton_);
     }
+    const bool paletteWasVisible = paletteColumn_->isVisible();
     paletteTextColor_ = textColor;
-    sidePreference_ = textColor ? SidePreference::Left : SidePreference::Right;
+    if (!paletteWasVisible) {
+        sidePreference_ = textColor ? SidePreference::Left : SidePreference::Right;
+    }
     palette_->setTarget(textColor ? InlineColorPalette::Target::TextColor : InlineColorPalette::Target::Background);
     palette_->setCurrentColor(textColor ? state_.color : state_.background);
     activeSide_ = paletteColumn_;
@@ -654,7 +657,7 @@ void InlineContextMenu::updatePopupLayout(const QPoint& menuTopLeft)
     }
     menuPanel_->raise();
     setUpdatesEnabled(true);
-    update();
+    repaint();
 }
 
 void InlineContextMenu::updateButtonStyle(QWidget* widget)
