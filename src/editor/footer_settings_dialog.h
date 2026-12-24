@@ -24,8 +24,12 @@ public:
         const PageHeaderFooter::FooterScript& script,
         const PageHeaderFooter::PageNumbering& numbering,
         int sectionIndex, int sectionCount, QWidget* parent = nullptr);
+    ~FooterSettingsDialog() override;
 
     PageHeaderFooter::FooterScript script() const;
+
+protected:
+    void changeEvent(QEvent* event) override;
 
 private:
     void validate();

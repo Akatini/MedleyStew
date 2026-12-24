@@ -245,7 +245,7 @@ PageScriptGuideDialog::PageScriptGuideDialog(QWidget* parent) : QDialog(parent)
     setModal(false);
     setWindowModality(Qt::NonModal);
     resize(980, 720);
-    setMinimumSize(860, 600);
+    setMinimumSize(640, 480);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 14, 14, 12);

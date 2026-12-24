@@ -445,7 +445,8 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
 {
     setObjectName(QStringLiteral("footerSettingsDialog"));
     setWindowTitle(tr("%1设置").arg(partName_));
-    setModal(true);
+    setModal(false);
+    setWindowModality(Qt::WindowModal);
     setMinimumWidth(780);
     resize(780, 560);
 
@@ -542,6 +543,20 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
 
     rebuildPresetCombo();
     validate();
+}
+
+FooterSettingsDialog::~FooterSettingsDialog()
+{
+    delete guide_;
+    guide_ = nullptr;
+}
+
+void FooterSettingsDialog::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        raise();
+    }
+    QDialog::changeEvent(event);
 }
 
 PageHeaderFooter::FooterScript FooterSettingsDialog::script() const
@@ -689,27 +704,44 @@ void FooterSettingsDialog::deletePreset()
 void FooterSettingsDialog::openGuide()
 {
     if (!guide_) {
-        guide_ = new PageScriptGuideDialog(this);
+        guide_ = new PageScriptGuideDialog(nullptr);
         connect(this, &QDialog::finished, guide_, &QWidget::close);
     }
     if (!guide_->isVisible()) {
         const QRect parentRect = frameGeometry();
+        int x = parentRect.right() + 15;
+        int y = parentRect.top();
+        int guideWidth = 980;
+        int guideHeight = 720;
         if (auto* currentScreen = screen()) {
             const QRect available = currentScreen->availableGeometry();
-            int x = parentRect.right() + 14;
-            if (x + guide_->width() > available.right()
-                && parentRect.left() - guide_->width() - 14 >= available.left()) {
-                x = parentRect.left() - guide_->width() - 14;
-            } else if (x + guide_->width() > available.right()) {
-                x = qMax(available.left(), available.right() - guide_->width());
+            const int gap = 14;
+            guideWidth = qMin(980, qMax(640, available.width() - 16));
+            guideHeight = qMin(720, qMax(480, available.height() - 16));
+            const int rightSpace = available.right() - parentRect.right() - gap;
+            const int leftSpace = parentRect.left() - available.left() - gap;
+            const int sideSpace = qMax(rightSpace, leftSpace);
+            if (sideSpace >= 640) {
+                guideWidth = qMin(guideWidth, sideSpace);
             }
-            x = qMax(available.left(), x);
-            const int y = qBound(available.top(), parentRect.top(),
-                qMax(available.top(), available.bottom() - guide_->height() + 1));
-            guide_->move(x, y);
+            if (rightSpace >= guideWidth) {
+                x = parentRect.right() + 1 + gap;
+            } else if (leftSpace >= guideWidth) {
+                x = parentRect.left() - gap - guideWidth;
+            } else {
+                // 屏幕放不下并排时，错开并保留设置窗口标题栏，方便点击后上浮。
+                x = parentRect.left() + 56;
+                y = parentRect.top() + 42;
+            }
+            x = qBound(available.left(), x,
+                qMax(available.left(), available.right() - guideWidth + 1));
+            y = qBound(available.top(), y,
+                qMax(available.top(), available.bottom() - guideHeight + 1));
         } else {
-            guide_->move(parentRect.right() + 14, parentRect.top());
+            guide_->move(x, y);
         }
+        guide_->resize(guideWidth, guideHeight);
+        guide_->move(x, y);
     }
     guide_->show();
     guide_->raise();
