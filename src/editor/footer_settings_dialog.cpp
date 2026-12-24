@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
@@ -517,8 +518,32 @@ void FooterSettingsDialog::deletePreset()
 
 void FooterSettingsDialog::openGuide()
 {
-    PageScriptGuideDialog dialog(this);
-    dialog.exec();
+    if (!guide_) {
+        guide_ = new PageScriptGuideDialog(this);
+        connect(this, &QDialog::finished, guide_, &QWidget::close);
+    }
+    if (!guide_->isVisible()) {
+        const QRect parentRect = frameGeometry();
+        if (auto* currentScreen = screen()) {
+            const QRect available = currentScreen->availableGeometry();
+            int x = parentRect.right() + 14;
+            if (x + guide_->width() > available.right()
+                && parentRect.left() - guide_->width() - 14 >= available.left()) {
+                x = parentRect.left() - guide_->width() - 14;
+            } else if (x + guide_->width() > available.right()) {
+                x = qMax(available.left(), available.right() - guide_->width());
+            }
+            x = qMax(available.left(), x);
+            const int y = qBound(available.top(), parentRect.top(),
+                qMax(available.top(), available.bottom() - guide_->height() + 1));
+            guide_->move(x, y);
+        } else {
+            guide_->move(parentRect.right() + 14, parentRect.top());
+        }
+    }
+    guide_->show();
+    guide_->raise();
+    guide_->activateWindow();
 }
 
 std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent,

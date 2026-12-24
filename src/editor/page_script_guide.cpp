@@ -235,7 +235,8 @@ PageScriptGuideDialog::PageScriptGuideDialog(QWidget* parent) : QDialog(parent)
 {
     setObjectName(QStringLiteral("pageScriptGuideDialog"));
     setWindowTitle(tr("页眉页脚表达式指南"));
-    setModal(true);
+    setModal(false);
+    setWindowModality(Qt::NonModal);
     resize(980, 720);
     setMinimumSize(860, 600);
 

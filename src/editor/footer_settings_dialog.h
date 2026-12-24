@@ -13,6 +13,7 @@ class QPushButton;
 class QToolButton;
 class FooterExpressionEdit;
 class FooterPreviewWidget;
+class PageScriptGuideDialog;
 
 class FooterSettingsDialog final : public QDialog
 {
@@ -47,6 +48,7 @@ private:
     PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
     int start_ = 0;
     QToolButton* helpToggle_ = nullptr;
+    PageScriptGuideDialog* guide_ = nullptr;
     QPushButton* okButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;
     bool hasError_ = false;
