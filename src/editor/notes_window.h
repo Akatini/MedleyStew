@@ -62,9 +62,17 @@ private:
     void exportPdf();
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name, const QString* rawSource = nullptr);
+    enum class GalleryCategory { Paragraph, Picture, Table };
+    enum class TableOperation {
+        InsertRowAbove, InsertRowBelow, InsertColumnLeft, InsertColumnRight,
+        DeleteRow, DeleteColumn, MergeCells, SplitCell,
+    };
     void editStyle(int id);
     void editImageStyle(int id);
-    void setPictureStyleCategory(bool pictures);
+    void editTableStyle(int id);
+    void setGalleryCategory(GalleryCategory category);
+    void insertTable();
+    void performTableOperation(TableOperation operation);
     int selectedGalleryStyle() const;
     QPushButton* createStyleCard(QWidget* parent, const QString& label, bool numbered = false);
     void switchEditor(bool source);
@@ -143,16 +151,18 @@ private:
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;
     QPushButton* pictureStylesButton_ = nullptr;
+    QPushButton* tableStylesButton_ = nullptr;
     QPushButton* modifyStyleButton_ = nullptr;
     QPushButton* clearStyleButton_ = nullptr;
     QCheckBox* paragraphHoverEnabled_ = nullptr;
+    QCheckBox* tableGuidesToggle_ = nullptr;
     QToolButton* paragraphHoverOptions_ = nullptr;
     QLabel* paragraphHoverColorIndicator_ = nullptr;
     QLabel* paragraphHoverStyleIndicator_ = nullptr;
     QList<int> paragraphStyleIds_;
     QMap<int, QString> paragraphStyleNames_;
-    bool pictureStyleCategory_ = false;
-    bool styleTargetIsPicture_ = false;
+    GalleryCategory galleryCategory_ = GalleryCategory::Paragraph;
+    GalleryCategory styleTargetCategory_ = GalleryCategory::Paragraph;
     QPushButton* sourceModeButton_ = nullptr;
     QLabel* characterCount_ = nullptr;
     QLabel* pagePosition_ = nullptr;

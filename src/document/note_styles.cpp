@@ -2,6 +2,7 @@
 #include "document_break.h"
 #include "image_styles.h"
 #include "style_order.h"
+#include "table_styles.h"
 
 #include <QColor>
 #include <QFile>
@@ -15,6 +16,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextList>
+#include <QTextTable>
 #include <QUrl>
 
 #include <algorithm>
@@ -38,6 +40,7 @@ constexpr int CustomStyleStart = 100;
 const auto StyleMarker = QStringLiteral("% MedleyStew styles ");
 const auto StyleOrderMarker = QStringLiteral("% MedleyStew paragraph style order ");
 const auto ParagraphHoverColorsMarker = QStringLiteral("% MedleyStew paragraph hover colors ");
+const auto TableStylesMarker = QStringLiteral("% MedleyStew table styles ");
 const auto LegacyHighlightColor = QStringLiteral("#245678");
 
 InlineOverride inlineOverrideOfFormat(const QTextCharFormat& format)
@@ -62,6 +65,23 @@ const QString& inlineDefinitions()
         "\\providecommand\\MedleyNoStrike[1]{{#1}}\n"
         "\\providecommand\\MedleyNormalVertical[1]{{#1}}\n");
     return definitions;
+}
+
+const QString& tableDefinitions()
+{
+    static const auto definitions = QStringLiteral(
+        "\\providecommand\\MedleyCell[2]{#2}\n"
+        "\\DeclareMathSizes{10}{10}{10}{10}\n"
+        "\\newenvironment{MedleyTable}[5]{\\par\\noindent\\begingroup\\fontsize{10pt}{13pt}\\selectfont\\setlength{\\tabcolsep}{0pt}\\begin{tabular}{#5}}{\\end{tabular}\\endgroup\\par}\n");
+    return definitions;
+}
+
+bool documentHasTables(const QTextDocument& document)
+{
+    for (auto* frame : document.rootFrame()->childFrames()) {
+        if (qobject_cast<QTextTable*>(frame)) return true;
+    }
+    return false;
 }
 
 bool needsInlineDefinitions(const QTextDocument& document)
@@ -111,6 +131,8 @@ const std::array definitions{
     Definition{Style::Quote, "quote", "SimSun", 11, 17, 8, 6, Qt::AlignLeft, "#526476"},
     Definition{Style::IntenseQuote, "quote.intense", "SimSun", 11, 17, 9, 8, Qt::AlignLeft, "#245678"},
     Definition{Style::ListParagraph, "list.paragraph", "SimSun", 11, 17, 0, 5, Qt::AlignLeft, "#000000"},
+    Definition{Style::TableBody, "table.body", "SimSun", 10, 14, 0, 0, Qt::AlignLeft, "#000000"},
+    Definition{Style::TableHeader, "table.header", "SimHei", 10, 14, 0, 0, Qt::AlignHCenter, "#000000"},
 };
 
 struct Escape {
@@ -360,6 +382,9 @@ QTextCharFormat regularFormat(Style style, const HeadingStyle& heading)
         format.setFontLetterSpacingType(QFont::PercentageSpacing);
         format.setFontLetterSpacing(100.0 * (bodyPixels - 0.1) / qRound(bodyPixels));
     }
+    if (style == Style::TableHeader) {
+        format.setFontWeight(QFont::Bold);
+    }
     format.setForeground(QColor(QString::fromLatin1(spec.color)));
     return format;
 }
@@ -414,9 +439,56 @@ void setParagraphTopMargin(QTextBlockFormat& format, qreal before, qreal leading
     }
 }
 
+struct TableSpan {
+    int row;
+    int column;
+    int rowSpan;
+    int columnSpan;
+};
+
+QList<TableSpan> tableSpans(QTextTable* table)
+{
+    QList<TableSpan> spans;
+    if (!table) return spans;
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            const auto cell = table->cellAt(row, column);
+            if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
+            if (cell.rowSpan() > 1 || cell.columnSpan() > 1) {
+                spans.append({row, column, cell.rowSpan(), cell.columnSpan()});
+            }
+        }
+    }
+    return spans;
+}
+
+void restoreTableSpans(QTextTable* table, const QList<TableSpan>& spans)
+{
+    if (!table) return;
+    for (const auto& span : spans) {
+        const auto cell = table->cellAt(span.row, span.column);
+        if (!cell.isValid() || cell.row() != span.row || cell.column() != span.column) continue;
+        if (cell.rowSpan() != span.rowSpan || cell.columnSpan() != span.columnSpan) {
+            table->mergeCells(span.row, span.column, span.rowSpan, span.columnSpan);
+        }
+    }
+}
+
 void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
               int id = -1, const StyleSettings* settings = nullptr)
 {
+    QTextTable* table = nullptr;
+    if (block.document()) {
+        for (auto* frame : block.document()->rootFrame()->childFrames()) {
+            auto* candidate = qobject_cast<QTextTable*>(frame);
+            if (candidate && block.position() >= candidate->firstPosition()
+                && block.position() <= candidate->lastPosition()) {
+                table = candidate;
+                break;
+            }
+        }
+    }
+    const auto spans = tableSpans(table);
     struct RunFormat { int position; int length; InlineOverride overrides; };
     struct ImageFormat { int position; int length; QTextImageFormat format; };
     QList<RunFormat> runs;
@@ -508,6 +580,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
         cursor.setPosition(run.position + run.length, QTextCursor::KeepAnchor);
         cursor.setCharFormat(runFormat);
     }
+    restoreTableSpans(table, spans);
 }
 
 void setHeadingOptions(QTextDocument& document, const HeadingStyle& style)
@@ -519,9 +592,15 @@ void setHeadingOptions(QTextDocument& document, const HeadingStyle& style)
     root->setFrameFormat(format);
 }
 
-void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const HeadingStyle& heading,
-              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {}, const QMap<QString, QImage>& images = {},
-              const QList<int>& order = {}, const QMap<int, QColor>& hoverColors = {})
+struct BodyItem {
+    std::optional<Paragraph> paragraph;
+    std::optional<TableData> table;
+};
+
+void populateItems(QTextDocument& document, const QList<BodyItem>& items, const HeadingStyle& heading,
+                   bool keepHistory = false, const QMap<int, StyleSettings>& styles = {},
+                   const QMap<QString, QImage>& images = {}, const QList<int>& order = {},
+                   const QMap<int, QColor>& hoverColors = {}, const QJsonObject& tableStyles = {})
 {
     if (!keepHistory) {
         document.clear();
@@ -536,11 +615,35 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
     setStyleLibrary(document, styles);
     setStyleOrder(document, order);
     storeParagraphHoverColors(document, hoverColors);
-    for (qsizetype i = 0; i < paragraphs.size(); ++i) {
-        const auto& paragraph = paragraphs.at(i);
-        if (i > 0) {
+    TableStyles::reset(document);
+    if (!tableStyles.isEmpty()) {
+        TableStyles::restore(document, tableStyles);
+    }
+    bool freshBlock = true;
+    bool wroteAny = false;
+    for (const auto& item : items) {
+        if (item.table) {
+            if (freshBlock) {
+                cursor.movePosition(QTextCursor::StartOfBlock);
+            } else {
+                cursor.movePosition(QTextCursor::EndOfBlock);
+            }
+            QTextTable* table = nullptr;
+            TableStyles::insertData(document, cursor, *item.table, item.table->styleId, &table);
+            if (table) {
+                cursor = TableStyles::cursorAfterTable(document, table);
+                freshBlock = true;
+                wroteAny = true;
+            }
+            continue;
+        }
+        if (!item.paragraph) continue;
+        const auto& paragraph = *item.paragraph;
+        if (!freshBlock) {
+            cursor.movePosition(QTextCursor::End);
             cursor.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
         }
+        cursor.movePosition(QTextCursor::StartOfBlock);
         auto baseFormat = regularFormat(paragraph.style, heading);
         for (const auto& run : paragraph.runs) {
             if (run.image) {
@@ -548,17 +651,17 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
                 continue;
             }
             const auto format = InlineFormat::apply(baseFormat, run.inlineFormat);
-            // An object marker in a text run has no corresponding drawing.
             auto text = run.text;
             text.remove(QChar::ObjectReplacementCharacter);
             cursor.insertText(text, format);
         }
         const int id = paragraph.styleId < 0 ? int(paragraph.style) : paragraph.styleId;
         const auto settings = styles.constFind(id);
-        if (paragraph.legacyImage) {
+        if (paragraph.legacyImage && !paragraph.runs.isEmpty() && paragraph.runs.first().image) {
             paragraph.runs.first().image->alignBlock(cursor);
         } else {
-            setStyle(cursor.block(), paragraph.style, heading, id, settings == styles.cend() ? nullptr : &settings.value());
+            setStyle(cursor.block(), paragraph.style, heading, id,
+                settings == styles.cend() ? nullptr : &settings.value());
         }
         if (!paragraph.wordStyleId.isEmpty()) {
             auto format = cursor.blockFormat();
@@ -568,8 +671,10 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
         if (paragraph.pageBreak) {
             PageBreak::instance().setBefore(cursor, true);
         }
+        freshBlock = false;
+        wroteAny = true;
     }
-    if (paragraphs.isEmpty()) {
+    if (!wroteAny) {
         const int id = defaultStyleId(document);
         const auto style = styles.constFind(id);
         setStyle(cursor.block(), style == styles.cend() ? Style(id) : style->base, heading, id,
@@ -579,6 +684,19 @@ void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const
     if (!keepHistory) {
         document.clearUndoRedoStacks();
     }
+}
+
+void populate(QTextDocument& document, const QList<Paragraph>& paragraphs, const HeadingStyle& heading,
+              bool keepHistory = false, const QMap<int, StyleSettings>& styles = {},
+              const QMap<QString, QImage>& images = {}, const QList<int>& order = {},
+              const QMap<int, QColor>& hoverColors = {})
+{
+    QList<BodyItem> items;
+    items.reserve(paragraphs.size());
+    for (const auto& paragraph : paragraphs) {
+        items.append(BodyItem{paragraph, std::nullopt});
+    }
+    populateItems(document, items, heading, keepHistory, styles, images, order, hoverColors, {});
 }
 
 QString escapedText(const QString& text)
@@ -597,47 +715,142 @@ QString escapedText(const QString& text)
     return result;
 }
 
-QString blockContent(const QTextBlock& block)
+QString runLatex(const Run& run)
+{
+    QString text = escapedText(run.text);
+    const auto& overrides = run.inlineFormat;
+    if (overrides.background.isValid()) {
+        text = QStringLiteral("\\colorbox[HTML]{%1}{%2}").arg(htmlColor(overrides.background), text);
+    }
+    if (overrides.color.isValid()) {
+        if (overrides.color.rgb() == QColor(LegacyHighlightColor).rgb()) {
+            text = QStringLiteral("\\ArchiveHighlight{") + text + u'}';
+        } else {
+            text = QStringLiteral("\\textcolor[HTML]{%1}{%2}").arg(htmlColor(overrides.color), text);
+        }
+    }
+    if (overrides.vertical == InlineOverride::Vertical::Superscript) {
+        text = QStringLiteral("\\textsuperscript{") + text + u'}';
+    } else if (overrides.vertical == InlineOverride::Vertical::Subscript) {
+        text = QStringLiteral("\\textsubscript{") + text + u'}';
+    } else if (overrides.vertical == InlineOverride::Vertical::Normal) {
+        text = QStringLiteral("\\MedleyNormalVertical{") + text + u'}';
+    }
+    if (overrides.strike) {
+        text = (*overrides.strike ? QStringLiteral("\\CJKsout{") : QStringLiteral("\\MedleyNoStrike{")) + text + u'}';
+    }
+    if (overrides.underline) {
+        text = (*overrides.underline ? QStringLiteral("\\CJKunderline{") : QStringLiteral("\\MedleyNoUnderline{")) + text + u'}';
+    }
+    if (overrides.italic) {
+        text = (*overrides.italic ? QStringLiteral("\\textit{") : QStringLiteral("\\textup{")) + text + u'}';
+    }
+    if (overrides.bold) {
+        text = (*overrides.bold ? QStringLiteral("\\textbf{") : QStringLiteral("\\textmd{")) + text + u'}';
+    }
+    return text;
+}
+
+QString runsContent(const QList<Run>& runs)
 {
     QString result;
-    for (const auto& run : runsOf(block)) {
+    for (const auto& run : runs) {
         if (run.image) {
             if (!run.image->wrapped) result += run.image->latex(false);
             continue;
         }
-        QString text = escapedText(run.text);
-        const auto& overrides = run.inlineFormat;
-        if (overrides.background.isValid()) {
-            text = QStringLiteral("\\colorbox[HTML]{%1}{%2}").arg(htmlColor(overrides.background), text);
-        }
-        if (overrides.color.isValid()) {
-            if (overrides.color.rgb() == QColor(LegacyHighlightColor).rgb()) {
-                text = QStringLiteral("\\ArchiveHighlight{") + text + u'}';
-            } else {
-                text = QStringLiteral("\\textcolor[HTML]{%1}{%2}").arg(htmlColor(overrides.color), text);
-            }
-        }
-        if (overrides.vertical == InlineOverride::Vertical::Superscript) {
-            text = QStringLiteral("\\textsuperscript{") + text + u'}';
-        } else if (overrides.vertical == InlineOverride::Vertical::Subscript) {
-            text = QStringLiteral("\\textsubscript{") + text + u'}';
-        } else if (overrides.vertical == InlineOverride::Vertical::Normal) {
-            text = QStringLiteral("\\MedleyNormalVertical{") + text + u'}';
-        }
-        if (overrides.strike) {
-            text = (*overrides.strike ? QStringLiteral("\\CJKsout{") : QStringLiteral("\\MedleyNoStrike{")) + text + u'}';
-        }
-        if (overrides.underline) {
-            text = (*overrides.underline ? QStringLiteral("\\CJKunderline{") : QStringLiteral("\\MedleyNoUnderline{")) + text + u'}';
-        }
-        if (overrides.italic) {
-            text = (*overrides.italic ? QStringLiteral("\\textit{") : QStringLiteral("\\textup{")) + text + u'}';
-        }
-        if (overrides.bold) {
-            text = (*overrides.bold ? QStringLiteral("\\textbf{") : QStringLiteral("\\textmd{")) + text + u'}';
-        }
-        result += text;
+        result += runLatex(run);
     }
+    return result;
+}
+
+QString blockContent(const QTextBlock& block)
+{
+    return runsContent(runsOf(block));
+}
+
+QString tableLatex(const QTextTable& table)
+{
+    auto* document = table.document();
+    if (!document) return {};
+    const TableData data = TableStyles::content(table);
+    if (data.rows <= 0 || data.columns <= 0) return {};
+    const int styleId = data.styleId > 0 ? data.styleId : 0;
+    const auto style = TableStyles::style(*document,
+        styleId > 0 ? styleId : TableStyles::defaultStyleId(*document));
+    QList<qreal> weights = data.columnWidths;
+    if (weights.size() != data.columns) weights = QList<qreal>(data.columns, 1.0);
+    qreal total = 0;
+    for (qreal& weight : weights) {
+        if (!(weight > 0)) weight = 0.01;
+        total += weight;
+    }
+    QStringList widthStrings;
+    QStringList columnSpecs;
+    for (int column = 0; column < data.columns; ++column) {
+        const qreal fraction = weights.at(column) / total;
+        widthStrings.append(QString::number(fraction, 'f', 4));
+        columnSpecs.append(QStringLiteral("p{%1\\textwidth}").arg(QString::number(fraction, 'f', 4)));
+    }
+    QString columnSpec = style.innerVertical > 0
+        ? QStringLiteral("|") + columnSpecs.join(QStringLiteral("|")) + QStringLiteral("|")
+        : columnSpecs.join(QString{});
+    QMap<QPair<int, int>, const TableCellData*> topLeft;
+    QStringList spanStrings;
+    for (const auto& cell : data.cells) {
+        topLeft.insert({cell.row, cell.column}, &cell);
+        if (cell.rowSpan > 1 || cell.columnSpan > 1) {
+            spanStrings.append(QStringLiteral("%1,%2,%3,%4")
+                .arg(cell.row).arg(cell.column).arg(cell.rowSpan).arg(cell.columnSpan));
+        }
+    }
+    const int headerParagraph = style.headerParagraphStyleId >= 0
+        ? style.headerParagraphStyleId : int(Style::TableHeader);
+    const int bodyParagraph = style.bodyParagraphStyleId >= 0
+        ? style.bodyParagraphStyleId : int(Style::TableBody);
+    QString result = QStringLiteral("\\begin{MedleyTable}{%1}{%2}{%3}{%4}{%5}\n")
+        .arg(styleId)
+        .arg(widthStrings.join(u','))
+        .arg(data.headerRows)
+        .arg(spanStrings.isEmpty() ? QStringLiteral("-") : spanStrings.join(u';'))
+        .arg(columnSpec);
+    if (style.outerBorder > 0) {
+        result += QStringLiteral("\\hline\n");
+    }
+    for (int row = 0; row < data.rows; ++row) {
+        QStringList cells;
+        for (int column = 0; column < data.columns; ++column) {
+            const int defaultStyle = row < data.headerRows ? headerParagraph : bodyParagraph;
+            QString cellText;
+            const auto found = topLeft.constFind({row, column});
+            if (found != topLeft.cend()) {
+                for (const auto& paragraph : found.value()->paragraphs) {
+                    QList<Run> runs;
+                    for (const auto& run : paragraph.runs) {
+                        runs.append(Run{run.text, run.inlineFormat, std::nullopt});
+                    }
+                    const int paragraphStyle = paragraph.paragraphStyleId >= 0
+                        ? paragraph.paragraphStyleId : defaultStyle;
+                    cellText += QStringLiteral("\\MedleyCell{%1}{%2}")
+                        .arg(paragraphStyle).arg(runsContent(runs));
+                }
+            }
+            if (cellText.isEmpty()) {
+                cellText = QStringLiteral("\\MedleyCell{%1}{}").arg(defaultStyle);
+            }
+            cells.append(cellText);
+        }
+        result += cells.join(QStringLiteral(" & ")) + QStringLiteral(" ") + QChar(92) + QChar(92) + QChar(10);
+        const bool lastRow = row + 1 == data.rows;
+        const bool headerBoundary = data.headerRows > 0 && row + 1 == data.headerRows;
+        const bool rule = (lastRow && style.outerBorder > 0)
+            || (headerBoundary && style.headerBorder > 0)
+            || (!lastRow && !headerBoundary && style.innerHorizontal > 0);
+        if (rule) {
+            result += QStringLiteral("\\hline\n");
+        }
+    }
+    result += QStringLiteral("\\end{MedleyTable}\n");
     return result;
 }
 
@@ -761,24 +974,239 @@ bool readRuns(QStringView& input, QList<Run>& runs, Run format = {}, int depth =
     return false;
 }
 
-std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, StyleSettings>& styles = {})
+bool readBraced(QStringView& input, QString& output)
 {
-    QList<Paragraph> paragraphs;
+    if (input.isEmpty() || input.front() != u'{') return false;
+    input = input.sliced(1);
+    QString value;
+    int depth = 1;
+    while (!input.isEmpty()) {
+        const QChar ch = input.front();
+        input = input.sliced(1);
+        if (ch == u'\\') {
+            value += ch;
+            if (!input.isEmpty()) {
+                value += input.front();
+                input = input.sliced(1);
+            }
+            continue;
+        }
+        if (ch == u'{') {
+            ++depth;
+            value += ch;
+        } else if (ch == u'}') {
+            --depth;
+            if (depth == 0) {
+                output = value;
+                return true;
+            }
+            value += ch;
+        } else {
+            value += ch;
+        }
+    }
+    return false;
+}
+
+bool isEscapedAt(QStringView view, qsizetype index)
+{
+    int backslashes = 0;
+    for (qsizetype i = index - 1; i >= 0 && view.at(i) == u'\\'; --i) {
+        ++backslashes;
+    }
+    return backslashes % 2 == 1;
+}
+
+QStringList splitTableCells(QStringView line)
+{
+    QStringList cells;
+    QString current;
+    for (qsizetype i = 0; i < line.size(); ++i) {
+        const QChar ch = line.at(i);
+        if (ch == u'&' && !isEscapedAt(line, i)) {
+            cells.append(current.trimmed());
+            current.clear();
+        } else {
+            current += ch;
+        }
+    }
+    cells.append(current.trimmed());
+    return cells;
+}
+
+std::optional<QList<TableParagraph>> readTableCell(QStringView cell)
+{
+    QList<TableParagraph> paragraphs;
+    cell = cell.trimmed();
+    if (cell.isEmpty()) {
+        paragraphs.append(TableParagraph{});
+        return paragraphs;
+    }
+    constexpr auto prefix = QStringView(u"\\MedleyCell");
+    while (!cell.isEmpty()) {
+        cell = cell.trimmed();
+        if (!cell.startsWith(prefix)) return std::nullopt;
+        cell = cell.sliced(prefix.size());
+        QString styleText;
+        QString content;
+        if (!readBraced(cell, styleText) || !readBraced(cell, content)) return std::nullopt;
+        bool valid = false;
+        const int styleId = styleText.toInt(&valid);
+        if (!valid) return std::nullopt;
+        QString parseInput = content + QLatin1Char('}');
+        QStringView view(parseInput);
+        QList<Run> runs;
+        if (!readRuns(view, runs) || !view.isEmpty()) return std::nullopt;
+        TableParagraph paragraph;
+        paragraph.paragraphStyleId = styleId >= 0 ? styleId : -1;
+        for (const auto& run : runs) {
+            if (run.image) return std::nullopt;
+            paragraph.runs.append(TableRun{run.text, run.inlineFormat});
+        }
+        paragraphs.append(paragraph);
+    }
+    return paragraphs;
+}
+
+std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringList& rowLines)
+{
+    constexpr auto prefix = QStringView(u"\\begin{MedleyTable}");
+    if (!beginLine.startsWith(prefix)) return std::nullopt;
+    QStringView input = beginLine.sliced(prefix.size());
+    QString styleText, widthText, headerText, spanText, columnSpec;
+    if (!readBraced(input, styleText) || !readBraced(input, widthText) || !readBraced(input, headerText)
+        || !readBraced(input, spanText) || !readBraced(input, columnSpec)) {
+        return std::nullopt;
+    }
+    Q_UNUSED(columnSpec);
+    bool valid = false;
+    const int styleId = styleText.toInt(&valid);
+    if (!valid) return std::nullopt;
+    const int headerRows = headerText.toInt(&valid);
+    if (!valid) return std::nullopt;
+    QList<qreal> widths;
+    for (const auto& part : widthText.split(u',')) {
+        bool ok = false;
+        const qreal value = part.toDouble(&ok);
+        if (!ok || value <= 0) return std::nullopt;
+        widths.append(value);
+    }
+    if (widths.isEmpty()) return std::nullopt;
+    const int columns = widths.size();
+    QMap<QPair<int, int>, QPair<int, int>> spans;
+    if (spanText != QStringLiteral("-")) {
+        for (const auto& entry : spanText.split(u';')) {
+            const auto parts = entry.split(u',');
+            if (parts.size() != 4) return std::nullopt;
+            bool ok = false;
+            const int row = parts.at(0).toInt(&ok); if (!ok) return std::nullopt;
+            const int col = parts.at(1).toInt(&ok); if (!ok) return std::nullopt;
+            const int rowSpan = parts.at(2).toInt(&ok); if (!ok || rowSpan <= 0) return std::nullopt;
+            const int colSpan = parts.at(3).toInt(&ok); if (!ok || colSpan <= 0) return std::nullopt;
+            if (row < 0 || col < 0 || col >= columns || spans.contains({row, col})) return std::nullopt;
+            spans.insert({row, col}, {rowSpan, colSpan});
+        }
+    }
+    struct GridRow { QStringList cells; };
+    QList<GridRow> rows;
+    for (auto line : rowLines) {
+        line = line.trimmed();
+        if (line.isEmpty() || line == QStringLiteral("\\hline")) continue;
+        if (line.endsWith(QStringLiteral("\\\\"))) {
+            line.chop(2);
+            line = line.trimmed();
+        }
+        const auto cells = splitTableCells(line);
+        if (cells.size() != columns) return std::nullopt;
+        rows.append({cells});
+    }
+    if (rows.isEmpty()) return std::nullopt;
+    const int rowCount = rows.size();
+    if (headerRows < 0 || headerRows > rowCount) return std::nullopt;
+    QList<QList<QList<TableParagraph>>> grid;
+    for (const auto& row : rows) {
+        QList<QList<TableParagraph>> parsedRow;
+        for (const auto& cellText : row.cells) {
+            auto parsed = readTableCell(cellText);
+            if (!parsed) return std::nullopt;
+            parsedRow.append(*parsed);
+        }
+        grid.append(parsedRow);
+    }
+    QList<QList<bool>> covered;
+    for (int row = 0; row < rowCount; ++row) covered.append(QList<bool>(columns, false));
+    TableData data;
+    data.rows = rowCount;
+    data.columns = columns;
+    data.headerRows = headerRows;
+    data.styleId = styleId;
+    data.columnWidths = widths;
+    for (int row = 0; row < rowCount; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            if (covered.at(row).at(column)) continue;
+            int rowSpan = 1;
+            int columnSpan = 1;
+            const auto span = spans.constFind({row, column});
+            if (span != spans.cend()) {
+                rowSpan = qBound(1, span->first, rowCount - row);
+                columnSpan = qBound(1, span->second, columns - column);
+            }
+            if (row + rowSpan > rowCount || column + columnSpan > columns) return std::nullopt;
+            for (int r = row; r < row + rowSpan; ++r) {
+                for (int c = column; c < column + columnSpan; ++c) {
+                    if (covered.at(r).at(c)) return std::nullopt;
+                    covered[r][c] = true;
+                }
+            }
+            TableCellData cell;
+            cell.row = row;
+            cell.column = column;
+            cell.rowSpan = rowSpan;
+            cell.columnSpan = columnSpan;
+            cell.paragraphs = grid.at(row).at(column);
+            data.cells.append(cell);
+        }
+    }
+    return data;
+}
+
+std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleSettings>& styles = {})
+{
+    QList<BodyItem> items;
     QList<Run> wrapping;
     const auto append = [&](Paragraph paragraph) {
         if (!wrapping.isEmpty()) {
             wrapping.append(paragraph.runs);
             paragraph.runs = std::exchange(wrapping, {});
         }
-        paragraphs.append(std::move(paragraph));
+        items.append(BodyItem{std::move(paragraph), std::nullopt});
     };
     const QString listStart = listBoundary(QLatin1StringView("\\begin"));
     const QString listEnd = listBoundary(QLatin1StringView("\\end"));
     bool inList = false;
     bool pendingBreak = false;
-    for (auto line : body.split(u'\n')) {
-        line = line.trimmed();
+    const auto lines = body.toString().split(u'\n');
+    for (qsizetype lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
+        QStringView line = QStringView(lines.at(lineIndex)).trimmed();
         if (line.isEmpty() || line.startsWith(u'%')) {
+            continue;
+        }
+        if (line.startsWith(u"\\begin{MedleyTable}")) {
+            if (inList || !wrapping.isEmpty() || pendingBreak) return std::nullopt;
+            QStringList rowLines;
+            bool closed = false;
+            for (++lineIndex; lineIndex < lines.size(); ++lineIndex) {
+                const QString tableLine = lines.at(lineIndex).trimmed();
+                if (tableLine == QStringLiteral("\\end{MedleyTable}")) {
+                    closed = true;
+                    break;
+                }
+                rowLines.append(tableLine);
+            }
+            if (!closed) return std::nullopt;
+            auto table = parseTableBlock(line, rowLines);
+            if (!table) return std::nullopt;
+            items.append(BodyItem{std::nullopt, *table});
             continue;
         }
         if (line.startsWith(u"\\MedleyWrap{")) {
@@ -787,7 +1215,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
             wrapping.append(Run{{}, {}, std::move(image)});
             continue;
         }
-        if (line == PageBreak::instance().latexCommand() && !pendingBreak && !paragraphs.isEmpty()) {
+        if (line == PageBreak::instance().latexCommand() && !pendingBreak && !items.isEmpty()) {
             pendingBreak = true;
             continue;
         }
@@ -854,7 +1282,7 @@ std::optional<QList<Paragraph>> readBody(QStringView body, const QMap<int, Style
         }
         append(std::move(paragraph));
     }
-    return inList || pendingBreak || !wrapping.isEmpty() ? std::nullopt : std::optional{paragraphs};
+    return inList || pendingBreak || !wrapping.isEmpty() ? std::nullopt : std::optional{items};
 }
 
 }
@@ -1586,11 +2014,11 @@ void loadPlainText(QTextDocument& document, const QString& text)
 bool loadExample(QTextDocument& document)
 {
     const auto source = resourceText(QStringLiteral(":/example.tex"));
-    const auto paragraphs = readBody(source);
-    if (source.isEmpty() || !paragraphs) {
+    const auto items = readBody(source);
+    if (source.isEmpty() || !items) {
         return false;
     }
-    populate(document, *paragraphs, {});
+    populateItems(document, *items, {});
     return true;
 }
 
@@ -1604,6 +2032,11 @@ bool hasImages(const QTextDocument& document)
         }
     }
     return false;
+}
+
+bool hasTables(const QTextDocument& document)
+{
+    return documentHasTables(document);
 }
 
 QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
@@ -1650,6 +2083,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     if (needsInlineDefinitions(document)) {
         result += inlineDefinitions();
     }
+    if (documentHasTables(document)) {
+        result += tableDefinitions();
+    }
     const auto order = preferredStyleOrder(document);
     if (!order.isEmpty()) {
         result += StyleOrderMarker + QString::fromLatin1(QJsonDocument(StyleOrder::encode(order)).toJson(QJsonDocument::Compact)) + u'\n';
@@ -1657,6 +2093,10 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     const auto hoverColors = paragraphHoverColorOverrides(document);
     if (!hoverColors.isEmpty()) {
         result += ParagraphHoverColorsMarker + QString::fromLatin1(encodeParagraphHoverColors(hoverColors)) + u'\n';
+    }
+    if (TableStyles::hasCustomStyles(document)) {
+        const auto tableStyles = QJsonDocument(TableStyles::snapshot(document)).toJson(QJsonDocument::Compact);
+        result += TableStylesMarker + QString::fromLatin1(tableStyles.toBase64()) + u'\n';
     }
     if (!styles.isEmpty()) {
         result += StyleMarker + QString::fromLatin1(encodeStyles(styles).toBase64()) + u'\n' + stylesPreamble(styles);
@@ -1672,7 +2112,18 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         paragraphLines->clear();
     }
     bool inList = false;
-    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+    for (auto frameIt = document.rootFrame()->begin(); frameIt != document.rootFrame()->end(); ++frameIt) {
+        if (auto* frame = frameIt.currentFrame()) {
+            if (auto* table = qobject_cast<QTextTable*>(frame)) {
+                if (paragraphLines) paragraphLines->append(line);
+                const auto tableText = tableLatex(*table);
+                result += tableText;
+                line += int(tableText.count(u'\n'));
+            }
+            continue;
+        }
+        const auto block = frameIt.currentBlock();
+        if (!block.isValid()) continue;
         const auto image = block.blockFormat().boolProperty(DocumentImage::LegacyLayout) ? DocumentImage::standalone(block) : std::nullopt;
         const auto style = image ? Style::Body : styleOf(block);
         if (style != Style::Checklist && inList) {
@@ -1762,6 +2213,9 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
     if (QStringView(source).sliced(preambleEnd).startsWith(inlineDefinitions())) {
         preambleEnd += inlineDefinitions().size();
     }
+    if (QStringView(source).sliced(preambleEnd).startsWith(tableDefinitions())) {
+        preambleEnd += tableDefinitions().size();
+    }
     QList<int> order;
     if (QStringView(source).sliced(preambleEnd).startsWith(StyleOrderMarker)) {
         const auto start = preambleEnd + StyleOrderMarker.size();
@@ -1783,6 +2237,16 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         const auto decoded = decodeParagraphHoverColors(data.array());
         if (!decoded) return false;
         hoverColors = *decoded;
+        preambleEnd = end + 1;
+    }
+    QJsonObject tableStyles;
+    if (QStringView(source).sliced(preambleEnd).startsWith(TableStylesMarker)) {
+        const auto start = preambleEnd + TableStylesMarker.size();
+        const auto end = source.indexOf(u'\n', start);
+        if (end < start || end - start > 256 * 1024) return false;
+        const auto data = QJsonDocument::fromJson(QByteArray::fromBase64(source.mid(start, end - start).toLatin1()));
+        if (!data.isObject()) return false;
+        tableStyles = data.object();
         preambleEnd = end + 1;
     }
     QMap<int, StyleSettings> styles;
@@ -1826,13 +2290,14 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         return false;
     }
     const auto body = trimmed.sliced(match.capturedEnd(), trimmed.size() - match.capturedEnd() - end.size());
-    const auto paragraphs = readBody(body, styles);
-    if (!paragraphs) {
+    const auto items = readBody(body, styles);
+    if (!items) {
         return false;
     }
     QMap<QString, QImage> images;
-    for (const auto& paragraph : *paragraphs) {
-        for (const auto& run : paragraph.runs) {
+    for (const auto& item : *items) {
+        if (!item.paragraph) continue;
+        for (const auto& run : item.paragraph->runs) {
             if (run.image && !images.contains(run.image->path)) {
                 auto image = DocumentImage::decode(resources.value(run.image->path));
                 if (image.isNull()) {
@@ -1842,7 +2307,7 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
             }
         }
     }
-    populate(document, *paragraphs, {match.captured(1), size}, keepHistory, styles, images, order, hoverColors);
+    populateItems(document, *items, {match.captured(1), size}, keepHistory, styles, images, order, hoverColors, tableStyles);
     if (upgradedSource) {
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);

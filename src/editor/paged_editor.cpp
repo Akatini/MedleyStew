@@ -5,6 +5,8 @@
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/table_clipboard.h"
+#include "document/table_styles.h"
 #include "formats/word_note.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -27,6 +29,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextList>
+#include <QTextTable>
 #include <QToolTip>
 
 #include <algorithm>
@@ -387,6 +390,20 @@ void PagedEditor::setBreakMarkersVisible(bool visible)
     viewport()->update();
 }
 
+void PagedEditor::setTableGuidesVisible(bool visible)
+{
+    if (showTableGuides_ == visible) {
+        return;
+    }
+    showTableGuides_ = visible;
+    viewport()->update();
+}
+
+bool PagedEditor::tableGuidesVisible() const
+{
+    return showTableGuides_;
+}
+
 void PagedEditor::setParagraphHoverEnabled(bool enabled)
 {
     const int previousStyle = paragraphHover_.styleId();
@@ -456,6 +473,7 @@ void PagedEditor::paintEvent(QPaintEvent* event)
     if (end < viewport()->height()) {
         painter.fillRect(0, end, viewport()->width(), viewport()->height() - end, PaperSurround);
     }
+    paintTableGuides(painter);
     if (showBreakMarkers_) {
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(QColor("#397666"), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -467,6 +485,56 @@ void PagedEditor::paintEvent(QPaintEvent* event)
         }
     }
     imageSelection_.paint(painter);
+}
+
+void PagedEditor::paintTableGuides(QPainter& painter) const
+{
+    if (!showTableGuides_ || !document()) {
+        return;
+    }
+    painter.save();
+    painter.setClipRect(viewport()->rect());
+    painter.setPen(QPen(QColor(QStringLiteral("#9fb3a8")), 1.0, Qt::DashLine));
+    const int scroll = verticalScrollBar()->value();
+    const auto* document = this->document();
+    auto* layout = document->documentLayout();
+    for (auto* frame : document->rootFrame()->childFrames()) {
+        auto* table = qobject_cast<QTextTable*>(frame);
+        if (!table) continue;
+        const auto style = TableStyles::style(*document, TableStyles::styleIdOf(*table));
+        const int rows = table->rows();
+        const int columns = table->columns();
+        const int headerRows = qBound(0, table->format().headerRowCount(), rows);
+        const qreal padding = style.padding * 4.0 / 3.0;
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columns; ++column) {
+                const auto cell = table->cellAt(row, column);
+                if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
+                QRectF textRect;
+                QTextBlock first = document->findBlock(cell.firstPosition());
+                for (auto block = first; block.isValid() && block.position() <= cell.lastPosition(); block = block.next()) {
+                    const auto blockRect = layout->blockBoundingRect(block);
+                    textRect = textRect.isNull() ? blockRect : textRect.united(blockRect);
+                }
+                if (textRect.isNull()) continue;
+                const QRectF rect = textRect.adjusted(-padding, -padding, padding, padding)
+                    .translated(0, -scroll);
+                if (!viewport()->rect().intersects(rect.toAlignedRect())) continue;
+                const bool topDrawn = row == 0 && style.outerBorder > 0;
+                const bool bottomDrawn = (row + cell.rowSpan() >= rows && style.outerBorder > 0)
+                    || (headerRows > 0 && row < headerRows && row + cell.rowSpan() >= headerRows && style.headerBorder > 0)
+                    || style.innerHorizontal > 0;
+                const bool leftDrawn = column == 0 && style.outerBorder > 0;
+                const bool rightDrawn = (column + cell.columnSpan() >= columns && style.outerBorder > 0)
+                    || style.innerVertical > 0;
+                if (row == 0 && !topDrawn) painter.drawLine(rect.topLeft(), rect.topRight());
+                if (!bottomDrawn) painter.drawLine(rect.bottomLeft(), rect.bottomRight());
+                if (column == 0 && !leftDrawn) painter.drawLine(rect.topLeft(), rect.bottomLeft());
+                if (!rightDrawn) painter.drawLine(rect.topRight(), rect.bottomRight());
+            }
+        }
+    }
+    painter.restore();
 }
 
 QList<PagedEditor::BreakMarker> PagedEditor::visibleBreakMarkers(int scrollOffset) const
@@ -629,6 +697,11 @@ bool PagedEditor::canInsertFromMimeData(const QMimeData* source) const
 
 void PagedEditor::insertFromMimeData(const QMimeData* source)
 {
+    if (const auto table = TableClipboard::read(*source)) {
+        auto cursor = TableStyles::insertData(*document(), textCursor(), *table, TableStyles::defaultStyleId(*document()));
+        setTextCursor(cursor);
+        return;
+    }
     if (containsImage(source)) {
         emit imagePasted(source);
         return;

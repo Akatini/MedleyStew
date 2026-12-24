@@ -30,6 +30,8 @@ public:
     void resetPageLayout();
     QByteArray renderPdf() const;
     void setBreakMarkersVisible(bool visible);
+    void setTableGuidesVisible(bool visible);
+    bool tableGuidesVisible() const;
     void setParagraphHoverEnabled(bool enabled);
     void setParagraphHoverColors(QMap<int, QColor> colors);
     int paragraphHoverStyleId() const;
@@ -60,6 +62,7 @@ private:
     void extendPageScrollRange();
     void revealCursorPage();
     void updateParagraphHover(const QPoint& position);
+    void paintTableGuides(QPainter& painter) const;
     QTextBlock firstBlockNear(int documentY) const;
     QPointF mousePositionOnPage(const QPointF& position) const;
     QList<BreakMarker> visibleBreakMarkers(int scrollOffset) const;
@@ -70,6 +73,7 @@ private:
     PageMode pageMode_ = PageMode::Continuous;
     int page_ = 0;
     bool showBreakMarkers_ = false;
+    bool showTableGuides_ = true;
     const ProjectFiles& imageResources_;
     ImageSelection imageSelection_;
     ParagraphHoverHighlight paragraphHover_;

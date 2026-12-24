@@ -3,6 +3,8 @@
 #include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/table_clipboard.h"
+#include "document/table_styles.h"
 #include "editor/image_clipboard.h"
 #include "editor/image_selection.h"
 #include "editor/paged_editor.h"
@@ -12,6 +14,7 @@
 #include <QApplication>
 #include <QAbstractTextDocumentLayout>
 #include <QBuffer>
+#include <QClipboard>
 #include <QFile>
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -25,6 +28,7 @@
 #include <QTextEdit>
 #include <QTextFrame>
 #include <QTextImageFormat>
+#include <QTextTable>
 
 #include <algorithm>
 #include <cstdlib>
@@ -261,6 +265,158 @@ void checkInlineFormatRoundTrip(const QTemporaryDir& temporary)
     require(clearStyleRun.inlineFormat.italic == true
         && NoteStyles::styleIdOf(clearStyleDocument.firstBlock()) == int(NoteStyles::Style::Body),
         QStringLiteral("Clearing paragraph style should keep inline overrides"));
+}
+
+void checkTableRoundTrip(const QTemporaryDir& temporary)
+{
+    using namespace NoteStyles;
+    QTextDocument document;
+    loadJournal(document, QStringLiteral("Before\nAfter"));
+    TableData data;
+    data.rows = 3;
+    data.columns = 3;
+    data.headerRows = 1;
+    data.styleId = TableStyles::ThreeLinePreset;
+    data.columnWidths = {2.0, 1.0, 1.0};
+    const auto addCell = [&](int row, int column, int rowSpan, int columnSpan, const QString& text, bool colored = false) {
+        TableCellData cell;
+        cell.row = row;
+        cell.column = column;
+        cell.rowSpan = rowSpan;
+        cell.columnSpan = columnSpan;
+        TableParagraph paragraph;
+        TableRun run;
+        run.text = text;
+        if (colored) {
+            run.inlineFormat.bold = true;
+            run.inlineFormat.color = QColor(QStringLiteral("#c0392b"));
+        }
+        paragraph.runs.append(run);
+        cell.paragraphs.append(paragraph);
+        data.cells.append(cell);
+    };
+    addCell(0, 0, 1, 1, QStringLiteral("A"), true);
+    addCell(0, 1, 1, 1, QStringLiteral("B"));
+    addCell(0, 2, 1, 1, QStringLiteral("C"));
+    addCell(1, 0, 1, 1, QStringLiteral("1"));
+    addCell(1, 1, 1, 1, QStringLiteral("2"));
+    addCell(1, 2, 2, 1, QStringLiteral("R"));
+    addCell(2, 0, 1, 2, QStringLiteral("M"));
+    QTextCursor insert(&document);
+    insert.setPosition(document.findBlockByNumber(1).position());
+    TableStyles::insertData(document, insert, data, TableStyles::ThreeLinePreset);
+    require(document.rootFrame()->childFrames().size() == 1, QStringLiteral("Table was not inserted"));
+    auto* table = qobject_cast<QTextTable*>(document.rootFrame()->childFrames().first());
+    require(table && table->rows() == 3 && table->columns() == 3 && table->format().headerRowCount() == 1
+        && TableStyles::styleIdOf(*table) == TableStyles::ThreeLinePreset,
+        QStringLiteral("Inserted table structure or style was wrong"));
+    const auto merged = table->cellAt(1, 2);
+    require(merged.rowSpan() == 2 && table->cellAt(2, 0).columnSpan() == 2,
+        QStringLiteral("Merged cells were not preserved on insert"));
+    const auto firstCellRuns = runsOf(document.findBlock(table->cellAt(0, 0).firstPosition()));
+    require(!firstCellRuns.isEmpty() && firstCellRuns.first().text == QStringLiteral("A")
+        && firstCellRuns.first().inlineFormat.color == QColor(QStringLiteral("#c0392b")),
+        QStringLiteral("Cell inline formatting was not inserted"));
+
+    auto customStyle = TableStyles::style(document, TableStyles::ThreeLinePreset);
+    customStyle.name = QStringLiteral("自定义三线");
+    customStyle.innerVertical = 0.5;
+    const int savedStyle = TableStyles::save(document, -1, customStyle);
+    require(savedStyle >= 100, QStringLiteral("Could not create a custom table style"));
+    TableStyles::assignStyle(*table, savedStyle);
+    const auto source = toLatex(document);
+    require(source.contains(QStringLiteral("\\begin{MedleyTable}"))
+        && source.contains(QStringLiteral("\\MedleyCell{"))
+        && source.contains(QStringLiteral("MedleyStew table styles")),
+        QStringLiteral("Table was not written to LaTeX"));
+    QTextDocument reopened;
+    require(fromLatex(reopened, source, false) && toLatex(reopened) == source,
+        QStringLiteral("Table did not survive the LaTeX round trip"));
+    require(reopened.rootFrame()->childFrames().size() == 1,
+        QStringLiteral("LaTeX round trip lost the table"));
+    auto* reopenedTable = qobject_cast<QTextTable*>(reopened.rootFrame()->childFrames().first());
+    require(reopenedTable && reopenedTable->rows() == 3 && reopenedTable->columns() == 3
+        && reopenedTable->format().headerRowCount() == 1
+        && TableStyles::styleIdOf(*reopenedTable) == savedStyle
+        && reopenedTable->cellAt(1, 2).rowSpan() == 2 && reopenedTable->cellAt(2, 0).columnSpan() == 2,
+        QStringLiteral("LaTeX round trip lost table structure or style binding"));
+    const auto reopenedRuns = runsOf(reopened.findBlock(reopenedTable->cellAt(0, 0).firstPosition()));
+    require(!reopenedRuns.isEmpty() && reopenedRuns.first().text == QStringLiteral("A")
+        && reopenedRuns.first().inlineFormat.color == QColor(QStringLiteral("#c0392b")),
+        QStringLiteral("LaTeX round trip lost cell inline formatting"));
+    require(TableStyles::style(reopened, savedStyle).name == QStringLiteral("自定义三线")
+        && qAbs(TableStyles::style(reopened, savedStyle).innerVertical - 0.5) < 0.001,
+        QStringLiteral("LaTeX round trip lost the custom table style"));
+    require(reopened.firstBlock().text().startsWith(QStringLiteral("Before"))
+        && reopened.lastBlock().text() == QStringLiteral("After"),
+        QStringLiteral("Text around the table changed order on round trip"));
+
+    QString error;
+    const MedleyFile note{source, {}};
+    const auto path = temporary.filePath(QStringLiteral("table.medley"));
+    require(note.save(path, error), error);
+    const auto opened = MedleyFile::open(readFile(path), error);
+    QTextDocument restored;
+    require(opened && fromLatex(restored, opened->source), error);
+    require(restored.rootFrame()->childFrames().size() == 1 && toLatex(restored) == source,
+        QStringLiteral("Saved Medley table changed on reopen"));
+
+    QMimeData html;
+    html.setHtml(QStringLiteral("<table><tr><th>A</th><th>B</th></tr>"
+        "<tr><td rowspan='2' style='color:#c0392b'><b>X</b></td><td>Y</td></tr>"
+        "<tr><td>Z</td></tr></table>"));
+    const auto parsed = TableClipboard::read(html);
+    require(parsed && parsed->rows == 3 && parsed->columns == 2 && parsed->headerRows == 1,
+        QStringLiteral("HTML table clipboard was not parsed"));
+    const auto findCell = [&](const TableData& value, int row, int column) {
+        return std::find_if(value.cells.cbegin(), value.cells.cend(), [&](const TableCellData& cell) {
+            return cell.row == row && cell.column == column;
+        });
+    };
+    const auto htmlX = findCell(*parsed, 1, 0);
+    require(htmlX != parsed->cells.cend() && htmlX->rowSpan == 2
+        && !htmlX->paragraphs.isEmpty() && !htmlX->paragraphs.first().runs.isEmpty()
+        && htmlX->paragraphs.first().runs.first().text == QStringLiteral("X")
+        && htmlX->paragraphs.first().runs.first().inlineFormat.bold == true
+        && htmlX->paragraphs.first().runs.first().inlineFormat.color == QColor(QStringLiteral("#c0392b")),
+        QStringLiteral("HTML table cells lost spans or inline formatting"));
+    QMimeData tsv;
+    tsv.setText(QStringLiteral("a\tb\nc\td\n"));
+    const auto tsvData = TableClipboard::read(tsv);
+    require(tsvData && tsvData->rows == 2 && tsvData->columns == 2,
+        QStringLiteral("TSV table clipboard was not parsed"));
+
+    PagedEditor editor({});
+    NoteStyles::loadJournal(*editor.document(), QString{});
+    auto* clipboard = new QMimeData;
+    clipboard->setHtml(QStringLiteral("<table><tr><th>H1</th><th>H2</th></tr>"
+        "<tr><td style='color:#c0392b'><b>V1</b></td><td>V2</td></tr></table>"));
+    QApplication::clipboard()->setMimeData(clipboard);
+    editor.paste();
+    QApplication::processEvents();
+    require(editor.document()->rootFrame()->childFrames().size() == 1,
+        QStringLiteral("Pasting an HTML table into the editor did not create a table"));
+    auto* pasted = qobject_cast<QTextTable*>(editor.document()->rootFrame()->childFrames().first());
+    require(pasted && pasted->rows() == 2 && pasted->columns() == 2
+        && TableStyles::styleIdOf(*pasted) == TableStyles::defaultStyleId(*editor.document()),
+        QStringLiteral("Pasted table has the wrong structure or default style"));
+    const auto pastedRuns = runsOf(editor.document()->findBlock(pasted->cellAt(1, 0).firstPosition()));
+    require(!pastedRuns.isEmpty() && pastedRuns.first().text == QStringLiteral("V1")
+        && pastedRuns.first().inlineFormat.bold == true
+        && pastedRuns.first().inlineFormat.color == QColor(QStringLiteral("#c0392b")),
+        QStringLiteral("Pasted table cell lost inline formatting"));
+    editor.setTableGuidesVisible(false);
+    require(!editor.tableGuidesVisible(), QStringLiteral("Table guides visible flag did not change"));
+    editor.setTableGuidesVisible(true);
+
+    const auto docx = WordNote::exportWithTemplate(reopened, error);
+    require(!docx.isEmpty(), error);
+    const auto docxParts = ProjectStorage::readZip(docx, error);
+    require(docxParts && docxParts->value(QStringLiteral("word/document.xml")).contains("<w:tbl>")
+        && docxParts->value(QStringLiteral("word/document.xml")).contains("<w:tblGrid>")
+        && docxParts->value(QStringLiteral("word/document.xml")).contains("w:gridSpan")
+        && docxParts->value(QStringLiteral("word/document.xml")).contains("w:vMerge"),
+        QStringLiteral("DOCX template export did not write table structure"));
 }
 
 void checkImageSizeAdjustment(const QImage& pixels)
@@ -913,6 +1069,7 @@ int main(int argc, char** argv)
     QImage pixels(40, 20, QImage::Format_ARGB32);
     pixels.fill(QColor(34, 107, 85, 230));
     checkImageSizeAdjustment(pixels);
+    checkTableRoundTrip(temporary);
     QByteArray imageBytes;
     QBuffer buffer(&imageBytes);
     buffer.open(QIODevice::WriteOnly);

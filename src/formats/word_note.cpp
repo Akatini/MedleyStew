@@ -3,6 +3,7 @@
 #include "document/document_break.h"
 
 #include "document/note_styles.h"
+#include "document/table_styles.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFile>
@@ -14,6 +15,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QTextTable>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -1283,6 +1285,187 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
     return !xml.hasError();
 }
 
+bool writeTable(QXmlStreamWriter& xml, const QTextTable& table,
+                const QMap<int, NoteStyles::StyleSettings>& styles, bool replaceNormal)
+{
+    const auto* document = table.document();
+    if (!document) return false;
+    const TableData data = TableStyles::content(table);
+    if (data.rows <= 0 || data.columns <= 0) return false;
+    const auto style = TableStyles::style(*document,
+        data.styleId > 0 ? data.styleId : TableStyles::defaultStyleId(*document));
+    const int headerRows = qBound(0, data.headerRows, data.rows);
+    QList<qreal> weights = data.columnWidths;
+    if (weights.size() != data.columns) weights = QList<qreal>(data.columns, 1.0);
+    qreal totalWeight = 0;
+    for (qreal& weight : weights) {
+        if (!(weight > 0)) weight = 1.0;
+        totalWeight += weight;
+    }
+    const auto page = NoteStyles::pageLayout();
+    const qreal totalTwips = qMax(1000.0, (page.width - 2 * page.margin) * 20.0);
+    QList<int> columnTwips;
+    for (qreal weight : weights) columnTwips.append(qMax(100, qRound(weight / totalWeight * totalTwips)));
+    QMap<QPair<int, int>, const TableCellData*> topLeft;
+    for (const auto& cell : data.cells) topLeft.insert({cell.row, cell.column}, &cell);
+    const auto covering = [&](int row, int column) -> const TableCellData* {
+        for (const auto& cell : data.cells) {
+            if (row >= cell.row && row < cell.row + cell.rowSpan
+                && column >= cell.column && column < cell.column + cell.columnSpan) {
+                return &cell;
+            }
+        }
+        return nullptr;
+    };
+    const auto writeBorder = [&](const QString& tag, qreal width, const QColor& color) {
+        xml.writeEmptyElement(QStringLiteral("w:") + tag);
+        if (width > 0 && color.isValid()) {
+            xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("single"));
+            xml.writeAttribute(QStringLiteral("w:sz"), QString::number(qBound(2, qRound(width * 8), 96)));
+            xml.writeAttribute(QStringLiteral("w:space"), QStringLiteral("0"));
+            xml.writeAttribute(QStringLiteral("w:color"), color.name(QColor::HexRgb).mid(1).toUpper());
+        } else {
+            xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("none"));
+            xml.writeAttribute(QStringLiteral("w:sz"), QStringLiteral("0"));
+            xml.writeAttribute(QStringLiteral("w:space"), QStringLiteral("0"));
+            xml.writeAttribute(QStringLiteral("w:color"), QStringLiteral("auto"));
+        }
+    };
+    const auto writeShading = [&](const QColor& color) {
+        if (!color.isValid()) return;
+        xml.writeEmptyElement(QStringLiteral("w:shd"));
+        xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("clear"));
+        xml.writeAttribute(QStringLiteral("w:color"), QStringLiteral("auto"));
+        xml.writeAttribute(QStringLiteral("w:fill"), color.name(QColor::HexRgb).mid(1).toUpper());
+    };
+    xml.writeStartElement(QStringLiteral("w:tbl"));
+    xml.writeStartElement(QStringLiteral("w:tblPr"));
+    xml.writeEmptyElement(QStringLiteral("w:tblW"));
+    xml.writeAttribute(QStringLiteral("w:w"), QStringLiteral("5000"));
+    xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("pct"));
+    xml.writeStartElement(QStringLiteral("w:tblBorders"));
+    writeBorder(QStringLiteral("top"), style.outerBorder, style.outerColor);
+    writeBorder(QStringLiteral("left"), style.innerVertical > 0 ? style.outerBorder : 0, style.outerColor);
+    writeBorder(QStringLiteral("bottom"), style.outerBorder, style.outerColor);
+    writeBorder(QStringLiteral("right"), style.innerVertical > 0 ? style.outerBorder : 0, style.outerColor);
+    writeBorder(QStringLiteral("insideH"), style.innerHorizontal, style.innerHorizontalColor);
+    writeBorder(QStringLiteral("insideV"), style.innerVertical, style.innerVerticalColor);
+    xml.writeEndElement();
+    xml.writeEmptyElement(QStringLiteral("w:tblLayout"));
+    xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("fixed"));
+    xml.writeStartElement(QStringLiteral("w:tblCellMar"));
+    for (const auto* side : {"top", "left", "bottom", "right"}) {
+        xml.writeEmptyElement(QStringLiteral("w:") + QString::fromLatin1(side));
+        xml.writeAttribute(QStringLiteral("w:w"), QString::number(qRound(style.padding * 20)));
+        xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("dxa"));
+    }
+    xml.writeEndElement();
+    xml.writeEndElement();
+    xml.writeStartElement(QStringLiteral("w:tblGrid"));
+    for (int twips : columnTwips) {
+        xml.writeEmptyElement(QStringLiteral("w:gridCol"));
+        xml.writeAttribute(QStringLiteral("w:w"), QString::number(twips));
+    }
+    xml.writeEndElement();
+    const auto writeInlineRun = [&](const TableRun& run) {
+        xml.writeStartElement(QStringLiteral("w:r"));
+        xml.writeStartElement(QStringLiteral("w:rPr"));
+        const auto& f = run.inlineFormat;
+        if (f.bold) {
+            if (*f.bold) xml.writeEmptyElement(QStringLiteral("w:b"));
+            else wordValue(xml, u"w:b", QStringLiteral("0"));
+        }
+        if (f.italic) {
+            if (*f.italic) xml.writeEmptyElement(QStringLiteral("w:i"));
+            else wordValue(xml, u"w:i", QStringLiteral("0"));
+        }
+        if (f.underline) {
+            wordValue(xml, u"w:u", *f.underline ? QStringLiteral("single") : QStringLiteral("none"));
+        }
+        if (f.strike) {
+            if (*f.strike) xml.writeEmptyElement(QStringLiteral("w:strike"));
+            else wordValue(xml, u"w:strike", QStringLiteral("0"));
+        }
+        if (f.vertical == InlineOverride::Vertical::Superscript) wordValue(xml, u"w:vertAlign", QStringLiteral("superscript"));
+        else if (f.vertical == InlineOverride::Vertical::Subscript) wordValue(xml, u"w:vertAlign", QStringLiteral("subscript"));
+        else if (f.vertical == InlineOverride::Vertical::Normal) wordValue(xml, u"w:vertAlign", QStringLiteral("baseline"));
+        if (f.color.isValid()) wordValue(xml, u"w:color", f.color.name(QColor::HexRgb).mid(1).toUpper());
+        if (f.background.isValid()) {
+            xml.writeEmptyElement(QStringLiteral("w:shd"));
+            xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("clear"));
+            xml.writeAttribute(QStringLiteral("w:color"), QStringLiteral("auto"));
+            xml.writeAttribute(QStringLiteral("w:fill"), f.background.name(QColor::HexRgb).mid(1).toUpper());
+        }
+        xml.writeEndElement();
+        xml.writeStartElement(QStringLiteral("w:t"));
+        xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
+        xml.writeCharacters(run.text);
+        xml.writeEndElement();
+        xml.writeEndElement();
+    };
+    for (int row = 0; row < data.rows; ++row) {
+        xml.writeStartElement(QStringLiteral("w:tr"));
+        if (row < headerRows) {
+            xml.writeStartElement(QStringLiteral("w:trPr"));
+            xml.writeEmptyElement(QStringLiteral("w:tblHeader"));
+            xml.writeEndElement();
+        }
+        for (int column = 0; column < data.columns; ++column) {
+            const auto* cell = covering(row, column);
+            if (!cell) continue;
+            const bool anchor = cell->row == row && cell->column == column;
+            const int rowSpan = qBound(1, cell->rowSpan, data.rows - row);
+            const int columnSpan = qBound(1, cell->columnSpan, data.columns - column);
+            int widthTwips = 0;
+            for (int c = 0; c < columnSpan && column + c < columnTwips.size(); ++c) widthTwips += columnTwips.at(column + c);
+            xml.writeStartElement(QStringLiteral("w:tc"));
+            xml.writeStartElement(QStringLiteral("w:tcPr"));
+            xml.writeEmptyElement(QStringLiteral("w:tcW"));
+            xml.writeAttribute(QStringLiteral("w:w"), QString::number(widthTwips));
+            xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("dxa"));
+            if (columnSpan > 1) wordValue(xml, u"w:gridSpan", QString::number(columnSpan));
+            if (rowSpan > 1) {
+                xml.writeEmptyElement(QStringLiteral("w:vMerge"));
+                if (anchor) xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("restart"));
+            }
+            if (anchor && row < headerRows && row + rowSpan == headerRows && style.headerBorder > 0) {
+                xml.writeStartElement(QStringLiteral("w:tcBorders"));
+                writeBorder(QStringLiteral("bottom"), style.headerBorder, style.headerColor);
+                xml.writeEndElement();
+            }
+            if (anchor) {
+                if (row < headerRows && style.headerBackground.isValid()) {
+                    writeShading(style.headerBackground);
+                } else if (row >= headerRows && style.bandedBackground.isValid() && ((row - headerRows) % 2 == 1)) {
+                    writeShading(style.bandedBackground);
+                }
+            }
+            xml.writeEndElement();
+            if (anchor) {
+                const int defaultParagraph = row < headerRows ? style.headerParagraphStyleId : style.bodyParagraphStyleId;
+                const auto paragraphs = cell->paragraphs.isEmpty() ? QList<TableParagraph>{TableParagraph{}} : cell->paragraphs;
+                for (const auto& paragraph : paragraphs) {
+                    const int styleId = paragraph.paragraphStyleId >= 0 ? paragraph.paragraphStyleId : defaultParagraph;
+                    xml.writeStartElement(QStringLiteral("w:p"));
+                    xml.writeStartElement(QStringLiteral("w:pPr"));
+                    const QString wordStyle = styles.contains(styleId)
+                        ? exportedStyleId(styleId, replaceNormal)
+                        : (styleId == int(NoteStyles::Style::TableHeader) ? QStringLiteral("MedleyTableHeader")
+                           : styleId == int(NoteStyles::Style::TableBody) ? QStringLiteral("MedleyTableBody") : QStringLiteral("Normal"));
+                    wordValue(xml, u"w:pStyle", wordStyle);
+                    xml.writeEndElement();
+                    for (const auto& run : paragraph.runs) writeInlineRun(run);
+                    xml.writeEndElement();
+                }
+            }
+            xml.writeEndElement();
+        }
+        xml.writeEndElement();
+    }
+    xml.writeEndElement();
+    return !xml.hasError();
+}
+
 }
 
 struct WordNote::Package {
@@ -1679,7 +1862,27 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal, firstStyleId));
     }
     document.documentLayout()->documentSize();
-    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+    for (auto frameIt = document.rootFrame()->begin(); frameIt != document.rootFrame()->end(); ++frameIt) {
+        if (auto* frame = frameIt.currentFrame()) {
+            if (auto* table = qobject_cast<QTextTable*>(frame)) {
+                const auto tableData = TableStyles::content(*table);
+                for (const auto& cell : tableData.cells) {
+                    for (const auto& paragraph : cell.paragraphs) {
+                        if (paragraph.paragraphStyleId >= 0 && documentStyles.contains(paragraph.paragraphStyleId)) {
+                            usedStyles.insert(exportedStyleId(paragraph.paragraphStyleId, replaceNormal));
+                        }
+                    }
+                }
+                if (!writeTable(xml, *table, documentStyles, replaceNormal)) {
+                    error = message("有表格无法按 Word 模板导出。");
+                    return {};
+                }
+                previousWasList = false;
+            }
+            continue;
+        }
+        const auto block = frameIt.currentBlock();
+        if (!block.isValid()) continue;
         usedStyles.insert(exportedStyleId(block, documentStyles, replaceNormal));
         const bool isList = NoteStyles::styleOf(block) == Style::Checklist;
         if (isList && !previousWasList) {

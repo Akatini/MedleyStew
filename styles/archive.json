@@ -17,7 +17,9 @@
     "heading.level9": { "latex": "\\MedleyHeadingNine", "word": "Heading9" },
     "quote": { "latex": "\\MedleyQuote", "word": "Quote" },
     "quote.intense": { "latex": "\\MedleyIntenseQuote", "word": "IntenseQuote" },
-    "list.paragraph": { "latex": "\\MedleyListParagraph", "word": "ListParagraph" }
+    "list.paragraph": { "latex": "\\MedleyListParagraph", "word": "ListParagraph" },
+    "table.body": { "latex": "\\MedleyTableBody", "word": "MedleyTableBody" },
+    "table.header": { "latex": "\\MedleyTableHeader", "word": "MedleyTableHeader" }
   },
   "latexList": "ArchiveChecklist",
   "wordListNumbering": "10"

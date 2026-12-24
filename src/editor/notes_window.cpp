@@ -13,11 +13,13 @@
 #include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/table_styles.h"
 #include "formats/latex_project.h"
 #include "formats/medley_file.h"
 #include "formats/word_note.h"
 #include "style_card_list.h"
 #include "style_dialog.h"
+#include "table_style_dialog.h"
 #include "latex/latex_compiler.h"
 #include "review/review_pane.h"
 #include "settings/settings_dialog.h"
@@ -60,8 +62,10 @@
 #include <QSaveFile>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTextTable>
 #include <QWheelEvent>
 #include <QStringDecoder>
 #include <QTextBlock>
@@ -106,6 +110,36 @@ QPixmap pictureStyleSample(const ImageStyle& style)
         painter.drawLine(5, 10, 26, 10);
         painter.drawLine(5, 17, 45, 17);
         painter.fillRect(QRect(31, 3, 15, 10), QColor("#528475"));
+    }
+    return sample;
+}
+
+QPixmap tableStyleSample(const TableStyle& style)
+{
+    QPixmap sample(53, 21);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (style.headerBackground.isValid()) {
+        painter.fillRect(QRectF(4, 3, 45, 7), style.headerBackground);
+    }
+    if (style.bandedBackground.isValid()) {
+        painter.fillRect(QRectF(4, 10, 45, 8), style.bandedBackground);
+    }
+    const auto drawLine = [&](qreal width, const QColor& color, bool vertical, qreal pos) {
+        if (width <= 0 || !color.isValid()) return;
+        painter.setPen(QPen(color, qBound(0.8, width * 1.4, 2.4)));
+        if (vertical) painter.drawLine(QPointF(pos, 3), QPointF(pos, 18));
+        else painter.drawLine(QPointF(4, pos), QPointF(49, pos));
+    };
+    drawLine(style.outerBorder, style.outerColor, false, 3);
+    drawLine(style.outerBorder, style.outerColor, false, 18);
+    drawLine(style.outerBorder, style.outerColor, true, 4);
+    drawLine(style.outerBorder, style.outerColor, true, 49);
+    drawLine(style.headerBorder, style.headerColor, false, 10);
+    drawLine(style.innerHorizontal, style.innerHorizontalColor, false, 14);
+    for (qreal x = 15; x < 49; x += 11) {
+        drawLine(style.innerVertical, style.innerVerticalColor, true, x);
     }
     return sample;
 }
@@ -327,8 +361,33 @@ NotesWindow::NotesWindow(QWidget* parent)
     picture->setObjectName("insertImage");
     auto* imageSettings = new QPushButton(tr("图片设置"), insertTools);
     imageSettings->setObjectName("editImage");
+    auto* tableButton = new QPushButton(tr("表格"), insertTools);
+    tableButton->setObjectName("insertTable");
+    auto* tableOperations = new QToolButton(insertTools);
+    tableOperations->setObjectName("tableOperations");
+    tableOperations->setText(tr("表格操作"));
+    tableOperations->setPopupMode(QToolButton::InstantPopup);
+    auto* tableMenu = new QMenu(tableOperations);
+    const auto addTableAction = [&](const QString& text, TableOperation operation) {
+        tableMenu->addAction(text, this, [this, operation] {
+            performTableOperation(operation);
+        });
+    };
+    addTableAction(tr("在上方插入行"), TableOperation::InsertRowAbove);
+    addTableAction(tr("在下方插入行"), TableOperation::InsertRowBelow);
+    addTableAction(tr("在左侧插入列"), TableOperation::InsertColumnLeft);
+    addTableAction(tr("在右侧插入列"), TableOperation::InsertColumnRight);
+    tableMenu->addSeparator();
+    addTableAction(tr("删除当前行"), TableOperation::DeleteRow);
+    addTableAction(tr("删除当前列"), TableOperation::DeleteColumn);
+    tableMenu->addSeparator();
+    addTableAction(tr("合并单元格"), TableOperation::MergeCells);
+    addTableAction(tr("拆分单元格"), TableOperation::SplitCell);
+    tableOperations->setMenu(tableMenu);
     insertRow->addWidget(picture);
     insertRow->addWidget(imageSettings);
+    insertRow->addWidget(tableButton);
+    insertRow->addWidget(tableOperations);
     insertRow->addStretch();
     layout->addWidget(insertTools);
     insertTools->hide();
@@ -336,6 +395,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(picture, &QPushButton::clicked, this, &NotesWindow::insertImage);
     connect(editor_, &PagedEditor::imagePasted, this, &NotesWindow::pasteImage);
     connect(imageSettings, &QPushButton::clicked, this, &NotesWindow::editImage);
+    connect(tableButton, &QPushButton::clicked, this, &NotesWindow::insertTable);
 
     auto* layoutTools = new QWidget(frame);
     layoutTools->setObjectName("layoutTools");
@@ -361,7 +421,13 @@ NotesWindow::NotesWindow(QWidget* parent)
     showBreakMarkers->setCheckable(true);
     connect(showBreakMarkers, &QAction::toggled, editor_, &PagedEditor::setBreakMarkersVisible);
     breaksButton->setMenu(breaksMenu);
+    tableGuidesToggle_ = new QCheckBox(tr("显示表格辅助虚线"), layoutTools);
+    tableGuidesToggle_->setObjectName("tableGuides");
+    tableGuidesToggle_->setChecked(true);
+    tableGuidesToggle_->setToolTip(tr("表格样式没有绘制网格线时，在编辑区用虚线辅助查看单元格边界；虚线不会导出或打印。"));
+    connect(tableGuidesToggle_, &QCheckBox::toggled, editor_, &PagedEditor::setTableGuidesVisible);
     layoutRow->addWidget(breaksButton);
+    layoutRow->addWidget(tableGuidesToggle_);
     layoutRow->addStretch();
     layout->addWidget(layoutTools);
     layoutTools->hide();
@@ -379,9 +445,11 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* categoryGroup = new QButtonGroup(categories);
     paragraphStylesButton_ = new QPushButton(tr("段落"), categories);
     pictureStylesButton_ = new QPushButton(tr("图片"), categories);
+    tableStylesButton_ = new QPushButton(tr("表格"), categories);
     paragraphStylesButton_->setObjectName("paragraphStyles");
     pictureStylesButton_->setObjectName("pictureStyles");
-    for (auto* button : {paragraphStylesButton_, pictureStylesButton_}) {
+    tableStylesButton_->setObjectName("tableStyles");
+    for (auto* button : {paragraphStylesButton_, pictureStylesButton_, tableStylesButton_}) {
         button->setCheckable(true);
         categoryGroup->addButton(button);
         categoryRow->addWidget(button);
@@ -410,7 +478,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         auto order = visibleStyleIds_;
         order.move(from, to);
         auto& document = *editor_->document();
-        if (pictureStyleCategory_) ImageStyles::setOrder(document, order);
+        if (galleryCategory_ == GalleryCategory::Picture) ImageStyles::setOrder(document, order);
+        else if (galleryCategory_ == GalleryCategory::Table) TableStyles::setOrder(document, order);
         else NoteStyles::setStyleOrder(document, order);
         updateStyleGallery();
     });
@@ -449,8 +518,11 @@ NotesWindow::NotesWindow(QWidget* parent)
     clearStyleButton_ = clearStyle;
     clearStyle->setObjectName("clearStyle");
     connect(clearStyle, &QPushButton::clicked, this, [this] {
-        if (pictureStyleCategory_) {
+        if (galleryCategory_ == GalleryCategory::Picture) {
             ImageStyles::clear(DocumentImage::currentSelection(editor_->textCursor()));
+            updateStyleGallery();
+        } else if (galleryCategory_ == GalleryCategory::Table) {
+            TableStyles::clearStyle(editor_->textCursor());
             updateStyleGallery();
         } else {
             NoteStyles::clearStyle(editor_->textCursor());
@@ -471,8 +543,9 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
     });
     connect(styleCards_, &QButtonGroup::idClicked, this, &NotesWindow::applySelectedStyle);
-    connect(paragraphStylesButton_, &QPushButton::clicked, this, [this] { setPictureStyleCategory(false); });
-    connect(pictureStylesButton_, &QPushButton::clicked, this, [this] { setPictureStyleCategory(true); });
+    connect(paragraphStylesButton_, &QPushButton::clicked, this, [this] { setGalleryCategory(GalleryCategory::Paragraph); });
+    connect(pictureStylesButton_, &QPushButton::clicked, this, [this] { setGalleryCategory(GalleryCategory::Picture); });
+    connect(tableStylesButton_, &QPushButton::clicked, this, [this] { setGalleryCategory(GalleryCategory::Table); });
     qApp->installEventFilter(this);
     connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive && !styleDialogActive_) {
@@ -1124,6 +1197,7 @@ bool NotesWindow::saveNote(bool choosePath)
     const bool hasParagraphHoverColors = !NoteStyles::paragraphHoverColorOverrides(*editor_->document()).isEmpty();
     const bool canSaveWord = wordNote_ && !hasPictureStyles && !hasParagraphHoverColors
         && !NoteStyles::hasCustomStyleOrder(*editor_->document())
+        && !NoteStyles::hasTables(*editor_->document())
         && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && !hasPictureStyles && extension == QStringLiteral("tex"))
@@ -1340,6 +1414,186 @@ void NotesWindow::editImage()
     cursor.endEditBlock();
     editor_->setTextCursor(selection);
     editor_->setFocus();
+}
+
+void NotesWindow::insertTable()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("插入表格"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* rowLayout = new QHBoxLayout;
+    auto* rowLabel = new QLabel(tr("行数"), &dialog);
+    auto* rows = new QSpinBox(&dialog);
+    rows->setRange(1, 100);
+    rows->setValue(3);
+    auto* columnLabel = new QLabel(tr("列数"), &dialog);
+    auto* columns = new QSpinBox(&dialog);
+    columns->setRange(1, 50);
+    columns->setValue(3);
+    rowLayout->addWidget(rowLabel);
+    rowLayout->addWidget(rows);
+    rowLayout->addSpacing(12);
+    rowLayout->addWidget(columnLabel);
+    rowLayout->addWidget(columns);
+    rowLayout->addStretch();
+    layout->addLayout(rowLayout);
+    auto* header = new QCheckBox(tr("首行作为表头"), &dialog);
+    header->setChecked(true);
+    layout->addWidget(header);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("插入"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    auto& document = *editor_->document();
+    QTextCursor transaction(&document);
+    transaction.beginEditBlock();
+    const auto inserted = TableStyles::insert(document, editor_->textCursor(), rows->value(), columns->value(),
+        header->isChecked(), TableStyles::defaultStyleId(document));
+    transaction.endEditBlock();
+    editor_->setTextCursor(inserted);
+    editor_->setFocus();
+    updateStyleGallery();
+}
+
+void NotesWindow::performTableOperation(TableOperation operation)
+{
+    auto cursor = editor_->textCursor();
+    auto* table = cursor.currentTable();
+    if (!table) {
+        return;
+    }
+    auto cell = table->cellAt(cursor);
+    if (!cell.isValid()) {
+        return;
+    }
+    const int row = cell.row();
+    const int column = cell.column();
+    const int styleId = TableStyles::styleIdOf(*table);
+    cursor.beginEditBlock();
+    const auto adjustInsertedColumn = [&](int at) {
+        auto format = table->format();
+        const auto constraints = format.columnWidthConstraints();
+        if (constraints.size() == table->columns()) return;
+        if (constraints.size() != table->columns() - 1) return;
+        QList<qreal> weights;
+        for (const auto& constraint : constraints) {
+            weights.append(constraint.type() == QTextLength::VariableLength ? 1.0 : qMax(0.01, constraint.rawValue()));
+        }
+        weights.insert(qBound(0, at, weights.size()), 1.0);
+        qreal total = 0;
+        for (qreal weight : weights) total += weight;
+        QList<QTextLength> updated;
+        for (qreal weight : weights) {
+            updated.append(QTextLength(QTextLength::PercentageLength, weight * 100.0 / total));
+        }
+        format.setColumnWidthConstraints(updated);
+        table->setFormat(format);
+    };
+    const auto adjustRemovedColumn = [&](int at) {
+        auto format = table->format();
+        const auto constraints = format.columnWidthConstraints();
+        if (constraints.size() != table->columns() + 1 || at < 0 || at >= constraints.size()) return;
+        QList<qreal> weights;
+        for (int index = 0; index < constraints.size(); ++index) {
+            if (index == at) continue;
+            const auto& constraint = constraints.at(index);
+            weights.append(constraint.type() == QTextLength::VariableLength ? 1.0 : qMax(0.01, constraint.rawValue()));
+        }
+        qreal total = 0;
+        for (qreal weight : weights) total += weight;
+        QList<QTextLength> updated;
+        for (qreal weight : weights) {
+            updated.append(QTextLength(QTextLength::PercentageLength, weight * 100.0 / total));
+        }
+        format.setColumnWidthConstraints(updated);
+        table->setFormat(format);
+    };
+    int targetRow = row;
+    int targetColumn = column;
+    switch (operation) {
+    case TableOperation::InsertRowAbove:
+        table->insertRows(row, 1);
+        targetRow = row;
+        break;
+    case TableOperation::InsertRowBelow:
+        targetRow = row + cell.rowSpan();
+        table->insertRows(targetRow, 1);
+        break;
+    case TableOperation::InsertColumnLeft:
+        table->insertColumns(column, 1);
+        adjustInsertedColumn(column);
+        targetColumn = column;
+        break;
+    case TableOperation::InsertColumnRight:
+        targetColumn = column + cell.columnSpan();
+        table->insertColumns(targetColumn, 1);
+        adjustInsertedColumn(targetColumn);
+        break;
+    case TableOperation::DeleteRow:
+        if (table->rows() <= 1) {
+            cursor.endEditBlock();
+            return;
+        }
+        table->removeRows(row, 1);
+        targetRow = qMin(row, table->rows() - 1);
+        break;
+    case TableOperation::DeleteColumn:
+        if (table->columns() <= 1) {
+            cursor.endEditBlock();
+            return;
+        }
+        table->removeColumns(column, 1);
+        adjustRemovedColumn(column);
+        targetColumn = qMin(column, table->columns() - 1);
+        break;
+    case TableOperation::MergeCells: {
+        if (!cursor.hasSelection()) {
+            cursor.endEditBlock();
+            return;
+        }
+        const auto startCell = table->cellAt(cursor.selectionStart());
+        const auto endCell = table->cellAt(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
+        if (!startCell.isValid() || !endCell.isValid()) {
+            cursor.endEditBlock();
+            return;
+        }
+        const int firstRow = qMin(startCell.row(), endCell.row());
+        const int lastRow = qMax(startCell.row() + startCell.rowSpan() - 1, endCell.row() + endCell.rowSpan() - 1);
+        const int firstColumn = qMin(startCell.column(), endCell.column());
+        const int lastColumn = qMax(startCell.column() + startCell.columnSpan() - 1, endCell.column() + endCell.columnSpan() - 1);
+        if (firstRow == lastRow && firstColumn == lastColumn) {
+            cursor.endEditBlock();
+            return;
+        }
+        table->mergeCells(firstRow, firstColumn, lastRow - firstRow + 1, lastColumn - firstColumn + 1);
+        targetRow = firstRow;
+        targetColumn = firstColumn;
+        break;
+    }
+    case TableOperation::SplitCell:
+        if (cell.rowSpan() <= 1 && cell.columnSpan() <= 1) {
+            cursor.endEditBlock();
+            return;
+        }
+        table->splitCell(row, column, 1, 1);
+        targetRow = row;
+        targetColumn = column;
+        break;
+    }
+    TableStyles::applyStyle(*table, styleId);
+    cursor.endEditBlock();
+    const auto target = table->cellAt(qBound(0, targetRow, table->rows() - 1),
+        qBound(0, targetColumn, table->columns() - 1));
+    if (target.isValid()) {
+        editor_->setTextCursor(target.firstCursorPosition());
+    }
+    editor_->setFocus();
+    updateStyleGallery();
 }
 
 void NotesWindow::exportWord(bool preserveOriginal)
@@ -1582,8 +1836,12 @@ QPushButton* NotesWindow::createStyleCard(QWidget* parent, const QString& label,
 
 void NotesWindow::editStyle(int id)
 {
-    if (pictureStyleCategory_) {
+    if (galleryCategory_ == GalleryCategory::Picture) {
         editImageStyle(id);
+        return;
+    }
+    if (galleryCategory_ == GalleryCategory::Table) {
+        editTableStyle(id);
         return;
     }
     const QScopedValueRollback editingStyle(styleDialogActive_, true);
@@ -1631,11 +1889,65 @@ void NotesWindow::editImageStyle(int id)
     if (expandedStyles_->isHidden()) editor_->setFocus();
 }
 
-void NotesWindow::setPictureStyleCategory(bool pictures)
+void NotesWindow::editTableStyle(int id)
 {
-    if (pictureStyleCategory_ == pictures) return;
-    pictureStyleCategory_ = pictures;
-    (pictures ? pictureStylesButton_ : paragraphStylesButton_)->setChecked(true);
+    const QScopedValueRollback editingStyle(styleDialogActive_, true);
+    auto& document = *editor_->document();
+    const auto styles = TableStyles::library(document);
+    auto* table = editor_->textCursor().currentTable();
+    TableStyle initial;
+    if (id > 0 && styles.contains(id)) {
+        initial = styles.value(id);
+    } else {
+        const int baseId = table ? TableStyles::styleIdOf(*table) : TableStyles::defaultStyleId(document);
+        initial = TableStyles::style(document, baseId > 0 ? baseId : TableStyles::defaultStyleId(document));
+        if (id <= 0) initial.name.clear();
+    }
+    QMap<int, QString> names;
+    const auto paragraphStyles = NoteStyles::documentStyles(document);
+    for (auto it = paragraphStyles.cbegin(); it != paragraphStyles.cend(); ++it) {
+        const QString name = it.value().name.trimmed();
+        if (!name.isEmpty()) names.insert(it.key(), name);
+    }
+    for (auto it = paragraphStyleNames_.cbegin(); it != paragraphStyleNames_.cend(); ++it) {
+        if (!names.contains(it.key())) names.insert(it.key(), it.value());
+    }
+    names.insert(0, names.value(0, tr("正文")));
+    names.insert(int(Style::TableBody), tr("表格文字"));
+    names.insert(int(Style::TableHeader), tr("表头"));
+    if (!names.contains(initial.headerParagraphStyleId)) {
+        names.insert(initial.headerParagraphStyleId, tr("段落样式 %1").arg(initial.headerParagraphStyleId));
+    }
+    if (!names.contains(initial.bodyParagraphStyleId)) {
+        names.insert(initial.bodyParagraphStyleId, tr("段落样式 %1").arg(initial.bodyParagraphStyleId));
+    }
+    QList<QPair<int, QString>> options;
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        options.append({it.key(), it.value()});
+    }
+    if (const auto updated = ::editTableStyle(this, initial, styles, id, options)) {
+        QTextCursor transaction(&document);
+        transaction.beginEditBlock();
+        const int saved = TableStyles::save(document, id, *updated);
+        if (saved > 0 && id <= 0 && table) {
+            TableStyles::assignStyle(*table, saved);
+        }
+        transaction.endEditBlock();
+        if (saved <= 0) {
+            QMessageBox::information(this, tr("表格样式"), tr("样式库已满，无法保存新样式。"));
+        }
+        updateStyleGallery();
+    }
+    if (expandedStyles_->isHidden()) editor_->setFocus();
+}
+
+void NotesWindow::setGalleryCategory(GalleryCategory category)
+{
+    if (galleryCategory_ == category) return;
+    galleryCategory_ = category;
+    auto* button = category == GalleryCategory::Picture ? pictureStylesButton_
+        : category == GalleryCategory::Table ? tableStylesButton_ : paragraphStylesButton_;
+    button->setChecked(true);
     setStyleListExpanded(false);
     compactStyleOffset_ = 0;
     browsingCompactStyles_ = false;
@@ -1645,8 +1957,12 @@ void NotesWindow::setPictureStyleCategory(bool pictures)
 int NotesWindow::selectedGalleryStyle() const
 {
     const auto cursor = editor_->textCursor();
-    if (pictureStyleCategory_) {
+    if (galleryCategory_ == GalleryCategory::Picture) {
         return ImageStyles::styleId(DocumentImage::currentSelection(cursor));
+    }
+    if (galleryCategory_ == GalleryCategory::Table) {
+        auto* table = cursor.currentTable();
+        return table ? TableStyles::styleIdOf(*table) : 0;
     }
     return NoteStyles::styleIdOf(editor_->document()->findBlock(cursor.selectionStart()));
 }
@@ -1761,10 +2077,23 @@ void NotesWindow::focusEditor(Qt::FocusReason reason)
 
 void NotesWindow::applySelectedStyle(int id)
 {
-    if (pictureStyleCategory_) {
+    if (galleryCategory_ == GalleryCategory::Picture) {
         auto image = DocumentImage::currentSelection(editor_->textCursor());
         if (!image.isNull()) {
             editor_->setTextCursor(ImageStyles::apply(image, id));
+            if (expandedStyles_->isHidden()) editor_->setFocus();
+        }
+        updateStyleGallery();
+        return;
+    }
+    if (galleryCategory_ == GalleryCategory::Table) {
+        auto cursor = editor_->textCursor();
+        if (auto* table = cursor.currentTable()) {
+            QTextCursor transaction(editor_->document());
+            transaction.beginEditBlock();
+            TableStyles::applyStyle(*table, id);
+            transaction.endEditBlock();
+            editor_->setTextCursor(cursor);
             if (expandedStyles_->isHidden()) editor_->setFocus();
         }
         updateStyleGallery();
@@ -1783,18 +2112,23 @@ void NotesWindow::applySelectedStyle(int id)
 void NotesWindow::updateStyleGallery()
 {
     const auto cursor = editor_->textCursor();
-    const bool isPicture = !DocumentImage::currentSelection(cursor).isNull();
-    if (styleTargetIsPicture_ != isPicture) {
-        styleTargetIsPicture_ = isPicture;
-        if (pictureStyleCategory_ != isPicture) {
-            setPictureStyleCategory(isPicture);
+    GalleryCategory target = GalleryCategory::Paragraph;
+    if (!DocumentImage::currentSelection(cursor).isNull()) {
+        target = GalleryCategory::Picture;
+    } else if (cursor.currentTable()) {
+        target = GalleryCategory::Table;
+    }
+    if (styleTargetCategory_ != target) {
+        styleTargetCategory_ = target;
+        if (galleryCategory_ != target) {
+            setGalleryCategory(target);
             return;
         }
     }
     auto block = editor_->document()->findBlock(cursor.selectionStart());
     const int selected = selectedGalleryStyle();
     bool mixed = false;
-    if (!pictureStyleCategory_ && cursor.hasSelection()) {
+    if (galleryCategory_ == GalleryCategory::Paragraph && cursor.hasSelection()) {
         for (block = block.next(); block.isValid() && block.position() < cursor.selectionEnd(); block = block.next()) {
             if (NoteStyles::styleIdOf(block) != selected) {
                 mixed = true;
@@ -1804,7 +2138,10 @@ void NotesWindow::updateStyleGallery()
     }
     auto paragraphStyles = NoteStyles::documentStyles(*editor_->document());
     auto galleryStyles = paragraphStyles;
-    const auto pictureStyles = pictureStyleCategory_ ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
+    const auto pictureStyles = galleryCategory_ == GalleryCategory::Picture
+        ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
+    const auto tableStyles = galleryCategory_ == GalleryCategory::Table
+        ? TableStyles::library(*editor_->document()) : QMap<int, TableStyle>{};
     if (wordNote_) {
         galleryStyles.removeIf([this](auto entry) { return !wordNote_->isGalleryStyle(entry.key()); });
     }
@@ -1812,7 +2149,8 @@ void NotesWindow::updateStyleGallery()
         const auto addBuiltIn = [this, &paragraphStyles, &galleryStyles](int id) {
             static const QStringList names{tr("正文"), tr("标题"), tr("副标题"), tr("小标题"), tr("落款"),
                 tr("编号清单"), tr("无间隔"), tr("标题 2"), tr("标题 3"), tr("标题 4"), tr("标题 5"),
-                tr("标题 6"), tr("标题 7"), tr("标题 8"), tr("标题 9"), tr("引用"), tr("明显引用"), tr("列表段落")};
+                tr("标题 6"), tr("标题 7"), tr("标题 8"), tr("标题 9"), tr("引用"), tr("明显引用"), tr("列表段落"),
+                tr("表格文字"), tr("表头")};
             if (id < 0 || id >= names.size() || paragraphStyles.contains(id)) return;
             auto setting = NoteStyles::styleSettings(*editor_->document(), id);
             setting.name = names.at(id);
@@ -1832,9 +2170,15 @@ void NotesWindow::updateStyleGallery()
         paragraphStyleNames_.insert(id, NoteStyles::styleDisplayName(id, paragraphStyles.value(id), journal));
     }
     refreshParagraphHoverPalette();
-    const auto styles = pictureStyleCategory_ ? QMap<int, NoteStyles::StyleSettings>{} : galleryStyles;
-    const auto availableIds = pictureStyleCategory_ ? ImageStyles::order(*editor_->document())
-        : NoteStyles::styleOrder(*editor_->document(), galleryStyles);
+
+    QList<int> availableIds;
+    if (galleryCategory_ == GalleryCategory::Picture) {
+        availableIds = ImageStyles::order(*editor_->document());
+    } else if (galleryCategory_ == GalleryCategory::Table) {
+        availableIds = TableStyles::order(*editor_->document());
+    } else {
+        availableIds = NoteStyles::styleOrder(*editor_->document(), galleryStyles);
+    }
     for (auto* card : styleCards_->buttons()) {
         const int id = styleCards_->id(card);
         if (!availableIds.contains(id)) {
@@ -1853,14 +2197,21 @@ void NotesWindow::updateStyleGallery()
         card->setChecked(!mixed && id == selected);
         auto* sample = card->findChild<QLabel*>("styleSample");
         QString name;
-        if (pictureStyleCategory_) {
+        if (galleryCategory_ == GalleryCategory::Picture) {
+            card->setEnabled(true);
             const auto& style = pictureStyles[id];
             name = style.name;
             sample->setPixmap(pictureStyleSample(style));
             sample->setStyleSheet({});
+        } else if (galleryCategory_ == GalleryCategory::Table) {
+            card->setEnabled(true);
+            const auto& style = tableStyles[id];
+            name = style.name;
+            sample->setPixmap(tableStyleSample(style));
+            sample->setStyleSheet({});
         } else {
             card->setEnabled(true);
-            const auto& style = styles[id];
+            const auto& style = galleryStyles[id];
             name = NoteStyles::styleDisplayName(id, style, journal);
             auto font = NoteStyles::characterFormat(style).font();
             font.setPointSizeF(qMin(font.pointSizeF(), 22.0));
@@ -1874,7 +2225,13 @@ void NotesWindow::updateStyleGallery()
         label->setText(label->fontMetrics().elidedText(name, Qt::ElideRight, card->width() - 10));
     }
     modifyStyleButton_->setEnabled(availableIds.contains(selected));
-    clearStyleButton_->setEnabled(!pictureStyleCategory_ || pictureStyles.contains(selected));
+    if (galleryCategory_ == GalleryCategory::Picture) {
+        clearStyleButton_->setEnabled(pictureStyles.contains(selected));
+    } else if (galleryCategory_ == GalleryCategory::Table) {
+        clearStyleButton_->setEnabled(cursor.currentTable() != nullptr);
+    } else {
+        clearStyleButton_->setEnabled(true);
+    }
     if (availableIds != visibleStyleIds_) {
         QList<QAbstractButton*> cards;
         for (int id : availableIds) cards.append(styleCards_->button(id));
@@ -1901,8 +2258,10 @@ void NotesWindow::updateStyleGallery()
 
 void NotesWindow::updateCompactStyles()
 {
-    const auto image = pictureStyleCategory_ ? DocumentImage::currentSelection(editor_->textCursor()) : QTextCursor{};
-    const auto pictures = pictureStyleCategory_ ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
+    const auto image = galleryCategory_ == GalleryCategory::Picture
+        ? DocumentImage::currentSelection(editor_->textCursor()) : QTextCursor{};
+    const auto pictures = galleryCategory_ == GalleryCategory::Picture
+        ? ImageStyles::library(*editor_->document()) : ImageStyles::Library{};
     for (int index = 0; index < compactStyleCards_.size(); ++index) {
         auto* card = compactStyleCards_.at(index);
         const int position = compactStyleOffset_ + index;
@@ -1916,14 +2275,18 @@ void NotesWindow::updateCompactStyles()
         auto* quickSample = card->findChild<QLabel*>("styleSample");
         card->setProperty("styleId", id);
         card->setAccessibleName(original->accessibleName());
-        card->setEnabled(!pictureStyleCategory_ || ImageStyles::canApply(image, pictures.value(id)));
+        card->setEnabled(galleryCategory_ != GalleryCategory::Picture || ImageStyles::canApply(image, pictures.value(id)));
         card->setChecked(original->isChecked());
         auto font = originalSample->font();
         font.setPointSizeF(qMin(font.pointSizeF(), 14.0));
         quickSample->setFont(font);
-        if (pictureStyleCategory_) quickSample->setPixmap(originalSample->pixmap().scaledToHeight(16, Qt::SmoothTransformation));
-        else quickSample->setText(originalSample->text());
-        quickSample->setStyleSheet(originalSample->styleSheet());
+        if (galleryCategory_ == GalleryCategory::Picture || galleryCategory_ == GalleryCategory::Table) {
+            quickSample->setPixmap(originalSample->pixmap().scaledToHeight(16, Qt::SmoothTransformation));
+            quickSample->setStyleSheet({});
+        } else {
+            quickSample->setText(originalSample->text());
+            quickSample->setStyleSheet(originalSample->styleSheet());
+        }
         card->setToolTip(original->toolTip());
         card->findChild<QLabel*>("styleName")->setText(original->findChild<QLabel*>("styleName")->text());
     }

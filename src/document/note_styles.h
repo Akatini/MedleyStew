@@ -23,7 +23,8 @@ namespace NoteStyles {
 
 enum class Style {
     Body, Title, Subtitle, Heading, Note, Checklist, NoSpacing, Heading2, Heading3, Heading4, Heading5,
-    Heading6, Heading7, Heading8, Heading9, Quote, IntenseQuote, ListParagraph
+    Heading6, Heading7, Heading8, Heading9, Quote, IntenseQuote, ListParagraph,
+    TableBody, TableHeader
 };
 
 struct Run {
@@ -124,5 +125,6 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines = null
 bool fromLatex(QTextDocument& document, QString source, bool keepHistory = false, QString* upgradedSource = nullptr,
                const ProjectFiles& resources = {});
 bool hasImages(const QTextDocument& document);
+bool hasTables(const QTextDocument& document);
 
 }

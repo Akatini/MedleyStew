@@ -23,6 +23,11 @@ set(medley_document_sources
     src/document/paragraph_layout.h
     src/document/project_files.h
     src/document/style_order.h
+    src/document/table_clipboard.cpp
+    src/document/table_clipboard.h
+    src/document/table_content.h
+    src/document/table_styles.cpp
+    src/document/table_styles.h
     src/formats/latex_project.cpp
     src/formats/latex_project.h
     src/formats/medley_file.cpp
@@ -63,6 +68,8 @@ qt_add_executable(MedleyStew WIN32
     src/editor/page_navigation.h
     src/editor/style_dialog.cpp
     src/editor/style_dialog.h
+    src/editor/table_style_dialog.cpp
+    src/editor/table_style_dialog.h
     src/editor/paragraph_hover_highlight.cpp
     src/editor/paragraph_hover_highlight.h
     src/editor/paragraph_hover_palette.cpp
