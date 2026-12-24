@@ -8,8 +8,9 @@
 
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QLabel;
-class QMenu;
+class QPushButton;
 class QSpinBox;
 class QTextDocument;
 class QToolButton;
@@ -22,6 +23,7 @@ class PageHeaderFooterPanel final : public QWidget
 
 public:
     explicit PageHeaderFooterPanel(QWidget* parent = nullptr);
+    ~PageHeaderFooterPanel() override;
 
     void setDocument(QTextDocument* document);
     void setCursorPosition(int position);
@@ -30,14 +32,23 @@ public:
 signals:
     void documentModified();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     void commitScript();
     void updateStatus();
+    void updateSummary();
     void applyNumbering(const std::function<void(PageHeaderFooter::PageNumbering&)>& edit);
-    void rebuildPresetMenu();
+    void toggleSettingsPopup();
+    void hideSettingsPopup();
+    void positionSettingsPopup();
+    void rebuildPresetCombo();
     void applyPresetExpression(const QString& expression);
     void saveCurrentPreset();
-    void removePreset(const QString& name);
+    void deletePreset();
+    void toggleHelp();
 
     QTextDocument* document_ = nullptr;
     int cursorPosition_ = 0;
@@ -45,12 +56,16 @@ private:
     bool updating_ = false;
 
     QLabel* sectionInfo_ = nullptr;
+    QLabel* summary_ = nullptr;
+    QToolButton* settingsButton_ = nullptr;
+    QFrame* popup_ = nullptr;
+    QToolButton* helpToggle_ = nullptr;
+    QFrame* helpPanel_ = nullptr;
+    QComboBox* presetCombo_ = nullptr;
+    QPushButton* savePresetButton_ = nullptr;
+    QPushButton* deletePresetButton_ = nullptr;
     FooterExpressionEdit* expression_ = nullptr;
-    QToolButton* presetButton_ = nullptr;
-    QMenu* presetMenu_ = nullptr;
-    QMenu* helpMenu_ = nullptr;
     QLabel* status_ = nullptr;
-    QLabel* wordStatus_ = nullptr;
     QCheckBox* restart_ = nullptr;
     QSpinBox* startNumber_ = nullptr;
     QComboBox* format_ = nullptr;

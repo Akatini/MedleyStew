@@ -963,6 +963,32 @@ NotesWindow::NotesWindow(QWidget* parent)
             color: #8a5a18; background: #fff6e7; border-color: #e2c08e; font-weight: 600;
         }
         QLabel#footerWordStatus[state="error"] { color: #b03d32; background: #fff2ef; border-color: #e0b0aa; }
+        QLabel#footerSummary { color: #506962; font-size: 12px; }
+        QToolButton#footerSettingsButton {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 5px; padding: 4px 10px; font-size: 12px;
+        }
+        QToolButton#footerSettingsButton:hover { background: #eaf1ec; }
+        QToolButton#footerSettingsButton::menu-indicator { image: none; width: 0; }
+        QFrame#footerSettingsPopup { background: #f8faf8; border: 1px solid #b8c9c0; border-radius: 8px; }
+        QFrame#footerSettingsPopup QComboBox, QFrame#footerSettingsPopup QSpinBox {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 4px; padding: 3px 5px; font-size: 12px;
+        }
+        QComboBox#footerPresetCombo { min-height: 24px; }
+        QPushButton#footerPresetSave, QPushButton#footerPresetDelete {
+            background: #fffefa; color: #253431; border: 1px solid #dbe4de;
+            border-radius: 5px; padding: 4px 9px; font-size: 12px;
+        }
+        QPushButton#footerPresetSave:hover, QPushButton#footerPresetDelete:hover { background: #eaf1ec; }
+        QPushButton#footerPresetDelete:disabled { color: #84918a; }
+        QToolButton#footerHelpToggle {
+            background: #fffefa; color: #285c4e; border: 1px solid #b8c9c0;
+            border-radius: 9px; padding: 2px 9px; font-size: 12px;
+        }
+        QToolButton#footerHelpToggle:hover, QToolButton#footerHelpToggle:checked { background: #eaf1ec; }
+        QFrame#footerHelpPanel { background: #fffefa; border: 1px solid #dbe4de; border-radius: 6px; }
+        QLabel#footerHelpLabel { background: #fffefa; color: #253431; }
         QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;

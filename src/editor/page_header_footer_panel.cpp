@@ -1,19 +1,25 @@
 #include "page_header_footer_panel.h"
 #include "settings/user_settings.h"
 
+#include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
+#include <QEvent>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
 #include <QSyntaxHighlighter>
@@ -23,7 +29,6 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QVBoxLayout>
-#include <QWidgetAction>
 
 namespace {
 
@@ -77,15 +82,13 @@ th { color: #34443d; text-align: left; }
 td { vertical-align: top; }
 </style>
 <b>页脚写法</b><br>
-直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中，例如：<br>
-<code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
-用布局函数指定左 / 中 / 右，可以多行书写：<br>
+直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中：<code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
+用布局函数指定左 / 中 / 右，可多行书写：<br>
 <code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
-同时使用多栏：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
-可用 <code>left()</code>、<code>middle()</code>、<code>right()</code>；<b>不能互相嵌套</b>，例如不允许 <code>left(right("x"))</code>。<br>
-格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
+多栏组合：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
+<code>left()</code>、<code>middle()</code>、<code>right()</code> <b>不能互相嵌套</b>；格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>。<br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-也兼容 Python 风格完整表达式。点击右侧“预设”可选择内置设计，也可把当前代码保存为自定义预设，悬停预设可查看代码。<br><br>
+也兼容 Python 风格完整表达式。预设可悬停查看代码，也可保存当前代码为自定义预设。<br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="4">
 <tr><th>变量</th><th>含义</th><th>示例</th></tr>
@@ -134,121 +137,177 @@ public:
     }
 };
 
+class FooterPresetCombo final : public QComboBox
+{
+public:
+    explicit FooterPresetCombo(QWidget* parent = nullptr) : QComboBox(parent)
+    {
+        setObjectName(QStringLiteral("footerPresetCombo"));
+        setPlaceholderText(tr("选择预设…"));
+        setMaxVisibleItems(16);
+        view()->setMouseTracking(true);
+        view()->viewport()->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == view()->viewport()) {
+            if (event->type() == QEvent::MouseMove) {
+                auto* mouse = static_cast<QMouseEvent*>(event);
+                const auto index = view()->indexAt(mouse->position().toPoint());
+                const auto code = index.isValid() ? index.data(Qt::UserRole).toString() : QString{};
+                if (code.isEmpty()) QToolTip::hideText();
+                else QToolTip::showText(QCursor::pos() + QPoint(14, 18), code, view());
+            } else if (event->type() == QEvent::Leave) {
+                QToolTip::hideText();
+            } else if (event->type() == QEvent::MouseButtonPress) {
+                QToolTip::hideText();
+            }
+        }
+        return QComboBox::eventFilter(watched, event);
+    }
+};
+
 PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("pageHeaderFooterPanel"));
-    auto* layout = new QVBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(18, 7, 18, 8);
-    layout->setSpacing(5);
+    layout->setSpacing(8);
 
-    auto* top = new QHBoxLayout;
-    top->setSpacing(8);
     auto* title = new QLabel(tr("页眉页脚"), this);
     title->setObjectName(QStringLiteral("pagePanelTitle"));
     sectionInfo_ = new QLabel(this);
     sectionInfo_->setObjectName(QStringLiteral("pagePanelHint"));
+    summary_ = new QLabel(this);
+    summary_->setObjectName(QStringLiteral("footerSummary"));
+    summary_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    summary_->setMinimumWidth(80);
     auto* headerHint = new QLabel(tr("页眉：暂未启用（本版预留）"), this);
     headerHint->setObjectName(QStringLiteral("pagePanelHint"));
-    auto* helpButton = new QToolButton(this);
-    helpButton->setObjectName(QStringLiteral("pageHelpButton"));
-    helpButton->setText(tr("变量与语法 ?"));
-    helpButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    helpButton->setCursor(Qt::PointingHandCursor);
-    helpMenu_ = new QMenu(this);
-    helpMenu_->setObjectName(QStringLiteral("footerHelpMenu"));
-    auto* helpLabel = new QLabel(helpHtml(), helpMenu_);
-    helpLabel->setObjectName(QStringLiteral("footerHelpLabel"));
-    helpLabel->setTextFormat(Qt::RichText);
-    helpLabel->setWordWrap(false);
-    helpLabel->setMinimumWidth(660);
-    helpLabel->setContentsMargins(10, 8, 10, 8);
-    auto* helpAction = new QWidgetAction(helpMenu_);
-    helpAction->setDefaultWidget(helpLabel);
-    helpMenu_->addAction(helpAction);
-    helpButton->setMenu(helpMenu_);
-    helpButton->setPopupMode(QToolButton::InstantPopup);
-    top->addWidget(title);
-    top->addWidget(sectionInfo_);
-    top->addStretch();
-    top->addWidget(helpButton);
-    top->addSpacing(6);
-    top->addWidget(headerHint);
-    layout->addLayout(top);
+    settingsButton_ = new QToolButton(this);
+    settingsButton_->setObjectName(QStringLiteral("footerSettingsButton"));
+    settingsButton_->setText(tr("页脚设置"));
+    settingsButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    settingsButton_->setArrowType(Qt::DownArrow);
+    settingsButton_->setCursor(Qt::PointingHandCursor);
+    settingsButton_->setToolTip(tr("编辑页脚代码、预设、页码设置及语法说明"));
+    layout->addWidget(title);
+    layout->addWidget(sectionInfo_);
+    layout->addSpacing(4);
+    layout->addWidget(summary_, 1);
+    layout->addWidget(headerHint);
+    layout->addWidget(settingsButton_);
+    layout->addStretch(0);
 
-    auto* contentRow = new QHBoxLayout;
-    contentRow->setSpacing(7);
-    auto* footerLabel = new QLabel(tr("页脚"), this);
-    footerLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    footerLabel->setContentsMargins(0, 0, 0, 0);
-    expression_ = new FooterExpressionEdit(this);
+    popup_ = new QFrame(window());
+    popup_->setObjectName(QStringLiteral("footerSettingsPopup"));
+    popup_->hide();
+    auto* popupLayout = new QVBoxLayout(popup_);
+    popupLayout->setContentsMargins(14, 12, 14, 12);
+    popupLayout->setSpacing(7);
+
+    auto* popupHeader = new QHBoxLayout;
+    popupHeader->setSpacing(8);
+    auto* popupTitle = new QLabel(tr("页脚设置"), popup_);
+    popupTitle->setObjectName(QStringLiteral("pagePanelTitle"));
+    helpToggle_ = new QToolButton(popup_);
+    helpToggle_->setObjectName(QStringLiteral("footerHelpToggle"));
+    helpToggle_->setText(tr("变量、语法与示例 ?"));
+    helpToggle_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    helpToggle_->setCheckable(true);
+    helpToggle_->setCursor(Qt::PointingHandCursor);
+    popupHeader->addWidget(popupTitle);
+    popupHeader->addStretch();
+    popupHeader->addWidget(helpToggle_);
+    popupLayout->addLayout(popupHeader);
+
+    auto* presetRow = new QHBoxLayout;
+    presetRow->setSpacing(7);
+    auto* presetLabel = new QLabel(tr("预设"), popup_);
+    presetLabel->setObjectName(QStringLiteral("pagePanelLabel"));
+    presetCombo_ = new FooterPresetCombo(popup_);
+    presetCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    savePresetButton_ = new QPushButton(tr("保存…"), popup_);
+    savePresetButton_->setObjectName(QStringLiteral("footerPresetSave"));
+    savePresetButton_->setToolTip(tr("把当前页脚代码保存为自定义预设"));
+    deletePresetButton_ = new QPushButton(tr("删除…"), popup_);
+    deletePresetButton_->setObjectName(QStringLiteral("footerPresetDelete"));
+    deletePresetButton_->setToolTip(tr("删除自定义预设"));
+    presetRow->addWidget(presetLabel);
+    presetRow->addWidget(presetCombo_, 1);
+    presetRow->addWidget(savePresetButton_);
+    presetRow->addWidget(deletePresetButton_);
+    popupLayout->addLayout(presetRow);
+
+    expression_ = new FooterExpressionEdit(popup_);
     expression_->setAccessibleName(tr("页脚表达式"));
-    presetMenu_ = new QMenu(this);
-    presetMenu_->setObjectName(QStringLiteral("footerPresetMenu"));
-    presetMenu_->setToolTipsVisible(true);
-    presetButton_ = new QToolButton(this);
-    presetButton_->setObjectName(QStringLiteral("footerPresetButton"));
-    presetButton_->setText(tr("预设"));
-    presetButton_->setToolTip(tr("打开页脚预设，或把当前代码保存为自定义预设"));
-    presetButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    presetButton_->setArrowType(Qt::DownArrow);
-    presetButton_->setCursor(Qt::PointingHandCursor);
-    presetButton_->setFixedHeight(32);
-    presetButton_->setMenu(presetMenu_);
-    presetButton_->setPopupMode(QToolButton::InstantPopup);
-    contentRow->addWidget(footerLabel, 0, Qt::AlignTop);
-    footerLabel->setContentsMargins(0, 8, 0, 0);
-    contentRow->addWidget(expression_, 1);
-    contentRow->addWidget(presetButton_, 0, Qt::AlignTop);
-    layout->addLayout(contentRow);
+    popupLayout->addWidget(expression_);
 
     auto* statusRow = new QHBoxLayout;
     statusRow->setSpacing(8);
-    status_ = new QLabel(this);
+    status_ = new QLabel(popup_);
     status_->setObjectName(QStringLiteral("footerStatus"));
     status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    wordStatus_ = new QLabel(this);
-    wordStatus_->setObjectName(QStringLiteral("footerWordStatus"));
-    auto* numberingLabel = new QLabel(tr("本节页码"), this);
+    auto* numberingLabel = new QLabel(tr("本节页码"), popup_);
     numberingLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    restart_ = new QCheckBox(tr("起始"), this);
+    restart_ = new QCheckBox(tr("起始"), popup_);
     restart_->setObjectName(QStringLiteral("pageRestartNumber"));
     restart_->setToolTip(tr("不勾选时续前节；第 1 节默认从 1 开始"));
-    startNumber_ = new QSpinBox(this);
+    startNumber_ = new QSpinBox(popup_);
     startNumber_->setObjectName(QStringLiteral("pageStartNumber"));
     startNumber_->setRange(1, 9999);
     startNumber_->setValue(1);
     startNumber_->setKeyboardTracking(false);
-    auto* formatLabel = new QLabel(tr("格式"), this);
+    auto* formatLabel = new QLabel(tr("格式"), popup_);
     formatLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    format_ = new QComboBox(this);
+    format_ = new QComboBox(popup_);
     format_->setObjectName(QStringLiteral("pageNumberFormat"));
     format_->addItem(tr("1, 2, 3"), int(PageHeaderFooter::NumberFormat::Arabic));
     format_->addItem(tr("i, ii, iii"), int(PageHeaderFooter::NumberFormat::LowerRoman));
     format_->addItem(tr("I, II, III"), int(PageHeaderFooter::NumberFormat::UpperRoman));
     statusRow->addWidget(status_, 1);
-    statusRow->addWidget(wordStatus_);
     statusRow->addSpacing(8);
     statusRow->addWidget(numberingLabel);
     statusRow->addWidget(restart_);
     statusRow->addWidget(startNumber_);
     statusRow->addWidget(formatLabel);
     statusRow->addWidget(format_);
-    layout->addLayout(statusRow);
+    popupLayout->addLayout(statusRow);
 
+    helpPanel_ = new QFrame(popup_);
+    helpPanel_->setObjectName(QStringLiteral("footerHelpPanel"));
+    auto* helpLayout = new QVBoxLayout(helpPanel_);
+    helpLayout->setContentsMargins(8, 6, 8, 6);
+    auto* helpLabel = new QLabel(helpHtml(), helpPanel_);
+    helpLabel->setObjectName(QStringLiteral("footerHelpLabel"));
+    helpLabel->setTextFormat(Qt::RichText);
+    helpLabel->setWordWrap(false);
+    helpLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    helpLayout->addWidget(helpLabel);
+    helpPanel_->hide();
+    popupLayout->addWidget(helpPanel_);
+
+    connect(settingsButton_, &QToolButton::clicked, this, &PageHeaderFooterPanel::toggleSettingsPopup);
     connect(expression_, &QTextEdit::textChanged, this, [this] {
         if (updating_) return;
         commitScript();
     });
-    connect(presetMenu_, &QMenu::aboutToShow, this, &PageHeaderFooterPanel::rebuildPresetMenu);
-    connect(presetMenu_, &QMenu::hovered, this, [this](QAction* action) {
-        const auto expression = action ? action->data().toString() : QString{};
-        if (expression.isEmpty()) {
-            QToolTip::hideText();
-        } else {
-            QToolTip::showText(QCursor::pos() + QPoint(14, 18), expression, presetMenu_);
+    connect(presetCombo_, &QComboBox::activated, this, [this](int index) {
+        const auto expression = presetCombo_->itemData(index, Qt::UserRole).toString();
+        if (!expression.isEmpty()) applyPresetExpression(expression);
+        presetCombo_->setCurrentIndex(-1);
+    });
+    connect(savePresetButton_, &QPushButton::clicked, this, &PageHeaderFooterPanel::saveCurrentPreset);
+    connect(deletePresetButton_, &QPushButton::clicked, this, &PageHeaderFooterPanel::deletePreset);
+    connect(helpToggle_, &QToolButton::toggled, this, [this](bool checked) {
+        helpPanel_->setVisible(checked);
+        if (popup_->isVisible()) {
+            positionSettingsPopup();
+            popup_->raise();
         }
     });
-    connect(presetMenu_, &QMenu::aboutToHide, this, [] { QToolTip::hideText(); });
     connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
         if (updating_) return;
         const int start = checked ? startNumber_->value() : 0;
@@ -264,6 +323,12 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
         const auto format = static_cast<PageHeaderFooter::NumberFormat>(format_->currentData().toInt());
         applyNumbering([format](PageHeaderFooter::PageNumbering& numbering) { numbering.format = format; });
     });
+    qApp->installEventFilter(this);
+}
+
+PageHeaderFooterPanel::~PageHeaderFooterPanel()
+{
+    qApp->removeEventFilter(this);
 }
 
 void PageHeaderFooterPanel::setDocument(QTextDocument* document)
@@ -280,12 +345,81 @@ void PageHeaderFooterPanel::setCursorPosition(int position)
     refresh();
 }
 
+void PageHeaderFooterPanel::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateSummary();
+}
+
+bool PageHeaderFooterPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (!popup_ || !popup_->isVisible()) return QWidget::eventFilter(watched, event);
+    const auto type = event->type();
+    if (type == QEvent::MouseButtonPress) {
+        if (QApplication::activePopupWidget()) return false;
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget) return false;
+        if (widget == popup_ || popup_->isAncestorOf(widget)
+            || widget == settingsButton_ || settingsButton_->isAncestorOf(widget)) {
+            return false;
+        }
+        hideSettingsPopup();
+    } else if (type == QEvent::KeyPress) {
+        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && !QApplication::activePopupWidget()) {
+            hideSettingsPopup();
+            settingsButton_->setFocus();
+            return true;
+        }
+    } else if (type == QEvent::ApplicationDeactivate) {
+        hideSettingsPopup();
+    } else if ((type == QEvent::Move || type == QEvent::Resize) && watched == window()) {
+        hideSettingsPopup();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void PageHeaderFooterPanel::toggleSettingsPopup()
+{
+    if (!popup_) return;
+    if (popup_->isVisible()) {
+        hideSettingsPopup();
+        return;
+    }
+    refresh();
+    rebuildPresetCombo();
+    helpToggle_->setChecked(false);
+    helpPanel_->hide();
+    positionSettingsPopup();
+    popup_->show();
+    popup_->raise();
+    expression_->setFocus();
+}
+
+void PageHeaderFooterPanel::hideSettingsPopup()
+{
+    if (popup_ && popup_->isVisible()) popup_->hide();
+    QToolTip::hideText();
+}
+
+void PageHeaderFooterPanel::positionSettingsPopup()
+{
+    if (!popup_ || !window()) return;
+    const int width = qMax(460, qMin(780, window()->width() - 24));
+    popup_->setFixedWidth(width);
+    popup_->adjustSize();
+    const int height = popup_->sizeHint().height();
+    const QPoint anchor = settingsButton_->mapTo(window(), QPoint(settingsButton_->width(), settingsButton_->height() + 2));
+    const int x = qBound(8, anchor.x() - width, qMax(8, window()->width() - width - 8));
+    const int y = qBound(8, anchor.y(), qMax(8, window()->height() - height - 8));
+    popup_->move(x, y);
+}
+
 void PageHeaderFooterPanel::refresh()
 {
     if (!document_) return;
     const QScopedValueRollback updating(updating_, true);
     sectionIndex_ = PageHeaderFooter::sectionIndexAt(*document_, cursorPosition_);
-    sectionInfo_->setText(tr("第 %1 节 / 共 %2 节 · 光标所在节")
+    sectionInfo_->setText(tr("第 %1 节 / 共 %2 节")
         .arg(sectionIndex_ + 1).arg(PageHeaderFooter::sectionCount(*document_)));
     const auto script = PageHeaderFooter::footerScript(*document_);
     if (expression_->toPlainText() != script.expression) {
@@ -299,7 +433,18 @@ void PageHeaderFooterPanel::refresh()
     const int formatIndex = format_->findData(int(current.numbering.format));
     if (formatIndex >= 0) format_->setCurrentIndex(formatIndex);
     updating_ = false;
+    updateSummary();
     updateStatus();
+}
+
+void PageHeaderFooterPanel::updateSummary()
+{
+    if (!document_ || !summary_) return;
+    const auto script = PageHeaderFooter::footerScript(*document_);
+    const auto text = script.isEmpty() ? tr("未设置") : script.expression.simplified();
+    const int available = qMax(80, summary_->width());
+    summary_->setText(tr("页脚：%1").arg(fontMetrics().elidedText(text, Qt::ElideRight, available - 42)));
+    summary_->setToolTip(script.expression);
 }
 
 void PageHeaderFooterPanel::commitScript()
@@ -313,6 +458,7 @@ void PageHeaderFooterPanel::commitScript()
     PageHeaderFooter::setFooterScript(*document_, script);
     transaction.endEditBlock();
     document_->setModified(true);
+    updateSummary();
     updateStatus();
     emit documentModified();
 }
@@ -331,33 +477,15 @@ void PageHeaderFooterPanel::updateStatus()
     if (!error.isEmpty()) {
         status_->setText(tr("语法错误：%1").arg(error));
         status_->setProperty("state", QStringLiteral("error"));
-        wordStatus_->setText(tr("Word 兼容：表达式有误"));
-        wordStatus_->setProperty("state", QStringLiteral("error"));
-        wordStatus_->setToolTip(error);
     } else if (PageHeaderFooter::footerScript(*document_).isEmpty()) {
         status_->setText(tr("页脚为空（留空则不显示页脚）"));
         status_->setProperty("state", QStringLiteral("ok"));
-        wordStatus_->setText(tr("页脚为空"));
-        wordStatus_->setProperty("state", QStringLiteral("ok"));
-        wordStatus_->setToolTip(QString{});
     } else {
         status_->setText(tr("语法正确"));
         status_->setProperty("state", QStringLiteral("ok"));
-        const auto compatibility = PageHeaderFooter::wordCompatibility(*document_);
-        if (compatibility.dynamic) {
-            wordStatus_->setText(tr("Word 动态兼容"));
-            wordStatus_->setProperty("state", QStringLiteral("ok"));
-            wordStatus_->setToolTip(tr("导出 DOCX 时生成原生 Word 域，Word 中会自动更新"));
-        } else {
-            wordStatus_->setText(tr("Word 兼容：受限"));
-            wordStatus_->setProperty("state", QStringLiteral("warning"));
-            wordStatus_->setToolTip(compatibility.reason);
-        }
     }
-    for (auto* label : {status_, wordStatus_}) {
-        label->style()->unpolish(label);
-        label->style()->polish(label);
-    }
+    status_->style()->unpolish(status_);
+    status_->style()->polish(status_);
 }
 
 void PageHeaderFooterPanel::applyNumbering(const std::function<void(PageHeaderFooter::PageNumbering&)>& edit)
@@ -370,13 +498,16 @@ void PageHeaderFooterPanel::applyNumbering(const std::function<void(PageHeaderFo
     PageHeaderFooter::setSection(*document_, sectionIndex_, current);
     transaction.endEditBlock();
     document_->setModified(true);
+    updateSummary();
     updateStatus();
     emit documentModified();
 }
 
-void PageHeaderFooterPanel::rebuildPresetMenu()
+void PageHeaderFooterPanel::rebuildPresetCombo()
 {
-    presetMenu_->clear();
+    if (!presetCombo_) return;
+    const QSignalBlocker blocker(presetCombo_);
+    presetCombo_->clear();
     struct Preset {
         const char* name;
         const char* expression;
@@ -396,40 +527,23 @@ void PageHeaderFooterPanel::rebuildPresetMenu()
         {"左右分布", "left(\"第 \" + PAGE_TEXT + \" 页\") + right(f\"共 {PAGES} 页\")"},
         {"共 N 页", "共 {PAGES} 页"},
     };
-    const auto current = expression_ ? expression_->toPlainText() : QString{};
-    const auto addPresetAction = [&](QMenu* menu, const QString& label, const QString& expression) {
-        auto* action = menu->addAction(label);
-        action->setData(expression);
-        action->setToolTip(expression);
-        action->setCheckable(true);
-        action->setChecked(current == expression);
-        connect(action, &QAction::triggered, this, [this, expression] {
-            applyPresetExpression(expression);
-        });
-        return action;
+    const auto addPreset = [&](const QString& label, const QString& expression) {
+        presetCombo_->addItem(label, expression);
+        const int index = presetCombo_->count() - 1;
+        presetCombo_->setItemData(index, expression, Qt::ToolTipRole);
     };
     for (const auto& preset : builtIns) {
-        addPresetAction(presetMenu_, QString::fromUtf8(preset.name), QString::fromUtf8(preset.expression));
+        addPreset(QString::fromUtf8(preset.name), QString::fromUtf8(preset.expression));
     }
     const auto custom = UserSettings::instance().footerPresets();
     if (!custom.isEmpty()) {
-        presetMenu_->addSeparator();
+        presetCombo_->insertSeparator(presetCombo_->count());
         for (const auto& preset : custom) {
-            addPresetAction(presetMenu_, tr("★ %1").arg(preset.name), preset.expression);
+            addPreset(tr("★ %1").arg(preset.name), preset.expression);
         }
     }
-    presetMenu_->addSeparator();
-    auto* save = presetMenu_->addAction(tr("保存当前为自定义预设…"));
-    connect(save, &QAction::triggered, this, &PageHeaderFooterPanel::saveCurrentPreset);
-    if (!custom.isEmpty()) {
-        auto* removeMenu = presetMenu_->addMenu(tr("删除自定义预设"));
-        for (const auto& preset : custom) {
-            auto* action = removeMenu->addAction(preset.name);
-            connect(action, &QAction::triggered, this, [this, name = preset.name] {
-                removePreset(name);
-            });
-        }
-    }
+    presetCombo_->setCurrentIndex(-1);
+    deletePresetButton_->setEnabled(!custom.isEmpty());
 }
 
 void PageHeaderFooterPanel::applyPresetExpression(const QString& expression)
@@ -455,18 +569,32 @@ void PageHeaderFooterPanel::saveCurrentPreset()
         QLineEdit::Normal, QString{}, &accepted).trimmed();
     if (!accepted || name.isEmpty()) return;
     UserSettings::instance().saveFooterPreset(name, expression);
+    rebuildPresetCombo();
     if (status_) {
         status_->setText(tr("已保存自定义预设「%1」").arg(name));
         status_->setProperty("state", QStringLiteral("ok"));
         status_->style()->unpolish(status_);
         status_->style()->polish(status_);
     }
+    if (popup_->isVisible()) {
+        positionSettingsPopup();
+        popup_->raise();
+    }
 }
 
-void PageHeaderFooterPanel::removePreset(const QString& name)
+void PageHeaderFooterPanel::deletePreset()
 {
+    const auto custom = UserSettings::instance().footerPresets();
+    if (custom.isEmpty()) return;
+    QStringList names;
+    for (const auto& preset : custom) names.append(preset.name);
+    bool accepted = false;
+    const auto name = QInputDialog::getItem(this, tr("删除自定义预设"), tr("选择要删除的预设"),
+        names, 0, false, &accepted);
+    if (!accepted || name.isEmpty()) return;
     const auto answer = QMessageBox::question(this, tr("删除自定义预设"),
         tr("确定删除自定义预设「%1」？").arg(name), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) return;
     UserSettings::instance().removeFooterPreset(name);
+    rebuildPresetCombo();
 }
