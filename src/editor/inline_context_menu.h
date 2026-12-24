@@ -43,10 +43,11 @@ protected:
 private:
     void buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable);
     QPushButton* addToggleButton(const QString& text, InlineProperty property, const QFont& font);
-    void openPalette(bool textColor);
+    void openPalette(bool textColor, bool pin = false);
     void closePalette();
-    void openTablePanel();
+    void openTablePanel(bool pin = false);
     void closeTablePanel();
+    void closeActiveSide();
     void closeHoverPanelsIfOutside();
     void updatePopupLayout(const QPoint& menuTopLeft);
     enum class SidePreference { Auto, Left, Right };
@@ -57,6 +58,7 @@ private:
     QWidget* menuPanel_ = nullptr;
     QWidget* activeSide_ = nullptr;
     SidePreference sidePreference_ = SidePreference::Auto;
+    bool sidePinned_ = false;
     InlineColorPalette* palette_ = nullptr;
     QWidget* paletteColumn_ = nullptr;
     QWidget* tableColumn_ = nullptr;
