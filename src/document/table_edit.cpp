@@ -165,3 +165,71 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
     }
     return cursor;
 }
+
+Qt::Alignment TableEdit::alignmentOf(const QTextCursor& cursor)
+{
+    auto* table = cursor.currentTable();
+    if (!table) return {};
+    const auto cell = table->cellAt(cursor);
+    if (!cell.isValid()) return {};
+    const auto format = cell.format().toTableCellFormat();
+    if (format.hasProperty(CellAlignmentProperty)) {
+        return Qt::Alignment(format.intProperty(CellAlignmentProperty));
+    }
+    const auto block = cursor.document()->findBlock(cell.firstPosition());
+    return block.isValid() ? block.blockFormat().alignment() : Qt::Alignment{};
+}
+
+void TableEdit::setAlignment(QTextCursor cursor, Qt::Alignment alignment)
+{
+    auto* table = cursor.currentTable();
+    if (!table || alignment == Qt::Alignment{}) return;
+    const auto current = table->cellAt(cursor);
+    if (!current.isValid()) return;
+    QList<QPair<int, int>> targets;
+    const auto addTarget = [&](int row, int column) {
+        if (!targets.contains({row, column})) targets.append({row, column});
+    };
+    if (cursor.hasSelection()) {
+        const auto start = table->cellAt(cursor.selectionStart());
+        const auto end = table->cellAt(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
+        const int firstRow = qMin(start.row(), end.row());
+        const int lastRow = qMax(start.row() + start.rowSpan() - 1, end.row() + end.rowSpan() - 1);
+        const int firstColumn = qMin(start.column(), end.column());
+        const int lastColumn = qMax(start.column() + start.columnSpan() - 1, end.column() + end.columnSpan() - 1);
+        if (firstRow != lastRow || firstColumn != lastColumn) {
+            for (int row = firstRow; row <= lastRow; ++row) {
+                for (int column = firstColumn; column <= lastColumn; ++column) {
+                    const auto cell = table->cellAt(row, column);
+                    if (cell.isValid()) addTarget(cell.row(), cell.column());
+                }
+            }
+        } else {
+            for (int row = 0; row < table->rows(); ++row) {
+                const auto cell = table->cellAt(row, current.column());
+                if (cell.isValid()) addTarget(cell.row(), cell.column());
+            }
+        }
+    } else {
+        for (int row = 0; row < table->rows(); ++row) {
+            const auto cell = table->cellAt(row, current.column());
+            if (cell.isValid()) addTarget(cell.row(), cell.column());
+        }
+    }
+    cursor.beginEditBlock();
+    for (const auto& [row, column] : targets) {
+        auto cell = table->cellAt(row, column);
+        if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
+        auto cellFormat = cell.format().toTableCellFormat();
+        cellFormat.setProperty(CellAlignmentProperty, int(alignment));
+        cell.setFormat(cellFormat);
+        QTextBlock first = cursor.document()->findBlock(cell.firstPosition());
+        for (auto block = first; block.isValid() && block.position() <= cell.lastPosition(); block = block.next()) {
+            auto blockFormat = block.blockFormat();
+            blockFormat.setAlignment(alignment);
+            QTextCursor(block).setBlockFormat(blockFormat);
+        }
+    }
+    cursor.endEditBlock();
+    TableStyles::applyStyle(*table, TableStyles::styleIdOf(*table));
+}

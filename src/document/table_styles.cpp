@@ -1,4 +1,5 @@
 #include "table_styles.h"
+#include "table_edit.h"
 
 #include <QBrush>
 #include <QJsonArray>
@@ -531,6 +532,16 @@ void TableStyles::applyStyle(QTextTable& table, const TableStyle& style, int sty
             const auto cellFormat = cellFormatFor(style, row, column, cell.rowSpan(), cell.columnSpan(),
                 rows, columns, headerRows, cell);
             cell.setFormat(cellFormat);
+            const auto savedFormat = cell.format().toTableCellFormat();
+            if (savedFormat.hasProperty(TableEdit::CellAlignmentProperty)) {
+                const auto alignment = Qt::Alignment(savedFormat.intProperty(TableEdit::CellAlignmentProperty));
+                QTextBlock first = document->findBlock(cell.firstPosition());
+                for (auto block = first; block.isValid() && block.position() <= cell.lastPosition(); block = block.next()) {
+                    auto blockFormat = block.blockFormat();
+                    blockFormat.setAlignment(alignment);
+                    QTextCursor(block).setBlockFormat(blockFormat);
+                }
+            }
         }
     }
     transaction.endEditBlock();
@@ -678,6 +689,15 @@ QTextCursor TableStyles::insertData(QTextDocument& document, QTextCursor cursor,
             table->mergeCells(cellData.row, cellData.column, rowSpan, columnSpan);
         }
     }
+    for (const auto& cellData : data.cells) {
+        if (cellData.alignment == 0) continue;
+        if (cellData.row < 0 || cellData.column < 0 || cellData.row >= rows || cellData.column >= columns) continue;
+        auto cell = table->cellAt(cellData.row, cellData.column);
+        if (!cell.isValid() || cell.row() != cellData.row || cell.column() != cellData.column) continue;
+        auto cellFormat = cell.format().toTableCellFormat();
+        cellFormat.setProperty(TableEdit::CellAlignmentProperty, cellData.alignment);
+        cell.setFormat(cellFormat);
+    }
     applyStyle(*table, style, resolvedStyleId);
     cursor.endEditBlock();
     if (tableOut) *tableOut = table;
@@ -703,6 +723,10 @@ TableData TableStyles::content(const QTextTable& table)
             cellData.column = column;
             cellData.rowSpan = cell.rowSpan();
             cellData.columnSpan = cell.columnSpan();
+            const auto cellFormat = cell.format().toTableCellFormat();
+            if (cellFormat.hasProperty(TableEdit::CellAlignmentProperty)) {
+                cellData.alignment = cellFormat.intProperty(TableEdit::CellAlignmentProperty);
+            }
             QTextBlock first = document->findBlock(cell.firstPosition());
             for (auto block = first; block.isValid() && block.position() <= cell.lastPosition(); block = block.next()) {
                 TableParagraph paragraph;

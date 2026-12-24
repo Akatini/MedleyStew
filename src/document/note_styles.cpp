@@ -2,6 +2,7 @@
 #include "document_break.h"
 #include "image_styles.h"
 #include "style_order.h"
+#include "table_edit.h"
 #include "table_styles.h"
 
 #include <QColor>
@@ -72,7 +73,7 @@ const QString& tableDefinitions()
     static const auto definitions = QStringLiteral(
         "\\providecommand\\MedleyCell[2]{#2}\n"
         "\\DeclareMathSizes{10}{10}{10}{10}\n"
-        "\\newenvironment{MedleyTable}[5]{\\par\\noindent\\begingroup\\fontsize{10pt}{13pt}\\selectfont\\setlength{\\tabcolsep}{0pt}\\begin{tabular}{#5}}{\\end{tabular}\\endgroup\\par}\n");
+        "\\newenvironment{MedleyTable}[6]{\\par\\noindent\\begingroup\\fontsize{10pt}{13pt}\\selectfont\\setlength{\\tabcolsep}{0pt}\\begin{tabular}{#6}}{\\end{tabular}\\endgroup\\par}\n");
     return definitions;
 }
 
@@ -485,6 +486,11 @@ void copyTableCellProperties(QTextTableCellFormat& target, const QTextTableCellF
     } else {
         target.clearProperty(QTextFormat::BackgroundBrush);
     }
+    if (source.hasProperty(TableEdit::CellAlignmentProperty)) {
+        target.setProperty(TableEdit::CellAlignmentProperty, source.property(TableEdit::CellAlignmentProperty));
+    } else {
+        target.clearProperty(TableEdit::CellAlignmentProperty);
+    }
 }
 
 void restoreTableSpans(QTextTable* table, const QList<TableSpan>& spans)
@@ -839,22 +845,28 @@ QString tableLatex(const QTextTable& table)
         : columnSpecs.join(QString{});
     QMap<QPair<int, int>, const TableCellData*> topLeft;
     QStringList spanStrings;
+    QStringList alignStrings;
     for (const auto& cell : data.cells) {
         topLeft.insert({cell.row, cell.column}, &cell);
         if (cell.rowSpan > 1 || cell.columnSpan > 1) {
             spanStrings.append(QStringLiteral("%1,%2,%3,%4")
                 .arg(cell.row).arg(cell.column).arg(cell.rowSpan).arg(cell.columnSpan));
         }
+        if (cell.alignment != 0) {
+            alignStrings.append(QStringLiteral("%1,%2,%3")
+                .arg(cell.row).arg(cell.column).arg(cell.alignment));
+        }
     }
     const int headerParagraph = style.headerParagraphStyleId >= 0
         ? style.headerParagraphStyleId : int(Style::TableHeader);
     const int bodyParagraph = style.bodyParagraphStyleId >= 0
         ? style.bodyParagraphStyleId : int(Style::TableBody);
-    QString result = QStringLiteral("\\begin{MedleyTable}{%1}{%2}{%3}{%4}{%5}\n")
+    QString result = QStringLiteral("\\begin{MedleyTable}{%1}{%2}{%3}{%4}{%5}{%6}\n")
         .arg(styleId)
         .arg(widthStrings.join(u','))
         .arg(data.headerRows)
         .arg(spanStrings.isEmpty() ? QStringLiteral("-") : spanStrings.join(u';'))
+        .arg(alignStrings.isEmpty() ? QStringLiteral("-") : alignStrings.join(u';'))
         .arg(columnSpec);
     if (style.outerBorder > 0) {
         result += QStringLiteral("\\hline\n");
@@ -1115,9 +1127,9 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
     constexpr auto prefix = QStringView(u"\\begin{MedleyTable}");
     if (!beginLine.startsWith(prefix)) return std::nullopt;
     QStringView input = beginLine.sliced(prefix.size());
-    QString styleText, widthText, headerText, spanText, columnSpec;
+    QString styleText, widthText, headerText, spanText, alignText, columnSpec;
     if (!readBraced(input, styleText) || !readBraced(input, widthText) || !readBraced(input, headerText)
-        || !readBraced(input, spanText) || !readBraced(input, columnSpec)) {
+        || !readBraced(input, spanText) || !readBraced(input, alignText) || !readBraced(input, columnSpec)) {
         return std::nullopt;
     }
     Q_UNUSED(columnSpec);
@@ -1135,6 +1147,19 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
     }
     if (widths.isEmpty()) return std::nullopt;
     const int columns = widths.size();
+    QMap<QPair<int, int>, int> alignments;
+    if (alignText != QStringLiteral("-")) {
+        for (const auto& entry : alignText.split(u';')) {
+            const auto parts = entry.split(u',');
+            if (parts.size() != 3) return std::nullopt;
+            bool ok = false;
+            const int row = parts.at(0).toInt(&ok); if (!ok) return std::nullopt;
+            const int col = parts.at(1).toInt(&ok); if (!ok) return std::nullopt;
+            const int alignment = parts.at(2).toInt(&ok); if (!ok) return std::nullopt;
+            if (row < 0 || col < 0 || col >= columns || alignments.contains({row, col})) return std::nullopt;
+            alignments.insert({row, col}, alignment);
+        }
+    }
     QMap<QPair<int, int>, QPair<int, int>> spans;
     if (spanText != QStringLiteral("-")) {
         for (const auto& entry : spanText.split(u';')) {
@@ -1205,6 +1230,7 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
             cell.column = column;
             cell.rowSpan = rowSpan;
             cell.columnSpan = columnSpan;
+            cell.alignment = alignments.value({row, column}, 0);
             cell.paragraphs = grid.at(row).at(column);
             data.cells.append(cell);
         }

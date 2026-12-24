@@ -22,6 +22,7 @@ struct TableCellData {
     int column = 0;
     int rowSpan = 1;
     int columnSpan = 1;
+    int alignment = 0;
     QList<TableParagraph> paragraphs;
     bool operator==(const TableCellData&) const = default;
 };

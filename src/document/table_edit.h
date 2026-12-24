@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QTextCursor>
+#include <QTextFormat>
 
 enum class TableOperation {
     InsertRowAbove,
@@ -15,7 +16,11 @@ enum class TableOperation {
 
 namespace TableEdit {
 
+constexpr int CellAlignmentProperty = QTextFormat::UserProperty + 43;
+
 bool canApply(const QTextCursor& cursor, TableOperation operation);
 QTextCursor apply(QTextCursor cursor, TableOperation operation);
+Qt::Alignment alignmentOf(const QTextCursor& cursor);
+void setAlignment(QTextCursor cursor, Qt::Alignment alignment);
 
 }

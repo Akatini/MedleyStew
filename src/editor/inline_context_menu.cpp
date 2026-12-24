@@ -2,6 +2,7 @@
 #include "inline_color_palette.h"
 #include "document/table_edit.h"
 
+#include <QCursor>
 #include <QEvent>
 #include <QFont>
 #include <QFrame>
@@ -15,6 +16,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 
@@ -84,6 +86,14 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
         QPushButton:focus { outline: none; }
     )css"));
     buildUi(canUndo, canRedo, canSelectAll, inTable);
+    hoverTimer_ = new QTimer(this);
+    hoverTimer_->setSingleShot(true);
+    hoverTimer_->setInterval(140);
+    connect(hoverTimer_, &QTimer::timeout, this, &InlineContextMenu::closeHoverPanelsIfOutside);
+    for (QWidget* widget : {static_cast<QWidget*>(textColorButton_), static_cast<QWidget*>(backgroundButton_),
+                            static_cast<QWidget*>(palette_), static_cast<QWidget*>(tableButton_), tablePanel_}) {
+        if (widget) widget->installEventFilter(this);
+    }
     setFormatState(state_);
 }
 
@@ -112,6 +122,7 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
         tableColumnLayout->addSpacing(64);
         auto* tablePanel = new QWidget(tableColumn_);
         tablePanel->setObjectName(QStringLiteral("tablePanel"));
+        tablePanel_ = tablePanel;
         tablePanel->setAttribute(Qt::WA_StyledBackground, true);
         tablePanel->setFixedWidth(190);
         auto* tablePanelLayout = new QVBoxLayout(tablePanel);
@@ -435,7 +446,6 @@ void InlineContextMenu::openPalette(bool textColor)
         return;
     }
     if (paletteColumn_->isVisible() && paletteTextColor_ == textColor) {
-        closePalette();
         return;
     }
     if (tableColumn_ && tableColumn_->isVisible()) {
@@ -471,7 +481,6 @@ void InlineContextMenu::openTablePanel()
 {
     if (!tableColumn_) return;
     if (tableColumn_->isVisible()) {
-        closeTablePanel();
         return;
     }
     if (paletteColumn_->isVisible()) {
@@ -494,6 +503,24 @@ void InlineContextMenu::closeTablePanel()
     tableButton_->setProperty("open", false);
     updateButtonStyle(tableButton_);
     adjustPopupGeometry(true);
+}
+
+void InlineContextMenu::closeHoverPanelsIfOutside()
+{
+    const QPoint cursor = QCursor::pos();
+    const auto inside = [&](QWidget* widget) {
+        return widget && widget->isVisible() && widget->rect().contains(widget->mapFromGlobal(cursor));
+    };
+    if (paletteColumn_ && paletteColumn_->isVisible()) {
+        if (!inside(palette_) && !inside(textColorButton_) && !inside(backgroundButton_)) {
+            closePalette();
+        }
+    }
+    if (tableColumn_ && tableColumn_->isVisible()) {
+        if (!inside(tablePanel_) && !inside(tableButton_)) {
+            closeTablePanel();
+        }
+    }
 }
 
 void InlineContextMenu::adjustPopupGeometry(bool keepRight)
@@ -525,6 +552,23 @@ void InlineContextMenu::updateButtonStyle(QWidget* widget)
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
     widget->update();
+}
+
+bool InlineContextMenu::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Enter) {
+        if (watched == textColorButton_) {
+            if (state_.hasSelection) openPalette(true);
+        } else if (watched == backgroundButton_) {
+            if (state_.hasSelection) openPalette(false);
+        } else if (watched == tableButton_) {
+            openTablePanel();
+        }
+        if (hoverTimer_) hoverTimer_->stop();
+    } else if (event->type() == QEvent::Leave) {
+        if (hoverTimer_) hoverTimer_->start();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void InlineContextMenu::keyPressEvent(QKeyEvent* event)

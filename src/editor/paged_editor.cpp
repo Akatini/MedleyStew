@@ -155,6 +155,14 @@ PagedEditor::PagedEditor(const ProjectFiles& imageResources)
         setFocus();
         updateTableToolBar();
     });
+    connect(tableToolBar_, &TableToolBar::alignmentRequested, this, [this](Qt::Alignment alignment) {
+        auto cursor = textCursor();
+        TableEdit::setAlignment(cursor, alignment);
+        setTextCursor(cursor);
+        ensureCursorVisible();
+        setFocus();
+        updateTableToolBar();
+    });
     connect(this, &QTextEdit::cursorPositionChanged, this, &PagedEditor::updateTableToolBar);
     connect(this, &QTextEdit::selectionChanged, this, &PagedEditor::updateTableToolBar);
     connect(this, &QTextEdit::textChanged, this, &PagedEditor::updateTableToolBar);
@@ -427,6 +435,7 @@ void PagedEditor::updateTableToolBar()
         tableToolBar_->hide();
         return;
     }
+    tableToolBar_->setTableState(table->rows(), table->columns(), TableEdit::alignmentOf(cursor));
     tableToolBar_->adjustSize();
     const int width = tableToolBar_->width();
     const int height = tableToolBar_->height();

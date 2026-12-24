@@ -12,6 +12,7 @@
 class InlineColorPalette;
 class QPushButton;
 class QLabel;
+class QTimer;
 enum class TableOperation;
 
 class InlineContextMenu final : public QWidget
@@ -37,6 +38,7 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable);
@@ -45,6 +47,7 @@ private:
     void closePalette();
     void openTablePanel();
     void closeTablePanel();
+    void closeHoverPanelsIfOutside();
     void adjustPopupGeometry(bool keepRight);
     QIcon chipIcon(bool background, const QColor& color) const;
     void updateButtonStyle(QWidget* widget);
@@ -54,6 +57,8 @@ private:
     QWidget* paletteColumn_ = nullptr;
     QWidget* tableColumn_ = nullptr;
     QPushButton* tableButton_ = nullptr;
+    QWidget* tablePanel_ = nullptr;
+    QTimer* hoverTimer_ = nullptr;
     QPushButton* textColorButton_ = nullptr;
     QPushButton* backgroundButton_ = nullptr;
     QPushButton* clearButton_ = nullptr;
