@@ -13,4 +13,5 @@ class QWidget;
 
 std::optional<TableStyle> editTableStyle(QWidget* parent, const TableStyle& initial,
     const QMap<int, TableStyle>& existing, int id,
-    const QList<QPair<int, QString>>& paragraphStyles);
+    const QList<QPair<int, QString>>& paragraphStyles,
+    const QMap<int, NoteStyles::StyleSettings>& paragraphStyleSettings = {});

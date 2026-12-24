@@ -1773,10 +1773,12 @@ void NotesWindow::editTableStyle(int id)
         names.insert(initial.bodyParagraphStyleId, tr("段落样式 %1").arg(initial.bodyParagraphStyleId));
     }
     QList<QPair<int, QString>> options;
+    QMap<int, NoteStyles::StyleSettings> optionSettings;
     for (auto it = names.cbegin(); it != names.cend(); ++it) {
         options.append({it.key(), it.value()});
+        optionSettings.insert(it.key(), NoteStyles::styleSettings(document, it.key()));
     }
-    if (const auto updated = ::editTableStyle(this, initial, styles, id, options)) {
+    if (const auto updated = ::editTableStyle(this, initial, styles, id, options, optionSettings)) {
         QTextCursor transaction(&document);
         transaction.beginEditBlock();
         const int saved = TableStyles::save(document, id, *updated);
