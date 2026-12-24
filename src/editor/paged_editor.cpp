@@ -1,11 +1,13 @@
 #include "paged_editor.h"
 #include "image_clipboard.h"
+#include "table_tool_bar.h"
 
 #include "document/document_break.h"
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
 #include "document/table_clipboard.h"
+#include "document/table_edit.h"
 #include "document/table_styles.h"
 #include "formats/word_note.h"
 
@@ -24,12 +26,14 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextList>
 #include <QTextTable>
+#include <QTimer>
 #include <QToolTip>
 
 #include <algorithm>
@@ -143,6 +147,21 @@ PagedEditor::PagedEditor(const ProjectFiles& imageResources)
     connect(this, &QTextEdit::cursorPositionChanged, this, &PagedEditor::revealCursorPage);
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::pageCountChanged,
             this, &PagedEditor::extendPageScrollRange, Qt::QueuedConnection);
+    tableToolBar_ = new TableToolBar(viewport());
+    connect(tableToolBar_, &TableToolBar::operationRequested, this, [this](TableOperation operation) {
+        const auto target = TableEdit::apply(textCursor(), operation);
+        setTextCursor(target);
+        ensureCursorVisible();
+        setFocus();
+        updateTableToolBar();
+    });
+    connect(this, &QTextEdit::cursorPositionChanged, this, &PagedEditor::updateTableToolBar);
+    connect(this, &QTextEdit::selectionChanged, this, &PagedEditor::updateTableToolBar);
+    connect(this, &QTextEdit::textChanged, this, &PagedEditor::updateTableToolBar);
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &PagedEditor::updateTableToolBar);
+    connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, [this](const QSizeF&) { updateTableToolBar(); });
+    QTimer::singleShot(0, this, &PagedEditor::updateTableToolBar);
     resetPageLayout();
 }
 
@@ -382,6 +401,45 @@ void PagedEditor::resizeEvent(QResizeEvent* event)
     QTextEdit::resizeEvent(event);
     applyPageSize();
     extendPageScrollRange();
+    updateTableToolBar();
+}
+
+void PagedEditor::showEvent(QShowEvent* event)
+{
+    QTextEdit::showEvent(event);
+    updateTableToolBar();
+}
+
+void PagedEditor::updateTableToolBar()
+{
+    if (!tableToolBar_) return;
+    const auto cursor = textCursor();
+    auto* table = cursor.currentTable();
+    if (!table || isReadOnly() || !DocumentImage::currentSelection(cursor).isNull()) {
+        tableToolBar_->hide();
+        return;
+    }
+    const QRectF frame = document()->documentLayout()->frameBoundingRect(table);
+    const qreal scroll = verticalScrollBar()->value();
+    const QRectF tableRect(frame.left(), frame.top() - scroll, frame.width(), frame.height());
+    const QRect visible = viewport()->rect();
+    if (!visible.intersects(tableRect.toAlignedRect())) {
+        tableToolBar_->hide();
+        return;
+    }
+    tableToolBar_->adjustSize();
+    const int width = tableToolBar_->width();
+    const int height = tableToolBar_->height();
+    const int x = qBound(4, qRound(tableRect.left()), qMax(4, visible.width() - width - 4));
+    int y = qRound(tableRect.top()) - height - 4;
+    if (y < 4) {
+        const int below = qRound(tableRect.bottom()) + 4;
+        y = below + height <= visible.height() - 4 ? below : 4;
+    }
+    if (y + height > visible.height() - 4) y = qMax(4, visible.height() - height - 4);
+    tableToolBar_->move(x, y);
+    tableToolBar_->show();
+    tableToolBar_->raise();
 }
 
 void PagedEditor::setBreakMarkersVisible(bool visible)

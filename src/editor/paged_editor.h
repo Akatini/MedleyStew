@@ -12,8 +12,10 @@
 #include <QTextEdit>
 
 class QContextMenuEvent;
+class QShowEvent;
 class QGraphicsProxyWidget;
 class DocumentBreak;
+class TableToolBar;
 
 class PagedEditor final : public QTextEdit
 {
@@ -45,6 +47,7 @@ signals:
 protected:
     bool viewportEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -62,6 +65,7 @@ private:
     void extendPageScrollRange();
     void revealCursorPage();
     void updateParagraphHover(const QPoint& position);
+    void updateTableToolBar();
     void paintTableGuides(QPainter& painter) const;
     QTextBlock firstBlockNear(int documentY) const;
     QPointF mousePositionOnPage(const QPointF& position) const;
@@ -75,6 +79,7 @@ private:
     bool showBreakMarkers_ = false;
     bool showTableGuides_ = true;
     const ProjectFiles& imageResources_;
+    TableToolBar* tableToolBar_ = nullptr;
     ImageSelection imageSelection_;
     ParagraphHoverHighlight paragraphHover_;
 };

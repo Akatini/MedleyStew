@@ -26,6 +26,8 @@ set(medley_document_sources
     src/document/table_clipboard.cpp
     src/document/table_clipboard.h
     src/document/table_content.h
+    src/document/table_edit.cpp
+    src/document/table_edit.h
     src/document/table_styles.cpp
     src/document/table_styles.h
     src/formats/latex_project.cpp
@@ -70,6 +72,8 @@ qt_add_executable(MedleyStew WIN32
     src/editor/style_dialog.h
     src/editor/table_style_dialog.cpp
     src/editor/table_style_dialog.h
+    src/editor/table_tool_bar.cpp
+    src/editor/table_tool_bar.h
     src/editor/paragraph_hover_highlight.cpp
     src/editor/paragraph_hover_highlight.h
     src/editor/paragraph_hover_palette.cpp
@@ -122,7 +126,7 @@ if(BUILD_TESTING)
     qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp ${medley_document_sources}
         src/editor/image_selection.cpp src/editor/image_clipboard.cpp
         src/editor/paged_editor.cpp src/editor/paged_editor.h src/editor/paragraph_hover_highlight.cpp
-        src/editor/paragraph_hover_highlight.h src/editor/view_zoom.cpp
+        src/editor/paragraph_hover_highlight.h src/editor/table_tool_bar.cpp src/editor/table_tool_bar.h src/editor/view_zoom.cpp
         src/settings/user_settings.cpp)
     target_compile_features(MedleyStewWordRoundTrip PRIVATE cxx_std_20)
     target_include_directories(MedleyStewWordRoundTrip PRIVATE "${PROJECT_SOURCE_DIR}/src")

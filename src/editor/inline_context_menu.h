@@ -12,6 +12,7 @@
 class InlineColorPalette;
 class QPushButton;
 class QLabel;
+enum class TableOperation;
 
 class InlineContextMenu final : public QWidget
 {
@@ -19,7 +20,7 @@ class InlineContextMenu final : public QWidget
 
 public:
     InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
-                      QWidget* parent = nullptr);
+                      bool inTable = false, QWidget* parent = nullptr);
 
     void setFormatState(const InlineFormatState& state);
     void setHistoryState(bool canUndo, bool canRedo);
@@ -31,16 +32,19 @@ signals:
     void backgroundColorRequested(const QColor& color);
     void clearFormattingRequested();
     void editActionRequested(EditorMenuAction action);
+    void tableOperationRequested(TableOperation operation);
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
 
 private:
-    void buildUi(bool canUndo, bool canRedo, bool canSelectAll);
+    void buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable);
     QPushButton* addToggleButton(const QString& text, InlineProperty property, const QFont& font);
     void openPalette(bool textColor);
     void closePalette();
+    void openTablePanel();
+    void closeTablePanel();
     void adjustPopupGeometry(bool keepRight);
     QIcon chipIcon(bool background, const QColor& color) const;
     void updateButtonStyle(QWidget* widget);
@@ -48,6 +52,8 @@ private:
     InlineFormatState state_;
     InlineColorPalette* palette_ = nullptr;
     QWidget* paletteColumn_ = nullptr;
+    QWidget* tableColumn_ = nullptr;
+    QPushButton* tableButton_ = nullptr;
     QPushButton* textColorButton_ = nullptr;
     QPushButton* backgroundButton_ = nullptr;
     QPushButton* clearButton_ = nullptr;

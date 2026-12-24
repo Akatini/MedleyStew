@@ -27,6 +27,7 @@ class ReviewPane;
 class ToolPane;
 class ToolPaneDock;
 enum class EditorMenuAction;
+enum class TableOperation;
 class QToolButton;
 class StyleCardList;
 class WordNote;
@@ -63,10 +64,6 @@ private:
     bool confirmClose();
     void finishLoad(const QString& path, const QString& name, const QString* rawSource = nullptr);
     enum class GalleryCategory { Paragraph, Picture, Table };
-    enum class TableOperation {
-        InsertRowAbove, InsertRowBelow, InsertColumnLeft, InsertColumnRight,
-        DeleteRow, DeleteColumn, MergeCells, SplitCell,
-    };
     void editStyle(int id);
     void editImageStyle(int id);
     void editTableStyle(int id);

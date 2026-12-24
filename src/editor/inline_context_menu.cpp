@@ -1,5 +1,6 @@
 #include "inline_context_menu.h"
 #include "inline_color_palette.h"
+#include "document/table_edit.h"
 
 #include <QEvent>
 #include <QFont>
@@ -18,7 +19,7 @@
 
 
 InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUndo, bool canRedo, bool canSelectAll,
-                                     QWidget* parent)
+                                     bool inTable, QWidget* parent)
     : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint), state_(state)
 {
     setObjectName(QStringLiteral("inlineContextMenu"));
@@ -29,6 +30,22 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
             background: #fffefa; border: 1px solid #b8c9c0; border-radius: 10px;
         }
         QWidget#inlineContextMenu { background: transparent; }
+        QWidget#tablePanel {
+            background: #fffefa; border: 1px solid #b8c9c0; border-radius: 10px;
+        }
+        QLabel#tablePanelTitle { font-size: 11px; color: #6e7d74; padding: 0 4px 4px; background: transparent; }
+        QPushButton#tableOperationsEntry {
+            border: 0; border-radius: 5px; background: transparent; color: #253431;
+            font-size: 13px; text-align: left; padding: 0 8px;
+        }
+        QPushButton#tableOperationsEntry:hover { background: #eaf1ec; }
+        QPushButton#tableOperationsEntry[open="true"] { background: #e2eee7; color: #285c4e; }
+        QPushButton#tableOperationRow {
+            border: 0; border-radius: 5px; background: transparent; color: #253431;
+            font-size: 13px; text-align: left; padding: 0 8px;
+        }
+        QPushButton#tableOperationRow:hover { background: #eaf1ec; }
+        QPushButton#tableOperationRow:disabled { color: #a8b4ad; background: transparent; }
         QLabel#formatHeadLabel { font-size: 11px; color: #6e7d74; background: transparent; }
         QPushButton#clearOverride {
             border: 0; background: transparent; color: #285c4e; font-size: 11px;
@@ -66,11 +83,11 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
         QPushButton#menuAction { border: 0; background: transparent; }
         QPushButton:focus { outline: none; }
     )css"));
-    buildUi(canUndo, canRedo, canSelectAll);
+    buildUi(canUndo, canRedo, canSelectAll, inTable);
     setFormatState(state_);
 }
 
-void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
+void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable)
 {
     auto* root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -87,6 +104,55 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
     paletteLayout->addStretch();
     paletteColumn_->hide();
     root->addWidget(paletteColumn_, 0, Qt::AlignTop);
+    if (inTable) {
+        tableColumn_ = new QWidget(this);
+        auto* tableColumnLayout = new QVBoxLayout(tableColumn_);
+        tableColumnLayout->setContentsMargins(0, 0, 0, 0);
+        tableColumnLayout->setSpacing(0);
+        tableColumnLayout->addSpacing(64);
+        auto* tablePanel = new QWidget(tableColumn_);
+        tablePanel->setObjectName(QStringLiteral("tablePanel"));
+        tablePanel->setAttribute(Qt::WA_StyledBackground, true);
+        tablePanel->setFixedWidth(190);
+        auto* tablePanelLayout = new QVBoxLayout(tablePanel);
+        tablePanelLayout->setContentsMargins(6, 7, 6, 7);
+        tablePanelLayout->setSpacing(1);
+        auto* tableTitle = new QLabel(tr("表格操作"), tablePanel);
+        tableTitle->setObjectName(QStringLiteral("tablePanelTitle"));
+        tablePanelLayout->addWidget(tableTitle);
+        const auto addTableOperation = [&](const QString& label, TableOperation operation, bool separator = false) {
+            if (separator) {
+                auto* line = new QFrame(tablePanel);
+                line->setObjectName(QStringLiteral("menuSeparator"));
+                line->setFixedHeight(1);
+                tablePanelLayout->addSpacing(3);
+                tablePanelLayout->addWidget(line);
+                tablePanelLayout->addSpacing(3);
+            }
+            auto* row = new QPushButton(label, tablePanel);
+            row->setObjectName(QStringLiteral("tableOperationRow"));
+            row->setFixedHeight(30);
+            row->setCursor(Qt::PointingHandCursor);
+            row->setFocusPolicy(Qt::NoFocus);
+            connect(row, &QPushButton::clicked, this, [this, operation] {
+                emit tableOperationRequested(operation);
+                close();
+            });
+            tablePanelLayout->addWidget(row);
+        };
+        addTableOperation(tr("在上方插入行"), TableOperation::InsertRowAbove);
+        addTableOperation(tr("在下方插入行"), TableOperation::InsertRowBelow);
+        addTableOperation(tr("在左侧插入列"), TableOperation::InsertColumnLeft);
+        addTableOperation(tr("在右侧插入列"), TableOperation::InsertColumnRight);
+        addTableOperation(tr("删除当前行"), TableOperation::DeleteRow, true);
+        addTableOperation(tr("删除当前列"), TableOperation::DeleteColumn);
+        addTableOperation(tr("合并单元格"), TableOperation::MergeCells, true);
+        addTableOperation(tr("拆分单元格"), TableOperation::SplitCell);
+        tableColumnLayout->addWidget(tablePanel);
+        tableColumnLayout->addStretch();
+        tableColumn_->hide();
+        root->addWidget(tableColumn_, 0, Qt::AlignTop);
+    }
     connect(palette_, &InlineColorPalette::colorSelected, this, [this](const QColor& color) {
         if (paletteTextColor_) emit textColorRequested(color);
         else emit backgroundColorRequested(color);
@@ -181,6 +247,17 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll)
     colorRow->addWidget(textColorButton_, 1);
     colorRow->addWidget(backgroundButton_, 1);
     layout->addLayout(colorRow);
+
+    if (inTable) {
+        layout->addSpacing(2);
+        tableButton_ = new QPushButton(tr("表格操作  ▸"), menuPanel);
+        tableButton_->setObjectName(QStringLiteral("tableOperationsEntry"));
+        tableButton_->setFixedHeight(30);
+        tableButton_->setCursor(Qt::PointingHandCursor);
+        tableButton_->setFocusPolicy(Qt::NoFocus);
+        connect(tableButton_, &QPushButton::clicked, this, &InlineContextMenu::openTablePanel);
+        layout->addWidget(tableButton_);
+    }
 
     const auto addSeparator = [&] {
         layout->addSpacing(5);
@@ -361,6 +438,11 @@ void InlineContextMenu::openPalette(bool textColor)
         closePalette();
         return;
     }
+    if (tableColumn_ && tableColumn_->isVisible()) {
+        tableColumn_->hide();
+        tableButton_->setProperty("open", false);
+        updateButtonStyle(tableButton_);
+    }
     paletteTextColor_ = textColor;
     palette_->setTarget(textColor ? InlineColorPalette::Target::TextColor : InlineColorPalette::Target::Background);
     palette_->setCurrentColor(textColor ? state_.color : state_.background);
@@ -382,6 +464,35 @@ void InlineContextMenu::closePalette()
     backgroundButton_->setProperty("open", false);
     updateButtonStyle(textColorButton_);
     updateButtonStyle(backgroundButton_);
+    adjustPopupGeometry(true);
+}
+
+void InlineContextMenu::openTablePanel()
+{
+    if (!tableColumn_) return;
+    if (tableColumn_->isVisible()) {
+        closeTablePanel();
+        return;
+    }
+    if (paletteColumn_->isVisible()) {
+        paletteColumn_->hide();
+        textColorButton_->setProperty("open", false);
+        backgroundButton_->setProperty("open", false);
+        updateButtonStyle(textColorButton_);
+        updateButtonStyle(backgroundButton_);
+    }
+    tableColumn_->show();
+    tableButton_->setProperty("open", true);
+    updateButtonStyle(tableButton_);
+    adjustPopupGeometry(true);
+}
+
+void InlineContextMenu::closeTablePanel()
+{
+    if (!tableColumn_ || !tableColumn_->isVisible()) return;
+    tableColumn_->hide();
+    tableButton_->setProperty("open", false);
+    updateButtonStyle(tableButton_);
     adjustPopupGeometry(true);
 }
 

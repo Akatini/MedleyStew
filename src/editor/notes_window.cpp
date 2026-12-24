@@ -13,6 +13,7 @@
 #include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/table_edit.h"
 #include "document/table_styles.h"
 #include "formats/latex_project.h"
 #include "formats/medley_file.h"
@@ -363,31 +364,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     imageSettings->setObjectName("editImage");
     auto* tableButton = new QPushButton(tr("表格"), insertTools);
     tableButton->setObjectName("insertTable");
-    auto* tableOperations = new QToolButton(insertTools);
-    tableOperations->setObjectName("tableOperations");
-    tableOperations->setText(tr("表格操作"));
-    tableOperations->setPopupMode(QToolButton::InstantPopup);
-    auto* tableMenu = new QMenu(tableOperations);
-    const auto addTableAction = [&](const QString& text, TableOperation operation) {
-        tableMenu->addAction(text, this, [this, operation] {
-            performTableOperation(operation);
-        });
-    };
-    addTableAction(tr("在上方插入行"), TableOperation::InsertRowAbove);
-    addTableAction(tr("在下方插入行"), TableOperation::InsertRowBelow);
-    addTableAction(tr("在左侧插入列"), TableOperation::InsertColumnLeft);
-    addTableAction(tr("在右侧插入列"), TableOperation::InsertColumnRight);
-    tableMenu->addSeparator();
-    addTableAction(tr("删除当前行"), TableOperation::DeleteRow);
-    addTableAction(tr("删除当前列"), TableOperation::DeleteColumn);
-    tableMenu->addSeparator();
-    addTableAction(tr("合并单元格"), TableOperation::MergeCells);
-    addTableAction(tr("拆分单元格"), TableOperation::SplitCell);
-    tableOperations->setMenu(tableMenu);
     insertRow->addWidget(picture);
     insertRow->addWidget(imageSettings);
     insertRow->addWidget(tableButton);
-    insertRow->addWidget(tableOperations);
     insertRow->addStretch();
     layout->addWidget(insertTools);
     insertTools->hide();
@@ -1462,136 +1441,8 @@ void NotesWindow::insertTable()
 
 void NotesWindow::performTableOperation(TableOperation operation)
 {
-    auto cursor = editor_->textCursor();
-    auto* table = cursor.currentTable();
-    if (!table) {
-        return;
-    }
-    auto cell = table->cellAt(cursor);
-    if (!cell.isValid()) {
-        return;
-    }
-    const int row = cell.row();
-    const int column = cell.column();
-    const int styleId = TableStyles::styleIdOf(*table);
-    cursor.beginEditBlock();
-    const auto adjustInsertedColumn = [&](int at) {
-        auto format = table->format();
-        const auto constraints = format.columnWidthConstraints();
-        if (constraints.size() == table->columns()) return;
-        if (constraints.size() != table->columns() - 1) return;
-        QList<qreal> weights;
-        for (const auto& constraint : constraints) {
-            weights.append(constraint.type() == QTextLength::VariableLength ? 1.0 : qMax(0.01, constraint.rawValue()));
-        }
-        weights.insert(qBound(0, at, weights.size()), 1.0);
-        qreal total = 0;
-        for (qreal weight : weights) total += weight;
-        QList<QTextLength> updated;
-        for (qreal weight : weights) {
-            updated.append(QTextLength(QTextLength::PercentageLength, weight * 100.0 / total));
-        }
-        format.setColumnWidthConstraints(updated);
-        table->setFormat(format);
-    };
-    const auto adjustRemovedColumn = [&](int at) {
-        auto format = table->format();
-        const auto constraints = format.columnWidthConstraints();
-        if (constraints.size() != table->columns() + 1 || at < 0 || at >= constraints.size()) return;
-        QList<qreal> weights;
-        for (int index = 0; index < constraints.size(); ++index) {
-            if (index == at) continue;
-            const auto& constraint = constraints.at(index);
-            weights.append(constraint.type() == QTextLength::VariableLength ? 1.0 : qMax(0.01, constraint.rawValue()));
-        }
-        qreal total = 0;
-        for (qreal weight : weights) total += weight;
-        QList<QTextLength> updated;
-        for (qreal weight : weights) {
-            updated.append(QTextLength(QTextLength::PercentageLength, weight * 100.0 / total));
-        }
-        format.setColumnWidthConstraints(updated);
-        table->setFormat(format);
-    };
-    int targetRow = row;
-    int targetColumn = column;
-    switch (operation) {
-    case TableOperation::InsertRowAbove:
-        table->insertRows(row, 1);
-        targetRow = row;
-        break;
-    case TableOperation::InsertRowBelow:
-        targetRow = row + cell.rowSpan();
-        table->insertRows(targetRow, 1);
-        break;
-    case TableOperation::InsertColumnLeft:
-        table->insertColumns(column, 1);
-        adjustInsertedColumn(column);
-        targetColumn = column;
-        break;
-    case TableOperation::InsertColumnRight:
-        targetColumn = column + cell.columnSpan();
-        table->insertColumns(targetColumn, 1);
-        adjustInsertedColumn(targetColumn);
-        break;
-    case TableOperation::DeleteRow:
-        if (table->rows() <= 1) {
-            cursor.endEditBlock();
-            return;
-        }
-        table->removeRows(row, 1);
-        targetRow = qMin(row, table->rows() - 1);
-        break;
-    case TableOperation::DeleteColumn:
-        if (table->columns() <= 1) {
-            cursor.endEditBlock();
-            return;
-        }
-        table->removeColumns(column, 1);
-        adjustRemovedColumn(column);
-        targetColumn = qMin(column, table->columns() - 1);
-        break;
-    case TableOperation::MergeCells: {
-        if (!cursor.hasSelection()) {
-            cursor.endEditBlock();
-            return;
-        }
-        const auto startCell = table->cellAt(cursor.selectionStart());
-        const auto endCell = table->cellAt(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
-        if (!startCell.isValid() || !endCell.isValid()) {
-            cursor.endEditBlock();
-            return;
-        }
-        const int firstRow = qMin(startCell.row(), endCell.row());
-        const int lastRow = qMax(startCell.row() + startCell.rowSpan() - 1, endCell.row() + endCell.rowSpan() - 1);
-        const int firstColumn = qMin(startCell.column(), endCell.column());
-        const int lastColumn = qMax(startCell.column() + startCell.columnSpan() - 1, endCell.column() + endCell.columnSpan() - 1);
-        if (firstRow == lastRow && firstColumn == lastColumn) {
-            cursor.endEditBlock();
-            return;
-        }
-        table->mergeCells(firstRow, firstColumn, lastRow - firstRow + 1, lastColumn - firstColumn + 1);
-        targetRow = firstRow;
-        targetColumn = firstColumn;
-        break;
-    }
-    case TableOperation::SplitCell:
-        if (cell.rowSpan() <= 1 && cell.columnSpan() <= 1) {
-            cursor.endEditBlock();
-            return;
-        }
-        table->splitCell(row, column, 1, 1);
-        targetRow = row;
-        targetColumn = column;
-        break;
-    }
-    TableStyles::applyStyle(*table, styleId);
-    cursor.endEditBlock();
-    const auto target = table->cellAt(qBound(0, targetRow, table->rows() - 1),
-        qBound(0, targetColumn, table->columns() - 1));
-    if (target.isValid()) {
-        editor_->setTextCursor(target.firstCursorPosition());
-    }
+    const auto target = TableEdit::apply(editor_->textCursor(), operation);
+    editor_->setTextCursor(target);
     editor_->setFocus();
     updateStyleGallery();
 }
@@ -2812,9 +2663,10 @@ void NotesWindow::showEditorContextMenu(const QPoint& globalPos)
         menu->showAt(globalPos);
         return;
     }
+    const bool inTable = editor_->textCursor().currentTable() != nullptr;
     auto* menu = new InlineContextMenu(NoteStyles::inlineFormatState(editor_->textCursor()),
         editor_->document()->isUndoAvailable(), editor_->document()->isRedoAvailable(),
-        !editor_->document()->isEmpty(), this);
+        !editor_->document()->isEmpty(), inTable, this);
 
     connect(menu, &InlineContextMenu::inlinePropertyRequested, this, [this, menu](InlineProperty property) {
         auto cursor = editor_->textCursor();
@@ -2896,6 +2748,9 @@ void NotesWindow::showEditorContextMenu(const QPoint& globalPos)
     });
     connect(menu, &InlineContextMenu::editActionRequested, this, [this](EditorMenuAction action) {
         performEditorMenuAction(action);
+    });
+    connect(menu, &InlineContextMenu::tableOperationRequested, this, [this](TableOperation operation) {
+        performTableOperation(operation);
     });
     menu->showAt(globalPos);
 }
