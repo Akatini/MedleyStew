@@ -95,6 +95,13 @@ QString guideHtml()
     html += sampleBox(threeColumnRow(QStringLiteral("文档标题"), QString(), QStringLiteral("第 1 页")));
     html += QStringLiteral(R"HTML(
 <p style="color:#506962; font-size:12px; margin-top:4px;">左栏为「文档标题」，右栏为当前页码，中栏留空。</p>
+<h3 style="color:#253431; font-size:15px; margin-top:16px; margin-bottom:6px;">输入辅助</h3>
+<ul>
+<li><b>前缀补全</b>：输入 <code>l</code> 会列出 <code>left / line_above / line_below</code>，输入 <code>P</code> 会列出 <code>PAGE / PAGES</code> 等变量。按 <b>Tab / Shift+Tab</b> 或方向键切换候选，按 <b>Enter</b> 确认，<b>Esc</b> 关闭。</li>
+<li><b>函数补全</b>：确认布局/线条函数会自动补上括号，并把光标放到括号内。</li>
+<li><b>参数位置提示</b>：光标位于多参数函数（如 <code>line_above</code> / <code>line_below</code>）的某个参数位置时，会以暗色显示该位置的含义与取值范围。</li>
+<li><b>颜色参数</b>：在颜色位置会列出带颜色格子的候选；点击色块或按 Enter 会把带引号的颜色填入当前位置，「自定义颜色…」会打开取色器。</li>
+</ul>
 )HTML");
 
     html += sectionHeading(QStringLiteral("syntax"), QStringLiteral("基本语法"));

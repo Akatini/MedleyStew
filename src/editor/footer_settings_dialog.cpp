@@ -1,14 +1,18 @@
 #include "footer_settings_dialog.h"
+#include "expression_completion.h"
 #include "page_script_guide.h"
 #include "settings/user_settings.h"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCursor>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -26,8 +30,10 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTimer>
 #include <QToolButton>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QVBoxLayout>
 
 namespace {
@@ -86,8 +92,15 @@ public:
         setLineWrapMode(QTextEdit::NoWrap);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页\n或：left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")"));
+        setPlaceholderText(QStringLiteral(R"(例如：第 {PAGE} 页 / 共 {PAGES} 页
+或：left(f"奇 {PAGE}") if PAGE % 2 else right(f"偶 {PAGE}"))"));
         new VariableHighlighter(document());
+        connect(this, &QTextEdit::textChanged, this, [this] {
+            if (!updatingCompletion_) scheduleCompletionUpdate(true);
+        });
+        connect(this, &QTextEdit::cursorPositionChanged, this, [this] {
+            if (!updatingCompletion_) scheduleCompletionUpdate(false);
+        });
     }
 
     void setInvalid(bool invalid)
@@ -97,6 +110,163 @@ public:
         style()->unpolish(this);
         style()->polish(this);
     }
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (completionPopup_ && completionPopup_->isVisible()) {
+            if (completionPopup_->hasItems()) {
+                const bool shift = event->modifiers() & Qt::ShiftModifier;
+                switch (event->key()) {
+                case Qt::Key_Up:
+                    completionPopup_->moveSelection(-1);
+                    event->accept();
+                    return;
+                case Qt::Key_Down:
+                    completionPopup_->moveSelection(1);
+                    event->accept();
+                    return;
+                case Qt::Key_Tab:
+                    completionPopup_->moveSelection(shift ? -1 : 1);
+                    event->accept();
+                    return;
+                case Qt::Key_Backtab:
+                    completionPopup_->moveSelection(-1);
+                    event->accept();
+                    return;
+                case Qt::Key_Return:
+                case Qt::Key_Enter:
+                    applyCompletion(completionPopup_->currentItem());
+                    event->accept();
+                    return;
+                case Qt::Key_Escape:
+                    completionPopup_->hide();
+                    event->accept();
+                    return;
+                default:
+                    break;
+                }
+            } else if (event->key() == Qt::Key_Escape) {
+                completionPopup_->hide();
+                event->accept();
+                return;
+            }
+        }
+        QTextEdit::keyPressEvent(event);
+    }
+
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        if (completionPopup_ && completionPopup_->isVisible()) {
+            QWidget* under = QApplication::widgetAt(QCursor::pos());
+            if (!under || !completionPopup_->isAncestorOf(under)) completionPopup_->hide();
+        }
+        QTextEdit::focusOutEvent(event);
+    }
+
+    void wheelEvent(QWheelEvent* event) override
+    {
+        if (completionPopup_) completionPopup_->hide();
+        QTextEdit::wheelEvent(event);
+    }
+
+private:
+    void ensurePopup()
+    {
+        if (completionPopup_) return;
+        completionPopup_ = new ExpressionCompletionPopup(window());
+        completionPopup_->onActivated = [this](const ExpressionCompletionItem& item) {
+            applyCompletion(item);
+        };
+        completionPopup_->hide();
+    }
+
+    void scheduleCompletionUpdate(bool allowSuggestions)
+    {
+        if (allowSuggestions) allowNextSuggestions_ = true;
+        if (completionRefreshPending_) return;
+        completionRefreshPending_ = true;
+        QTimer::singleShot(0, this, [this] {
+            completionRefreshPending_ = false;
+            const bool allow = allowNextSuggestions_;
+            allowNextSuggestions_ = false;
+            updateCompletion(allow);
+        });
+    }
+
+    void updateCompletion(bool allowSuggestions)
+    {
+        if (updatingCompletion_) return;
+        if (!isVisible() || !hasFocus()) {
+            if (completionPopup_) completionPopup_->hide();
+            return;
+        }
+        ensurePopup();
+        const auto result = computeExpressionCompletion(toPlainText(), textCursor().position(), allowSuggestions);
+        lastCompletion_ = result;
+        if (!result.visible) {
+            completionPopup_->hide();
+            return;
+        }
+        completionPopup_->setContent(result.items, result.hint);
+        const QRect cursorBox = cursorRect();
+        const QPoint anchor = viewport()->mapTo(window(), cursorBox.bottomLeft());
+        const QPoint topAnchor = viewport()->mapTo(window(), cursorBox.topLeft());
+        const int windowWidth = window()->width();
+        const int windowHeight = window()->height();
+        int x = qBound(8, anchor.x(), qMax(8, windowWidth - completionPopup_->width() - 8));
+        int y = anchor.y() + 5;
+        if (y + completionPopup_->height() > windowHeight - 8) {
+            y = topAnchor.y() - completionPopup_->height() - 5;
+        }
+        y = qBound(8, y, qMax(8, windowHeight - completionPopup_->height() - 8));
+        completionPopup_->move(x, y);
+        completionPopup_->show();
+        completionPopup_->raise();
+    }
+
+    void applyCompletion(const ExpressionCompletionItem& item)
+    {
+        if (!completionPopup_) return;
+        const bool color = item.isColor || item.customColor;
+        QString insertText = item.insertText;
+        if (item.customColor) {
+            const QColor initial(QStringLiteral("#7a8a82"));
+            const QColor chosen = QColorDialog::getColor(initial, window(), tr("选择线条颜色"));
+            if (!chosen.isValid()) return;
+            const QString quote(QChar(u'"'));
+            insertText = quote + chosen.name(QColor::HexRgb) + quote;
+        }
+        const int docEnd = qMax(0, document()->characterCount() - 1);
+        const int start = qBound(0, lastCompletion_.replaceStart, docEnd);
+        const int end = qBound(start, lastCompletion_.replaceEnd, docEnd);
+        QTextCursor cursor = textCursor();
+        updatingCompletion_ = true;
+        cursor.setPosition(start);
+        cursor.setPosition(end, QTextCursor::KeepAnchor);
+        cursor.insertText(insertText);
+        int newPosition = start + insertText.size();
+        if (!color && item.cursorOffset > 0) {
+            newPosition = start + qMin(item.cursorOffset, insertText.size());
+        }
+        cursor.setPosition(newPosition);
+        setTextCursor(cursor);
+        updatingCompletion_ = false;
+        setFocus(Qt::OtherFocusReason);
+        if (color) {
+            completionPopup_->hide();
+        } else if (!item.customColor && item.cursorOffset > 0) {
+            updateCompletion(true);
+        } else {
+            completionPopup_->hide();
+        }
+    }
+
+    ExpressionCompletionPopup* completionPopup_ = nullptr;
+    ExpressionCompletionResult lastCompletion_;
+    bool updatingCompletion_ = false;
+    bool completionRefreshPending_ = false;
+    bool allowNextSuggestions_ = false;
 };
 
 class FooterPresetCombo final : public QComboBox

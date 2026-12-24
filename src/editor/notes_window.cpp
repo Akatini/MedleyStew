@@ -1063,6 +1063,17 @@ NotesWindow::NotesWindow(QWidget* parent)
             border-radius: 6px; padding: 5px 18px; font-size: 13px;
         }
         QPushButton#guideCloseButton:hover { background: #336c5d; }
+        QFrame#expressionCompletionPopup {
+            background: #fffefa; border: 1px solid #b8c9c0; border-radius: 6px;
+        }
+        QLabel#expressionCompletionHint {
+            background: #f1f6f2; color: #506962; border: none; font-size: 12px;
+        }
+        QListWidget#expressionCompletionList {
+            background: #fffefa; color: #253431; border: none; font-size: 13px;
+            outline: 0; padding: 0px;
+        }
+        QListWidget#expressionCompletionList::item { border: none; padding: 0px; }
         QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox,
         QDialog#footerSettingsDialog QComboBox, QDialog#footerSettingsDialog QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
