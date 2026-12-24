@@ -716,10 +716,23 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
             const auto settings = styles.contains(currentStyleId) ? styles.value(currentStyleId)
                 : NoteStyles::styleSettings(*document(), currentStyleId);
             const int following = NoteStyles::followingStyleId(currentStyleId, settings, styles, NoteStyles::defaultStyleId(*document()));
-            if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle) {
+            if (following != currentStyleId || settings.nextStyleId != NoteStyles::StyleSettings::AutomaticNextStyle
+                || block.text().isEmpty()) {
                 nextStyleId = following;
             }
         }
+    }
+    if (enter && !cursor.hasSelection() && block.text().isEmpty() && nextStyleId >= 0) {
+        cursor.beginEditBlock();
+        QTextCursor inserted = cursor;
+        inserted.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+        PageBreak::instance().setBefore(inserted, false);
+        const auto nextSettings = NoteStyles::styleSettings(*document(), nextStyleId);
+        NoteStyles::applyStyle(inserted, nextSettings.base, {}, nextStyleId);
+        cursor.endEditBlock();
+        setTextCursor(inserted);
+        ensureCursorVisible();
+        return;
     }
     const bool changesText = enter || !event->text().isEmpty() || event->matches(QKeySequence::Cut)
         || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete;
