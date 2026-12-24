@@ -981,6 +981,45 @@ NotesWindow::NotesWindow(QWidget* parent)
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;
         }
+        QDialog#footerSettingsDialog QSpinBox { padding-right: 22px; }
+        QDialog#footerSettingsDialog QSpinBox::up-button, QDialog#footerSettingsDialog QSpinBox::down-button {
+            subcontrol-origin: border;
+            width: 20px;
+            background: #f1f6f2;
+            border-left: 1px solid #c9d7cf;
+        }
+        QDialog#footerSettingsDialog QSpinBox::up-button {
+            subcontrol-position: top right;
+            border-top-right-radius: 4px;
+        }
+        QDialog#footerSettingsDialog QSpinBox::down-button {
+            subcontrol-position: bottom right;
+            border-top: 1px solid #dbe4de;
+            border-bottom-right-radius: 4px;
+        }
+        QDialog#footerSettingsDialog QSpinBox::up-button:hover,
+        QDialog#footerSettingsDialog QSpinBox::down-button:hover { background: #e2eee7; }
+        QDialog#footerSettingsDialog QSpinBox::up-arrow {
+            image: url(:/styles/arrow-up.png);
+            width: 8px; height: 8px;
+        }
+        QDialog#footerSettingsDialog QSpinBox::down-arrow {
+            image: url(:/styles/arrow-down.png);
+            width: 8px; height: 8px;
+        }
+        QDialog#footerSettingsDialog QComboBox::drop-down {
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
+            width: 20px;
+            border-left: 1px solid #c9d7cf;
+            background: #f1f6f2;
+            border-top-right-radius: 4px;
+            border-bottom-right-radius: 4px;
+        }
+        QDialog#footerSettingsDialog QComboBox::down-arrow {
+            image: url(:/styles/arrow-down.png);
+            width: 8px; height: 8px;
+        }
         QDialog#footerSettingsDialog QPushButton#footerSettingsOk {
             background: #285c4e; color: #ffffff; border: 1px solid #285c4e;
             border-radius: 5px; padding: 5px 16px; font-size: 12px;

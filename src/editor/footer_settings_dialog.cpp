@@ -82,12 +82,13 @@ th { color: #34443d; text-align: left; }
 td { vertical-align: top; }
 </style>
 <b>页脚写法</b><br>
-直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中：<code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
+直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code><br>
 用布局函数指定左 / 中 / 右，可多行书写：<br>
 <code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
 多栏组合：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
 <code>left()</code>、<code>middle()</code>、<code>right()</code> <b>不能互相嵌套</b>；格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>。<br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+<code>PAGE</code> 是数字，用于运算和奇偶判断；<code>PAGE_TEXT</code> 按本节页码格式显示。<br>
 也兼容 Python 风格完整表达式。预设可悬停查看代码，也可保存当前代码为自定义预设。<br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="4">
@@ -226,9 +227,13 @@ protected:
             context.pageText = PageHeaderFooter::formatPageNumber(page, format_);
             samples.append(Sample{caption, context});
         };
-        addSample(tr("第 1 节 · 首页"), 0, first, 1, 0, 2);
-        addSample(tr("第 1 节 · 次页"), 1, first + 1, 1, 1, 2);
-        addSample(tr("第 2 节 · 首页"), 2, start_ > 0 ? start_ : first + 2, 2, 0, 1);
+        addSample(tr("第 1 节 · 首页 · 当前页码 %1").arg(PageHeaderFooter::formatPageNumber(first, format_)),
+            0, first, 1, 0, 2);
+        addSample(tr("第 1 节 · 次页 · 当前页码 %1").arg(PageHeaderFooter::formatPageNumber(first + 1, format_)),
+            1, first + 1, 1, 1, 2);
+        const int secondFirst = start_ > 0 ? start_ : first + 2;
+        addSample(tr("第 2 节 · 首页 · 当前页码 %1").arg(PageHeaderFooter::formatPageNumber(secondFirst, format_)),
+            2, secondFirst, 2, 0, 1);
 
         QFont captionFont = font();
         captionFont.setPointSizeF(9.0);
@@ -358,6 +363,7 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     formatLabel->setObjectName(QStringLiteral("pagePanelLabel"));
     format_ = new QComboBox(this);
     format_->setObjectName(QStringLiteral("pageNumberFormat"));
+    format_->setToolTip(tr("PAGE_TEXT 按此格式显示；PAGE 始终为数字，用于运算与奇偶判断"));
     format_->addItem(tr("1, 2, 3"), int(PageHeaderFooter::NumberFormat::Arabic));
     format_->addItem(tr("i, ii, iii"), int(PageHeaderFooter::NumberFormat::LowerRoman));
     format_->addItem(tr("I, II, III"), int(PageHeaderFooter::NumberFormat::UpperRoman));
@@ -502,14 +508,14 @@ void FooterSettingsDialog::rebuildPresetCombo()
         const char* expression;
     };
     static const Preset builtIns[] = {
-        {"页码", "{PAGE}"},
-        {"第 X 页", "第 {PAGE} 页"},
-        {"第 X 页 / 共 Y 页", "第 {PAGE} 页 / 共 {PAGES} 页"},
-        {"X / Y", "{PAGE} / {PAGES}"},
+        {"页码", "{PAGE_TEXT}"},
+        {"第 X 页", "第 {PAGE_TEXT} 页"},
+        {"第 X 页 / 共 Y 页", "第 {PAGE_TEXT} 页 / 共 {PAGES} 页"},
+        {"X / Y", "{PAGE_TEXT} / {PAGES}"},
         {"大写罗马页码", "{PAGE:ROMAN}"},
         {"小写罗马页码", "{PAGE:roman}"},
-        {"本节页码", "第 {SECTION_PAGE_INDEX + 1} 页 / 共 {SECTION_PAGES} 页"},
-        {"节与页码", "第 {SECTION} 节 · 第 {PAGE} 页"},
+        {"本节页码", "第 {PAGE_TEXT} 页 / 共 {SECTION_PAGES} 页"},
+        {"节与页码", "第 {SECTION} 节 · 第 {PAGE_TEXT} 页"},
         {"首页封面", "{\"封面\" if INDEX == 0 else \"第 \" + PAGE_TEXT + \" 页\"}"},
         {"首页空白", "{\"\" if INDEX == 0 else PAGE_TEXT}"},
         {"奇偶左右", "left(\"奇 \" + PAGE_TEXT) if PAGE % 2 else right(\"偶 \" + PAGE_TEXT)"},
