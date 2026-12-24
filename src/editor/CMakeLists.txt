@@ -21,6 +21,8 @@ set(MEDLEY_EDITOR_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/picture_style_dialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/notes_window.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/notes_window.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/page_header_footer_panel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/page_header_footer_panel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/page_navigation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/style_dialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/style_dialog.h

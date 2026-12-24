@@ -6,6 +6,7 @@
 #include "document/document_image.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/page_header_footer.h"
 #include "document/table_clipboard.h"
 #include "document/table_edit.h"
 #include "document/table_styles.h"
@@ -311,6 +312,7 @@ QByteArray PagedEditor::renderPdf() const
             painter.translate(-paper.topLeft());
             painter.setClipRect(paper);
             layout->draw(&painter, context);
+            PageHeaderFooter::paintFooter(painter, *document(), page, paper, margin_, PixelsPerPoint);
             painter.restore();
         }
         if (!painter.end()) return {};
@@ -670,6 +672,10 @@ void PagedEditor::paintEvent(QPaintEvent* event)
     if (end < viewport()->height()) {
         painter.fillRect(0, end, viewport()->width(), viewport()->height() - end, PaperSurround);
     }
+    for (int page = first; page <= last; ++page) {
+        const QRectF paper(0, page * stride - offset + HalfGap, paperWidth_, paperHeight_);
+        PageHeaderFooter::paintFooter(painter, *document(), page, paper, margin_, PixelsPerPoint);
+    }
     paintTableGuides(painter);
     if (showBreakMarkers_) {
         painter.setRenderHint(QPainter::Antialiasing);
@@ -813,8 +819,19 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         return;
     }
     const auto& pageBreak = PageBreak::instance();
+    const auto& sectionBreak = SectionBreak::instance();
     const bool beginsPage = pageBreak.isBefore(cursor.block());
+    const bool beginsSection = sectionBreak.isBefore(cursor.block());
     if (event->modifiers() == Qt::NoModifier && !cursor.hasSelection()) {
+        if (event->key() == Qt::Key_Backspace && cursor.atBlockStart() && beginsSection) {
+            sectionBreak.setBefore(cursor, false);
+            return;
+        }
+        if (event->key() == Qt::Key_Delete && cursor.atBlockEnd()
+            && sectionBreak.isBefore(cursor.block().next())) {
+            sectionBreak.setBefore(QTextCursor(cursor.block().next()), false);
+            return;
+        }
         if (event->key() == Qt::Key_Backspace && cursor.atBlockStart() && beginsPage) {
             pageBreak.setBefore(cursor, false);
             return;
@@ -888,6 +905,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
     auto next = textCursor();
     const bool newParagraph = enter && next.position() == insertion + 1 && next.atBlockStart();
     if (newParagraph) {
+        sectionBreak.setBefore(next, false);
         pageBreak.setBefore(next, false);
         if (continueAfterPicture) {
             WordNote::clearParagraphLink(next);

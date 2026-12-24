@@ -1,6 +1,7 @@
 #include "note_styles.h"
 #include "document_break.h"
 #include "image_styles.h"
+#include "page_header_footer.h"
 #include "style_order.h"
 #include "table_edit.h"
 #include "table_styles.h"
@@ -42,6 +43,10 @@ const auto StyleMarker = QStringLiteral("% MedleyStew styles ");
 const auto StyleOrderMarker = QStringLiteral("% MedleyStew paragraph style order ");
 const auto ParagraphHoverColorsMarker = QStringLiteral("% MedleyStew paragraph hover colors ");
 const auto TableStylesMarker = QStringLiteral("% MedleyStew table styles ");
+const auto PageSetupMarker = QStringLiteral("% MedleyStew page setup ");
+const auto SectionBreakMarker = QStringLiteral("% MedleyStew section break ");
+const auto FooterLatexBegin = QStringLiteral("% MedleyStew footer begin");
+const auto FooterLatexEnd = QStringLiteral("% MedleyStew footer end");
 const auto LegacyHighlightColor = QStringLiteral("#245678");
 
 InlineOverride inlineOverrideOfFormat(const QTextCharFormat& format)
@@ -644,7 +649,8 @@ struct BodyItem {
 void populateItems(QTextDocument& document, const QList<BodyItem>& items, const HeadingStyle& heading,
                    bool keepHistory = false, const QMap<int, StyleSettings>& styles = {},
                    const QMap<QString, QImage>& images = {}, const QList<int>& order = {},
-                   const QMap<int, QColor>& hoverColors = {}, const QJsonObject& tableStyles = {})
+                   const QMap<int, QColor>& hoverColors = {}, const QJsonObject& tableStyles = {},
+                   const std::optional<PageHeaderFooter::Section>& rootSection = std::nullopt)
 {
     if (!keepHistory) {
         document.clear();
@@ -663,6 +669,7 @@ void populateItems(QTextDocument& document, const QList<BodyItem>& items, const 
     if (!tableStyles.isEmpty()) {
         TableStyles::restore(document, tableStyles);
     }
+    PageHeaderFooter::setInitialSection(document, rootSection.value_or(PageHeaderFooter::defaultSection()));
     bool freshBlock = true;
     bool wroteAny = false;
     for (const auto& item : items) {
@@ -714,6 +721,19 @@ void populateItems(QTextDocument& document, const QList<BodyItem>& items, const 
         }
         if (paragraph.pageBreak) {
             PageBreak::instance().setBefore(cursor, true);
+        }
+        if (paragraph.sectionBreak) {
+            auto format = cursor.blockFormat();
+            format.setProperty(PageHeaderFooter::SectionBreakProperty, true);
+            format.setProperty(PageHeaderFooter::SectionSettingsProperty,
+                paragraph.sectionSettings.isEmpty()
+                    ? PageHeaderFooter::encodeSection(PageHeaderFooter::newSectionAfter(PageHeaderFooter::defaultSection()))
+                    : paragraph.sectionSettings);
+            auto policy = format.pageBreakPolicy();
+            policy.setFlag(QTextFormat::PageBreak_AlwaysBefore, true);
+            format.setPageBreakPolicy(policy);
+            updateParagraphTopMargin(cursor.block(), format);
+            cursor.setBlockFormat(format);
         }
         freshBlock = false;
         wroteAny = true;
@@ -1241,7 +1261,12 @@ std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleS
 {
     QList<BodyItem> items;
     QList<Run> wrapping;
+    QByteArray pendingSection;
     const auto append = [&](Paragraph paragraph) {
+        if (!pendingSection.isEmpty()) {
+            paragraph.sectionBreak = true;
+            paragraph.sectionSettings = std::exchange(pendingSection, {});
+        }
         if (!wrapping.isEmpty()) {
             wrapping.append(paragraph.runs);
             paragraph.runs = std::exchange(wrapping, {});
@@ -1255,11 +1280,28 @@ std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleS
     const auto lines = body.toString().split(u'\n');
     for (qsizetype lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
         QStringView line = QStringView(lines.at(lineIndex)).trimmed();
+        if (line.startsWith(SectionBreakMarker)) {
+            if (!pendingSection.isEmpty()) return std::nullopt;
+            const auto data = QByteArray::fromBase64(line.sliced(SectionBreakMarker.size()).toLatin1());
+            if (!PageHeaderFooter::decodeSection(data)) return std::nullopt;
+            pendingSection = data;
+            continue;
+        }
         if (line.isEmpty() || line.startsWith(u'%')) {
             continue;
         }
+        if (line.startsWith(u"\\MedleySection")) {
+            bool suffix = line.size() > 14;
+            for (qsizetype index = 14; suffix && index < line.size(); ++index) {
+                suffix = line.at(index).isLetter();
+            }
+            if (suffix) continue;
+        }
+        if (line == PageHeaderFooter::lastPageLabelLatex().trimmed()) {
+            continue;
+        }
         if (line.startsWith(u"\\begin{MedleyTable}")) {
-            if (inList || !wrapping.isEmpty() || pendingBreak) return std::nullopt;
+            if (inList || !wrapping.isEmpty() || pendingBreak || !pendingSection.isEmpty()) return std::nullopt;
             QStringList rowLines;
             bool closed = false;
             for (++lineIndex; lineIndex < lines.size(); ++lineIndex) {
@@ -1282,7 +1324,8 @@ std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleS
             wrapping.append(Run{{}, {}, std::move(image)});
             continue;
         }
-        if (line == PageBreak::instance().latexCommand() && !pendingBreak && !items.isEmpty()) {
+        if (line == PageBreak::instance().latexCommand() && !pendingBreak
+            && (!items.isEmpty() || !pendingSection.isEmpty())) {
             pendingBreak = true;
             continue;
         }
@@ -1349,7 +1392,8 @@ std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleS
         }
         append(std::move(paragraph));
     }
-    return inList || pendingBreak || !wrapping.isEmpty() ? std::nullopt : std::optional{items};
+    return inList || pendingBreak || !pendingSection.isEmpty() || !wrapping.isEmpty()
+        ? std::nullopt : std::optional{items};
 }
 
 }
@@ -2208,6 +2252,14 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         const auto tableStyles = QJsonDocument(TableStyles::snapshot(document)).toJson(QJsonDocument::Compact);
         result += TableStylesMarker + QString::fromLatin1(tableStyles.toBase64()) + u'\n';
     }
+    const auto rootSection = PageHeaderFooter::section(document, 0);
+    if (!(rootSection == PageHeaderFooter::defaultSection())) {
+        result += PageSetupMarker + PageHeaderFooter::encodeSectionBase64(rootSection) + u'\n';
+    }
+    const auto footerBlock = PageHeaderFooter::footerLatex(document);
+    if (!footerBlock.isEmpty()) {
+        result += footerBlock;
+    }
     if (!styles.isEmpty()) {
         result += StyleMarker + QString::fromLatin1(encodeStyles(styles).toBase64()) + u'\n' + stylesPreamble(styles);
     }
@@ -2216,12 +2268,16 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
         "\\renewcommand\\ArchiveHeadingFont{\\ArchiveCustomHeadingFont}\n"
         "\\renewcommand\\ArchiveHeadingSize{%2bp}\n\n"
         "\\begin{document}\n").arg(heading.font).arg(heading.size);
+    if (!footerBlock.isEmpty()) {
+        result += PageHeaderFooter::sectionLatexCommand(0) + u'\n';
+    }
 
     int line = static_cast<int>(result.count(u'\n')) + 1;
     if (paragraphLines) {
         paragraphLines->clear();
     }
     bool inList = false;
+    int sectionNumber = 0;
     for (auto frameIt = document.rootFrame()->begin(); frameIt != document.rootFrame()->end(); ++frameIt) {
         if (auto* frame = frameIt.currentFrame()) {
             if (auto* table = qobject_cast<QTextTable*>(frame)) {
@@ -2242,7 +2298,21 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
             ++line;
         }
         for (const auto* type : DocumentBreak::available()) {
-            if (type->isBefore(block)) {
+            if (!type->isBefore(block)) continue;
+            if (type == &SectionBreak::instance()) {
+                auto data = block.blockFormat().property(PageHeaderFooter::SectionSettingsProperty).toByteArray();
+                if (data.isEmpty()) {
+                    data = PageHeaderFooter::encodeSection(PageHeaderFooter::newSectionAfter(PageHeaderFooter::defaultSection()));
+                }
+                result += SectionBreakMarker + QString::fromLatin1(data.toBase64()) + u'\n';
+                result += type->latexCommand();
+                result += u'\n';
+                line += 2;
+                if (!footerBlock.isEmpty()) {
+                    result += PageHeaderFooter::sectionLatexCommand(++sectionNumber) + u'\n';
+                    ++line;
+                }
+            } else {
                 result += type->latexCommand();
                 result += u'\n';
                 ++line;
@@ -2283,6 +2353,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     }
     if (inList) {
         result += listBoundary(QLatin1StringView("\\end")) + u'\n';
+    }
+    if (!footerBlock.isEmpty() && PageHeaderFooter::needsLastPageLabel(document)) {
+        result += PageHeaderFooter::lastPageLabelLatex();
     }
     return result + QStringLiteral("\\end{document}\n");
 }
@@ -2359,6 +2432,23 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
         tableStyles = data.object();
         preambleEnd = end + 1;
     }
+    std::optional<PageHeaderFooter::Section> rootSection;
+    if (QStringView(source).sliced(preambleEnd).startsWith(PageSetupMarker)) {
+        const auto start = preambleEnd + PageSetupMarker.size();
+        const auto end = source.indexOf(u'\n', start);
+        if (end < start || end - start > 128 * 1024) return false;
+        const auto decoded = PageHeaderFooter::decodeSectionBase64(source.mid(start, end - start));
+        if (!decoded) return false;
+        rootSection = *decoded;
+        preambleEnd = end + 1;
+    }
+    if (QStringView(source).sliced(preambleEnd).startsWith(FooterLatexBegin)) {
+        const auto end = source.indexOf(FooterLatexEnd, preambleEnd);
+        if (end < 0 || end - preambleEnd > 512 * 1024) return false;
+        auto next = source.indexOf(u'\n', end + FooterLatexEnd.size());
+        if (next < 0) next = source.size() - 1;
+        preambleEnd = next + 1;
+    }
     QMap<int, StyleSettings> styles;
     qsizetype legacyStart = -1;
     qsizetype legacyLength = 0;
@@ -2417,7 +2507,7 @@ bool fromLatex(QTextDocument& document, QString source, bool keepHistory, QStrin
             }
         }
     }
-    populateItems(document, *items, {match.captured(1), size}, keepHistory, styles, images, order, hoverColors, tableStyles);
+    populateItems(document, *items, {match.captured(1), size}, keepHistory, styles, images, order, hoverColors, tableStyles, rootSection);
     if (upgradedSource) {
         if (legacyStart >= 0) {
             source.replace(legacyStart, legacyLength, generated);

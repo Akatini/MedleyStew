@@ -3,6 +3,7 @@
 #include "document/document_break.h"
 
 #include "document/note_styles.h"
+#include "document/page_header_footer.h"
 #include "document/table_edit.h"
 #include "document/table_styles.h"
 
@@ -728,6 +729,9 @@ SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QL
                         xml.skipCurrentElement();
                     }
                     continue;
+                } else if (element(xml, u"sectPr")) {
+                    xml.skipCurrentElement();
+                    continue;
                 } else {
                     block.unmappedFormat = true;
                 }
@@ -1135,7 +1139,8 @@ std::optional<PictureLineText> pictureLineText(const QTextBlock& block, const Ru
 
 bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QString& number,
                     const NoteStyles::HeadingStyle& heading, const QMap<int, NoteStyles::StyleSettings>& styles,
-                    bool replaceNormal, WordImageWriter& images, const QString& styleOverride = {})
+                    bool replaceNormal, WordImageWriter& images, const QString& styleOverride = {},
+                    const std::function<void(QXmlStreamWriter&)>& paragraphPropertiesExtra = {})
 {
     const auto style = NoteStyles::styleOf(block);
     const auto wordStyle = styleOverride.isEmpty() ? exportedStyleId(block, styles, replaceNormal) : styleOverride;
@@ -1184,6 +1189,9 @@ bool writeParagraph(QXmlStreamWriter& xml, const QTextBlock& block, const QStrin
         const auto alignment = paragraph.alignment();
         wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
             : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
+    }
+    if (paragraphPropertiesExtra) {
+        paragraphPropertiesExtra(xml);
     }
     xml.writeEndElement();
     const auto writeTextRun = [&](const Run& run, QStringView text, int fitWidth = 0) {
@@ -1467,6 +1475,151 @@ bool writeTable(QXmlStreamWriter& xml, const QTextTable& table,
     return !xml.hasError();
 }
 
+struct WordSectionRefs {
+    QString defaultFooter;
+    QString firstFooter;
+    QString evenFooter;
+};
+
+QString wordNumberFormat(PageHeaderFooter::NumberFormat format)
+{
+    switch (format) {
+    case PageHeaderFooter::NumberFormat::Arabic: return QStringLiteral("decimal");
+    case PageHeaderFooter::NumberFormat::LowerRoman: return QStringLiteral("lowerRoman");
+    case PageHeaderFooter::NumberFormat::UpperRoman: return QStringLiteral("upperRoman");
+    }
+    return QStringLiteral("decimal");
+}
+
+void writeFooterRunProperties(QXmlStreamWriter& xml)
+{
+    xml.writeStartElement(QStringLiteral("w:rPr"));
+    xml.writeEmptyElement(QStringLiteral("w:rFonts"));
+    xml.writeAttribute(QStringLiteral("w:ascii"), QStringLiteral("Times New Roman"));
+    xml.writeAttribute(QStringLiteral("w:hAnsi"), QStringLiteral("Times New Roman"));
+    xml.writeAttribute(QStringLiteral("w:eastAsia"), QStringLiteral("SimSun"));
+    wordValue(xml, u"w:sz", QStringLiteral("21"));
+    wordValue(xml, u"w:szCs", QStringLiteral("21"));
+    xml.writeEndElement();
+}
+
+void writeFooterTextRun(QXmlStreamWriter& xml, const QString& text)
+{
+    if (text.isEmpty()) return;
+    xml.writeStartElement(QStringLiteral("w:r"));
+    writeFooterRunProperties(xml);
+    xml.writeStartElement(QStringLiteral("w:t"));
+    xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
+    xml.writeCharacters(text);
+    xml.writeEndElement();
+    xml.writeEndElement();
+}
+
+void writeFooterFieldRun(QXmlStreamWriter& xml, const QString& instruction, const QString& cached)
+{
+    const auto fldChar = [&](const QString& type) {
+        xml.writeStartElement(QStringLiteral("w:r"));
+        writeFooterRunProperties(xml);
+        xml.writeEmptyElement(QStringLiteral("w:fldChar"));
+        xml.writeAttribute(QStringLiteral("w:fldCharType"), type);
+        xml.writeEndElement();
+    };
+    fldChar(QStringLiteral("begin"));
+    xml.writeStartElement(QStringLiteral("w:r"));
+    writeFooterRunProperties(xml);
+    xml.writeStartElement(QStringLiteral("w:instrText"));
+    xml.writeAttribute(QStringLiteral("xml:space"), QStringLiteral("preserve"));
+    xml.writeCharacters(QStringLiteral(" %1 ").arg(instruction));
+    xml.writeEndElement();
+    xml.writeEndElement();
+    fldChar(QStringLiteral("separate"));
+    xml.writeStartElement(QStringLiteral("w:r"));
+    writeFooterRunProperties(xml);
+    xml.writeStartElement(QStringLiteral("w:t"));
+    xml.writeCharacters(cached);
+    xml.writeEndElement();
+    xml.writeEndElement();
+    fldChar(QStringLiteral("end"));
+}
+
+QByteArray footerXml(const PageHeaderFooter::Content& content, int totalPages)
+{
+    QString result;
+    QXmlStreamWriter xml(&result);
+    xml.writeStartDocument();
+    xml.writeStartElement(QStringLiteral("w:ftr"));
+    xml.writeNamespace(QString(WordNs), QStringLiteral("w"));
+    xml.writeStartElement(QStringLiteral("w:p"));
+    xml.writeStartElement(QStringLiteral("w:pPr"));
+    wordValue(xml, u"w:pStyle", QStringLiteral("Footer"));
+    xml.writeEmptyElement(QStringLiteral("w:spacing"));
+    xml.writeAttribute(QStringLiteral("w:after"), QStringLiteral("0"));
+    xml.writeAttribute(QStringLiteral("w:line"), QStringLiteral("240"));
+    xml.writeAttribute(QStringLiteral("w:lineRule"), QStringLiteral("auto"));
+    wordValue(xml, u"w:jc", content.alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
+        : content.alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
+    xml.writeEndElement();
+    for (const auto& run : content.runs) {
+        switch (run.type) {
+        case PageHeaderFooter::RunType::Text:
+            writeFooterTextRun(xml, run.text);
+            break;
+        case PageHeaderFooter::RunType::PageNumber:
+            writeFooterFieldRun(xml, QStringLiteral("PAGE"), QStringLiteral("1"));
+            break;
+        case PageHeaderFooter::RunType::TotalPages:
+            writeFooterFieldRun(xml, QStringLiteral("NUMPAGES"), QString::number(qMax(1, totalPages)));
+            break;
+        }
+    }
+    xml.writeEndElement();
+    xml.writeEndElement();
+    return result.toUtf8();
+}
+
+void writeSectionProperties(QXmlStreamWriter& xml, const PageHeaderFooter::Section& section,
+    const WordSectionRefs& refs, bool differentFirstPage, bool differentOddEven)
+{
+    xml.writeStartElement(QStringLiteral("w:sectPr"));
+    if (!refs.defaultFooter.isEmpty()) {
+        xml.writeEmptyElement(QStringLiteral("w:footerReference"));
+        xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("default"));
+        xml.writeAttribute(QStringLiteral("r:id"), refs.defaultFooter);
+    }
+    if (differentFirstPage && !refs.firstFooter.isEmpty()) {
+        xml.writeEmptyElement(QStringLiteral("w:footerReference"));
+        xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("first"));
+        xml.writeAttribute(QStringLiteral("r:id"), refs.firstFooter);
+    }
+    if (differentOddEven && !refs.evenFooter.isEmpty()) {
+        xml.writeEmptyElement(QStringLiteral("w:footerReference"));
+        xml.writeAttribute(QStringLiteral("w:type"), QStringLiteral("even"));
+        xml.writeAttribute(QStringLiteral("r:id"), refs.evenFooter);
+    }
+    xml.writeEmptyElement(QStringLiteral("w:pgSz"));
+    xml.writeAttribute(QStringLiteral("w:w"), QStringLiteral("11906"));
+    xml.writeAttribute(QStringLiteral("w:h"), QStringLiteral("16838"));
+    xml.writeEmptyElement(QStringLiteral("w:pgMar"));
+    xml.writeAttribute(QStringLiteral("w:top"), QStringLiteral("1440"));
+    xml.writeAttribute(QStringLiteral("w:right"), QStringLiteral("1440"));
+    xml.writeAttribute(QStringLiteral("w:bottom"), QStringLiteral("1440"));
+    xml.writeAttribute(QStringLiteral("w:left"), QStringLiteral("1440"));
+    xml.writeAttribute(QStringLiteral("w:header"), QStringLiteral("720"));
+    xml.writeAttribute(QStringLiteral("w:footer"), QStringLiteral("720"));
+    xml.writeAttribute(QStringLiteral("w:gutter"), QStringLiteral("0"));
+    xml.writeEmptyElement(QStringLiteral("w:pgNumType"));
+    xml.writeAttribute(QStringLiteral("w:fmt"), wordNumberFormat(section.numbering.format));
+    if (section.numbering.start > 0) {
+        xml.writeAttribute(QStringLiteral("w:start"), QString::number(section.numbering.start));
+    }
+    xml.writeEmptyElement(QStringLiteral("w:cols"));
+    xml.writeAttribute(QStringLiteral("w:space"), QStringLiteral("720"));
+    if (differentFirstPage) {
+        xml.writeEmptyElement(QStringLiteral("w:titlePg"));
+    }
+    xml.writeEndElement();
+}
+
 }
 
 struct WordNote::Package {
@@ -1549,6 +1702,7 @@ std::unique_ptr<WordNote> WordNote::open(const QByteArray& bytes, QTextDocument&
         package->galleryStyles.insert(paragraph.paragraph.styleId);
     }
     NoteStyles::loadParagraphs(document, paragraphs, package->styleLibrary, images.previews());
+    PageHeaderFooter::setSection(document, 0, PageHeaderFooter::blankSection());
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         auto format = block.blockFormat();
         format.setProperty(SourceParagraph, block.blockNumber() + 1);
@@ -1621,6 +1775,11 @@ bool WordNote::applyLatex(QTextDocument& document, const QString& source, const 
 
 QByteArray WordNote::save(const QTextDocument& document, QString& error, const ProjectFiles& resources) const
 {
+    if (PageHeaderFooter::sectionCount(document) > 1
+        || !PageHeaderFooter::isBlankSectionSetup(PageHeaderFooter::section(document, 0))) {
+        error = message("页眉页脚或分节的改动请保存为 .medley，或使用“按模板导出 DOCX”。");
+        return {};
+    }
     const auto heading = NoteStyles::headingStyle(document);
     const NoteStyles::HeadingStyle defaultHeading;
     const auto currentStyles = NoteStyles::documentStyles(document);
@@ -1834,19 +1993,65 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     const auto original = templateFile.readAll();
     ZipSource source(nullptr, zip_source_free);
     auto archive = openZip(original, ZIP_RDONLY, source);
-    WordImageWriter images(resources, readPart(archive.get(), "word/_rels/document.xml.rels"),
-        readPart(archive.get(), "[Content_Types].xml"));
+    const auto originalRelationships = readPart(archive.get(), "word/_rels/document.xml.rels");
+    const auto originalContentTypes = readPart(archive.get(), "[Content_Types].xml");
+    const auto originalSettings = readPart(archive.get(), "word/settings.xml");
+    WordImageWriter images(resources, originalRelationships, originalContentTypes);
     const auto templateXml = QString::fromUtf8(readPart(archive.get(), "word/document.xml"));
     const auto start = templateXml.indexOf(QStringLiteral("<w:body>")) + 8;
-    const auto end = templateXml.lastIndexOf(QStringLiteral("<w:sectPr"));
+    const auto bodyClose = templateXml.lastIndexOf(QStringLiteral("</w:body>"));
     auto numbering = readPart(archive.get(), "word/numbering.xml");
     const auto listId = NoteStyles::wordListNumbering().toUtf8();
     const auto listStart = numbering.indexOf("<w:num w:numId=\"" + listId + "\">");
     const auto listEnd = numbering.indexOf("</w:num>", listStart) + 8;
     const auto numberingEnd = numbering.lastIndexOf("</w:numbering>");
-    if (start < 8 || end < start || listStart < 0 || listEnd < 8 || numberingEnd < listEnd) {
+    if (start < 8 || bodyClose < start || listStart < 0 || listEnd < 8 || numberingEnd < listEnd) {
         error = message("内置 Word 模板缺少段落或编号定义。");
         return {};
+    }
+
+    document.documentLayout()->documentSize();
+    const auto sections = PageHeaderFooter::sections(document);
+    const bool footerEnabled = !sections.isEmpty() && sections.first().numbering.enabled;
+    const bool differentFirstPage = !sections.isEmpty() && sections.first().differentFirstPage;
+    const bool differentOddEven = !sections.isEmpty() && sections.first().differentOddEven;
+    const int totalPages = qMax(1, document.pageCount());
+
+    QList<WordSectionRefs> sectionRefs;
+    sectionRefs.resize(sections.size());
+    QMap<QString, QString> footerRelIds;
+    QList<QPair<QString, QString>> footerRelationships;
+    Parts footerParts;
+    int footerIndex = 0;
+    const auto registerFooter = [&](const PageHeaderFooter::Content& content) {
+        const QString key = QString::number(int(content.alignment)) + u'|' + content.templateText();
+        if (footerRelIds.contains(key)) return footerRelIds.value(key);
+        const int index = ++footerIndex;
+        const QString relId = QStringLiteral("rIdMedleyFooter%1").arg(index);
+        const QString target = QStringLiteral("footer%1.xml").arg(index);
+        footerRelIds.insert(key, relId);
+        footerRelationships.append({relId, target});
+        footerParts.insert(QStringLiteral("word/") + target, footerXml(content, totalPages));
+        return relId;
+    };
+    if (footerEnabled) {
+        for (int sectionIndex = 0; sectionIndex < sections.size(); ++sectionIndex) {
+            const auto& current = sections.at(sectionIndex);
+            for (const auto variant : {PageHeaderFooter::Variant::Default, PageHeaderFooter::Variant::First,
+                                       PageHeaderFooter::Variant::Even}) {
+                if (variant == PageHeaderFooter::Variant::First && !differentFirstPage) continue;
+                if (variant == PageHeaderFooter::Variant::Even && !differentOddEven) continue;
+                const auto* slot = variant == PageHeaderFooter::Variant::Default ? &current.footer
+                    : variant == PageHeaderFooter::Variant::First ? &current.footerFirst : &current.footerEven;
+                if (sectionIndex > 0 && slot->linkedToPrevious) continue;
+                const auto content = PageHeaderFooter::effectiveFooterContent(document, sectionIndex, variant);
+                if (sectionIndex == 0 && content.isEmpty()) continue;
+                const QString relId = registerFooter(content);
+                if (variant == PageHeaderFooter::Variant::Default) sectionRefs[sectionIndex].defaultFooter = relId;
+                else if (variant == PageHeaderFooter::Variant::First) sectionRefs[sectionIndex].firstFooter = relId;
+                else sectionRefs[sectionIndex].evenFooter = relId;
+            }
+        }
     }
 
     QString body;
@@ -1863,23 +2068,65 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     for (auto it = documentStyles.cbegin(); it != documentStyles.cend(); ++it) {
         usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal, firstStyleId));
     }
-    document.documentLayout()->documentSize();
     struct BodyItem {
         QTextBlock block;
         QTextTable* table = nullptr;
+        int sectionIndex = 0;
     };
     QList<BodyItem> bodyItems;
+    int currentSection = 0;
     for (auto frameIt = document.rootFrame()->begin(); frameIt != document.rootFrame()->end(); ++frameIt) {
         if (auto* frame = frameIt.currentFrame()) {
             if (auto* table = qobject_cast<QTextTable*>(frame)) {
-                bodyItems.append({QTextBlock(), table});
+                bodyItems.append({QTextBlock(), table, currentSection});
             }
         } else if (auto block = frameIt.currentBlock(); block.isValid()) {
-            bodyItems.append({block, nullptr});
+            if (PageHeaderFooter::isSectionBreak(block) && currentSection + 1 < sections.size()) {
+                ++currentSection;
+            }
+            bodyItems.append({block, nullptr, currentSection});
         }
     }
+
+    const auto makeSectionProperties = [&](QXmlStreamWriter& writer, int sectionIndex) {
+        writeSectionProperties(writer, sections.at(sectionIndex), sectionRefs.at(sectionIndex),
+            differentFirstPage, differentOddEven);
+    };
+    const auto writeSectionBreakParagraph = [&](int sectionIndex) {
+        xml.writeStartElement(QStringLiteral("w:p"));
+        xml.writeStartElement(QStringLiteral("w:pPr"));
+        makeSectionProperties(xml, sectionIndex);
+        xml.writeEndElement();
+        xml.writeEndElement();
+    };
+
+    QList<int> sectionEndForItem(bodyItems.size(), -1);
+    QList<int> lastItemForSection(sections.size(), -1);
+    for (qsizetype index = 0; index < bodyItems.size(); ++index) {
+        lastItemForSection[bodyItems.at(index).sectionIndex] = int(index);
+    }
+    for (int sectionIndex = 0; sectionIndex + 1 < sections.size(); ++sectionIndex) {
+        const int last = lastItemForSection.value(sectionIndex, -1);
+        if (last >= 0 && bodyItems.at(last).table == nullptr
+            && !TableEdit::isLayoutSpacer(bodyItems.at(last).block)) {
+            sectionEndForItem[last] = sectionIndex;
+        }
+    }
+    QList<bool> sectionClosed(sections.size(), false);
+    int writtenSection = 0;
+    const auto closeSectionsBefore = [&](int sectionIndex) {
+        for (int s = writtenSection; s < sectionIndex && s + 1 < sections.size(); ++s) {
+            if (!sectionClosed.at(s)) {
+                writeSectionBreakParagraph(s);
+                sectionClosed[s] = true;
+            }
+        }
+        writtenSection = qMax(writtenSection, sectionIndex);
+    };
+
     for (qsizetype index = 0; index < bodyItems.size(); ++index) {
         const auto& item = bodyItems.at(index);
+        closeSectionsBefore(item.sectionIndex);
         if (auto* table = item.table) {
             const auto tableData = TableStyles::content(*table);
             for (const auto& cell : tableData.cells) {
@@ -1912,11 +2159,30 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
             definition.replace("w:numId=\"" + listId + "\"", "w:numId=\"" + QByteArray::number(1000 + ++listIndex) + "\"");
             newLists += definition;
         }
-        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading, documentStyles, replaceNormal, images)) {
+        const int endSection = sectionEndForItem.value(index, -1);
+        const auto extra = endSection >= 0
+            ? std::function<void(QXmlStreamWriter&)>([&, endSection](QXmlStreamWriter& writer) {
+                makeSectionProperties(writer, endSection);
+            })
+            : std::function<void(QXmlStreamWriter&)>{};
+        if (!writeParagraph(xml, block, QString::number(1000 + listIndex), heading, documentStyles,
+                replaceNormal, images, {}, extra)) {
             error = message("有段落无法按 Word 模板导出。");
             return {};
         }
+        if (endSection >= 0) sectionClosed[endSection] = true;
         previousWasList = isList;
+    }
+    for (int sectionIndex = 0; sectionIndex + 1 < sections.size(); ++sectionIndex) {
+        if (!sectionClosed.at(sectionIndex)) {
+            writeSectionBreakParagraph(sectionIndex);
+            sectionClosed[sectionIndex] = true;
+        }
+    }
+    QString finalSection;
+    {
+        QXmlStreamWriter sectionXml(&finalSection);
+        makeSectionProperties(sectionXml, int(sections.size()) - 1);
     }
     numbering.insert(numberingEnd, newLists);
     auto styles = quickStyles(readPart(archive.get(), "word/styles.xml"), usedStyles, journal, replaceNormal);
@@ -1933,7 +2199,7 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
             "<w:name w:val=\"Medley Picture Wrap Line\"/><w:semiHidden/></w:style>");
     }
     Parts parts{
-        {QString(DocumentPart), (templateXml.left(start) + body + templateXml.sliced(end)).toUtf8()},
+        {QString(DocumentPart), (templateXml.left(start) + body + finalSection + templateXml.sliced(bodyClose)).toUtf8()},
         {QStringLiteral("word/numbering.xml"), numbering},
         {QStringLiteral("word/styles.xml"), styles},
     };
@@ -1942,6 +2208,40 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         parts.insert(QStringLiteral("word/stylesWithEffects.xml"), styles);
     }
     images.addParts(parts);
+    if (!footerRelationships.isEmpty()) {
+        auto relationships = parts.value(QStringLiteral("word/_rels/document.xml.rels"), originalRelationships);
+        auto contentTypes = parts.value(QStringLiteral("[Content_Types].xml"), originalContentTypes);
+        const auto relEnd = relationships.lastIndexOf("</Relationships>");
+        const auto typesEnd = contentTypes.lastIndexOf("</Types>");
+        if (relEnd < 0 || typesEnd < 0) {
+            error = message("无法写入 Word 页眉页脚关系。");
+            return {};
+        }
+        QByteArray relAdd;
+        QByteArray typeAdd;
+        for (const auto& [id, target] : footerRelationships) {
+            relAdd += "<Relationship Id=\"" + id.toLatin1() + "\" Type=\""
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\""
+                + target.toLatin1() + "\"/>";
+            typeAdd += "<Override PartName=\"/word/" + target.toLatin1()
+                + "\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>";
+        }
+        relationships.insert(relEnd, relAdd);
+        contentTypes.insert(typesEnd, typeAdd);
+        parts.insert(QStringLiteral("word/_rels/document.xml.rels"), relationships);
+        parts.insert(QStringLiteral("[Content_Types].xml"), contentTypes);
+        parts.insert(footerParts);
+    }
+    if (differentOddEven) {
+        auto settings = originalSettings;
+        const auto settingsEnd = settings.lastIndexOf("</w:settings>");
+        if (settingsEnd < 0) {
+            error = message("无法写入 Word 奇偶页设置。");
+            return {};
+        }
+        settings.insert(settingsEnd, "<w:evenAndOddHeaders/>");
+        parts.insert(QStringLiteral("word/settings.xml"), settings);
+    }
     auto bytes = writeZip(original, parts);
     if (bytes.isEmpty()) {
         error = message("无法写入 DOCX 文件。");

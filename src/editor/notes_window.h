@@ -20,6 +20,7 @@ class QMimeData;
 class LatexSourceEditor;
 class MedleyFile;
 class PagedEditor;
+class PageHeaderFooterPanel;
 class ParagraphHoverPalette;
 class PaperView;
 class QPushButton;
@@ -108,6 +109,7 @@ private:
 
     ProjectFiles resources_;
     PagedEditor* editor_;
+    PageHeaderFooterPanel* pageHeaderFooterPanel_ = nullptr;
     LatexSourceEditor* sourceEditor_ = nullptr;
     PaperView* paperView_ = nullptr;
     ReviewPane* reviewPane_ = nullptr;

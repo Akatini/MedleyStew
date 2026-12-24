@@ -40,3 +40,17 @@ public:
     void setBefore(QTextCursor cursor, bool enabled) const override;
     QTextCursor insert(QTextCursor cursor) const override;
 };
+
+class SectionBreak final : public DocumentBreak
+{
+public:
+    static const SectionBreak& instance();
+
+    QString label() const override;
+    const QPainterPath& markerShape() const override;
+    QStringView latexCommand() const override;
+    QList<QKeySequence> shortcuts() const override;
+    bool isBefore(const QTextBlock& block) const override;
+    void setBefore(QTextCursor cursor, bool enabled) const override;
+    QTextCursor insert(QTextCursor cursor) const override;
+};

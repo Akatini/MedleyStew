@@ -6,6 +6,7 @@
 #include "inline_context_menu.h"
 #include "latex_source_editor.h"
 #include "paged_editor.h"
+#include "page_header_footer_panel.h"
 #include "paragraph_hover_palette.h"
 #include "picture_style_dialog.h"
 #include "document/document_break.h"
@@ -258,6 +259,9 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto* layoutTab = new QPushButton(tr("布局"), header);
     layoutTab->setObjectName("layoutTab");
     layoutTab->setCheckable(true);
+    auto* pageTab = new QPushButton(tr("页眉页脚"), header);
+    pageTab->setObjectName("pageTab");
+    pageTab->setCheckable(true);
     auto* stylesTab = new QPushButton(tr("样式"), header);
     stylesTab->setObjectName("stylesTab");
     stylesTab->setCheckable(true);
@@ -268,6 +272,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     toolTabs->setExclusive(false);
     toolTabs->addButton(insertTab);
     toolTabs->addButton(layoutTab);
+    toolTabs->addButton(pageTab);
     toolTabs->addButton(stylesTab);
     toolTabs->addButton(reviewTab);
     connect(toolTabs, &QButtonGroup::buttonToggled, this, [toolTabs](QAbstractButton* active, bool checked) {
@@ -297,6 +302,7 @@ NotesWindow::NotesWindow(QWidget* parent)
     headerLayout->addWidget(menus, 0, Qt::AlignLeft | Qt::AlignVCenter);
     headerLayout->addWidget(insertTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(layoutTab, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(pageTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(stylesTab, 0, Qt::AlignVCenter);
     headerLayout->addWidget(reviewTab, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
@@ -411,6 +417,28 @@ NotesWindow::NotesWindow(QWidget* parent)
     layout->addWidget(layoutTools);
     layoutTools->hide();
     connect(layoutTab, &QPushButton::toggled, layoutTools, &QWidget::setVisible);
+
+    auto* pageTools = new QWidget(frame);
+    pageTools->setObjectName("pageHeaderFooter");
+    auto* pageToolsLayout = new QVBoxLayout(pageTools);
+    pageToolsLayout->setContentsMargins(0, 0, 0, 0);
+    pageToolsLayout->setSpacing(0);
+    pageHeaderFooterPanel_ = new PageHeaderFooterPanel(pageTools);
+    pageToolsLayout->addWidget(pageHeaderFooterPanel_);
+    layout->addWidget(pageTools);
+    pageTools->hide();
+    connect(pageTab, &QPushButton::toggled, pageTools, &QWidget::setVisible);
+    connect(pageTab, &QPushButton::toggled, this, [this](bool visible) {
+        if (visible) {
+            pageHeaderFooterPanel_->setCursorPosition(editor_->textCursor().selectionStart());
+        }
+    });
+    connect(pageHeaderFooterPanel_, &PageHeaderFooterPanel::documentModified, this, [this] {
+        editor_->document()->setModified(true);
+        editor_->viewport()->update();
+        updateTitle();
+        reviewPane_->noteChanged();
+    });
 
     auto* formatting = new QWidget(frame);
     formatting->setObjectName("styleGallery");
@@ -719,10 +747,12 @@ NotesWindow::NotesWindow(QWidget* parent)
         editModes->setEnabled(showEditor);
         insertTab->setEnabled(showEditor && !sourceMode_);
         layoutTab->setEnabled(showEditor && !sourceMode_);
+        pageTab->setEnabled(showEditor && !sourceMode_);
         stylesTab->setEnabled(showEditor && !sourceMode_);
         if (sourceMode_) {
             insertTab->setChecked(false);
             layoutTab->setChecked(false);
+            pageTab->setChecked(false);
             stylesTab->setChecked(false);
         }
         followEditor->setEnabled(comparing && !sourceMode_);
@@ -793,6 +823,12 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(editor_, &QTextEdit::selectionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updateStyleGallery);
     connect(editor_, &QTextEdit::cursorPositionChanged, this, &NotesWindow::updatePagePosition);
+    connect(editor_, &QTextEdit::cursorPositionChanged, this, [this] {
+        pageHeaderFooterPanel_->setCursorPosition(editor_->textCursor().selectionStart());
+    });
+    connect(editor_, &QTextEdit::textChanged, this, [this, pageTools] {
+        if (pageTools->isVisible()) pageHeaderFooterPanel_->refresh();
+    });
     connect(paragraphHoverEnabled_, &QCheckBox::toggled, this, [this](bool enabled) {
         UserSettings::instance().setParagraphHoverEnabled(enabled);
         editor_->setParagraphHoverEnabled(enabled);
@@ -853,29 +889,62 @@ NotesWindow::NotesWindow(QWidget* parent)
         QMenu::item:selected { background: #eaf1ec; }
         QMenu::item:disabled { color: #77847e; }
         QMenu::separator { height: 1px; background: #e3e9e4; margin: 4px 7px; }
-        QWidget#editModes QPushButton, QPushButton#insertTab, QPushButton#layoutTab, QPushButton#stylesTab, QPushButton#reviewTab,
+        QWidget#editModes QPushButton, QPushButton#insertTab, QPushButton#layoutTab, QPushButton#pageTab, QPushButton#stylesTab, QPushButton#reviewTab,
         QPushButton#createStyle, QPushButton#modifyStyle, QPushButton#clearStyle, QFrame#styleCategories QPushButton {
             background: transparent; border: 1px solid transparent;
             border-radius: 6px; padding: 5px 10px; font-size: 13px;
         }
-        QWidget#editModes QPushButton:enabled:hover, QPushButton#insertTab:enabled:hover, QPushButton#layoutTab:enabled:hover,
+        QWidget#editModes QPushButton:enabled:hover, QPushButton#insertTab:enabled:hover, QPushButton#layoutTab:enabled:hover, QPushButton#pageTab:enabled:hover,
         QPushButton#stylesTab:enabled:hover, QPushButton#reviewTab:hover,
         QPushButton#createStyle:hover, QPushButton#modifyStyle:hover, QPushButton#clearStyle:hover, QFrame#styleCategories QPushButton:hover {
             background: #eaf1ec;
         }
-        QWidget#editModes QPushButton:checked, QPushButton#insertTab:checked, QPushButton#layoutTab:checked,
+        QWidget#editModes QPushButton:checked, QPushButton#insertTab:checked, QPushButton#layoutTab:checked, QPushButton#pageTab:checked,
         QPushButton#stylesTab:checked, QPushButton#reviewTab:checked, QFrame#styleCategories QPushButton:checked {
             background: #deece4; color: #244b3f;
         }
         QFrame#styleCategories { background: #eef3ef; border: 1px solid #dbe4de; border-radius: 6px; }
         QPushButton#createStyle:disabled, QPushButton#modifyStyle:disabled, QPushButton#clearStyle:disabled { color: #77847e; }
-        QWidget#editModes QPushButton:disabled, QPushButton#insertTab:disabled, QPushButton#layoutTab:disabled,
+        QWidget#editModes QPushButton:disabled, QPushButton#insertTab:disabled, QPushButton#layoutTab:disabled, QPushButton#pageTab:disabled,
         QPushButton#stylesTab:disabled { color: #77847e; }
-        QWidget#editModes QPushButton:focus, QPushButton#insertTab:focus, QPushButton#layoutTab:focus,
+        QWidget#editModes QPushButton:focus, QPushButton#insertTab:focus, QPushButton#layoutTab:focus, QPushButton#pageTab:focus,
         QPushButton#stylesTab:focus, QPushButton#reviewTab:focus, QPushButton#createStyle:focus, QPushButton#clearStyle:focus {
             border-color: #528475;
         }
         QWidget#layoutTools { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QWidget#pageHeaderFooter { background: #f8faf8; border-bottom: 1px solid #e3e9e4; }
+        QLabel#pagePanelTitle { font-weight: 600; color: #253431; }
+        QLabel#pagePanelLabel { color: #34443d; font-size: 12px; }
+        QLabel#pagePanelHint { color: #6e7d74; font-size: 12px; }
+        QLabel#footerLinkBadge {
+            background: #eef3ef; color: #506962; border: 1px solid #c9d7cf;
+            border-radius: 9px; padding: 2px 8px; font-size: 12px;
+        }
+        QLabel#footerLinkBadge[linked="true"] {
+            background: #deece4; color: #244b3f; border-color: #8fb2a4; font-weight: 600;
+        }
+        QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 4px; padding: 3px 5px; font-size: 12px;
+        }
+        QWidget#pageHeaderFooter QComboBox:disabled, QWidget#pageHeaderFooter QSpinBox:disabled { color: #8b9890; }
+        QTextEdit#pageContentEdit {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
+            padding: 4px 6px; font-size: 13px;
+            selection-background-color: #d8eae0; selection-color: #17352b;
+        }
+        QTextEdit#pageContentEdit[linked="true"] { background: #eef3ef; color: #506962; }
+        QPushButton#pageFooterAlign, QPushButton#pageInsertField, QPushButton#pageFooterLinkAction {
+            background: #fffefa; color: #253431; border: 1px solid #dbe4de;
+            border-radius: 5px; padding: 4px 8px; font-size: 12px;
+        }
+        QPushButton#pageFooterAlign:hover, QPushButton#pageInsertField:hover,
+        QPushButton#pageFooterLinkAction:hover { background: #eaf1ec; }
+        QPushButton#pageFooterAlign:checked { background: #deece4; border-color: #528475; color: #244b3f; }
+        QPushButton#pageFooterAlign:disabled, QPushButton#pageInsertField:disabled,
+        QPushButton#pageFooterLinkAction:disabled { color: #84918a; }
+        QPushButton#pageFooterAlign:focus, QPushButton#pageInsertField:focus,
+        QPushButton#pageFooterLinkAction:focus { border-color: #528475; }
         QPushButton#layoutBreaks, QWidget#insertTools QPushButton {
             background: #fffefa; border: 1px solid #dbe4de;
             border-radius: 6px; padding: 6px 24px 6px 10px; font-size: 13px;
@@ -1160,6 +1229,10 @@ void NotesWindow::loadLatexDocument(MedleyFile note, const QString& path, const 
     }
     ImageStyles::restore(*editor_->document(), note.imageStyles);
     if (wordNote_) {
+        if (!note.source.contains(QStringLiteral("% MedleyStew page setup "))
+            && PageHeaderFooter::section(*editor_->document(), 0) == PageHeaderFooter::defaultSection()) {
+            PageHeaderFooter::setSection(*editor_->document(), 0, PageHeaderFooter::blankSection());
+        }
         wordNote_->restoreParagraphLinks(*editor_->document(), note.wordOrigin->paragraphLinks);
     }
     const auto generated = NoteStyles::toLatex(*editor_->document());
@@ -1177,6 +1250,7 @@ bool NotesWindow::saveNote(bool choosePath)
     const bool canSaveWord = wordNote_ && !hasPictureStyles && !hasParagraphHoverColors
         && !NoteStyles::hasCustomStyleOrder(*editor_->document())
         && !NoteStyles::hasTables(*editor_->document())
+        && !PageHeaderFooter::hasSectionsOrPageSetup(*editor_->document())
         && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && !hasPictureStyles && extension == QStringLiteral("tex"))
@@ -1636,6 +1710,7 @@ void NotesWindow::finishLoad(const QString& path, const QString& name, const QSt
     name_ = name;
     editor_->moveCursor(QTextCursor::Start);
     editor_->resetPageLayout();
+    pageHeaderFooterPanel_->setDocument(editor_->document());
     editor_->document()->clearUndoRedoStacks();
     editor_->document()->setModified(false);
     sourceBase_.clear();

@@ -144,7 +144,8 @@ void LatexCompiler::compile(const QByteArray& source, Job job, const ProjectFile
     };
     trackSourcePages_ = job == Job::Preview;
     if (job != Job::Export) {
-        arguments.append({QStringLiteral("--reruns"), QStringLiteral("0")});
+        arguments.append({QStringLiteral("--reruns"),
+            source.contains("MedleyLastPage") ? QStringLiteral("1") : QStringLiteral("0")});
     }
     if (trackSourcePages_) {
         arguments.append(QStringLiteral("--synctex"));

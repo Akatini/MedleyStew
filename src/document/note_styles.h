@@ -5,6 +5,7 @@
 #include "inline_format.h"
 #include "project_files.h"
 
+#include <QByteArray>
 #include <QColor>
 #include <QList>
 #include <QMap>
@@ -41,6 +42,8 @@ struct Paragraph {
     QString wordStyleId;
     int styleId = -1;
     bool legacyImage = false;
+    bool sectionBreak = false;
+    QByteArray sectionSettings;
 };
 
 struct StyleSettings {

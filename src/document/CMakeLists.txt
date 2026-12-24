@@ -11,6 +11,8 @@ set(MEDLEY_DOCUMENT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/inline_format.h
     ${CMAKE_CURRENT_SOURCE_DIR}/note_styles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/note_styles.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/page_header_footer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/page_header_footer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_layout.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_layout.h
     ${CMAKE_CURRENT_SOURCE_DIR}/project_files.h
