@@ -126,11 +126,8 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
         tablePanel->setAttribute(Qt::WA_StyledBackground, true);
         tablePanel->setFixedWidth(190);
         auto* tablePanelLayout = new QVBoxLayout(tablePanel);
-        tablePanelLayout->setContentsMargins(6, 7, 6, 7);
+        tablePanelLayout->setContentsMargins(4, 4, 4, 4);
         tablePanelLayout->setSpacing(1);
-        auto* tableTitle = new QLabel(tr("表格操作"), tablePanel);
-        tableTitle->setObjectName(QStringLiteral("tablePanelTitle"));
-        tablePanelLayout->addWidget(tableTitle);
         const auto addTableOperation = [&](const QString& label, TableOperation operation, bool separator = false) {
             if (separator) {
                 auto* line = new QFrame(tablePanel);

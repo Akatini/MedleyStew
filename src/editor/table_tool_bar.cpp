@@ -81,25 +81,13 @@ public:
         auto* panel = new QFrame(this);
         panel->setObjectName(QStringLiteral("tableAdjustPanel"));
         panel->setAttribute(Qt::WA_StyledBackground, true);
-        panel->setFixedWidth(236);
+        Q_UNUSED(rows);
+        Q_UNUSED(columns);
+        panel->setFixedWidth(184);
         root->addWidget(panel);
         auto* layout = new QVBoxLayout(panel);
-        layout->setContentsMargins(8, 7, 8, 8);
-        layout->setSpacing(5);
-        auto* header = new QHBoxLayout;
-        header->setContentsMargins(2, 0, 2, 2);
-        auto* title = new QLabel(tr("调整表格"), panel);
-        title->setObjectName(QStringLiteral("tableAdjustTitle"));
-        auto* summary = new QLabel(tr("%1 行 × %2 列").arg(rows).arg(columns), panel);
-        summary->setObjectName(QStringLiteral("tableAdjustSummary"));
-        header->addWidget(title);
-        header->addStretch();
-        header->addWidget(summary);
-        layout->addLayout(header);
-        auto* grid = new QGridLayout;
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(4);
-        grid->setVerticalSpacing(3);
+        layout->setContentsMargins(4, 4, 4, 4);
+        layout->setSpacing(1);
         const QList<QPair<QString, TableOperation>> actions{
             {tr("在上方插入行"), TableOperation::InsertRowAbove},
             {tr("在下方插入行"), TableOperation::InsertRowBelow},
@@ -111,28 +99,34 @@ public:
             {tr("拆分单元格"), TableOperation::SplitCell},
         };
         for (int index = 0; index < actions.size(); ++index) {
+            if (index == 4 || index == 6) {
+                auto* separator = new QFrame(panel);
+                separator->setObjectName(QStringLiteral("tableAdjustSeparator"));
+                separator->setFixedHeight(1);
+                layout->addSpacing(3);
+                layout->addWidget(separator);
+                layout->addSpacing(3);
+            }
             const auto& action = actions.at(index);
             auto* button = new QPushButton(action.first, panel);
             button->setObjectName(QStringLiteral("tableAdjustAction"));
-            button->setFixedHeight(28);
+            button->setFixedHeight(29);
             button->setCursor(Qt::PointingHandCursor);
             button->setFocusPolicy(Qt::NoFocus);
             connect(button, &QPushButton::clicked, this, [this, operation = action.second, onOperation] {
                 if (onOperation) onOperation(operation);
                 close();
             });
-            grid->addWidget(button, index / 2, index % 2);
+            layout->addWidget(button);
         }
-        layout->addLayout(grid);
         setStyleSheet(QStringLiteral(R"css(
             QFrame#tableAdjustPanel {
-                background: #fffefa; border: 1px solid #b8c9c0; border-radius: 8px;
+                background: #fffefa; border: 1px solid #b8c9c0; border-radius: 7px;
             }
-            QLabel#tableAdjustTitle { font-size: 12px; font-weight: 650; color: #253431; background: transparent; }
-            QLabel#tableAdjustSummary { font-size: 10px; color: #93a39a; background: transparent; }
+            QFrame#tableAdjustSeparator { background: #e6ece8; border: 0; }
             QPushButton#tableAdjustAction {
-                border: 1px solid transparent; border-radius: 5px; background: transparent;
-                color: #34443d; font-size: 11px; text-align: left; padding: 0 7px;
+                border: 0; border-radius: 4px; background: transparent;
+                color: #34443d; font-size: 12px; text-align: left; padding: 0 8px;
             }
             QPushButton#tableAdjustAction:hover { background: #eaf1ec; }
         )css"));
@@ -150,8 +144,8 @@ TableToolBar::TableToolBar(QWidget* parent)
     setAttribute(Qt::WA_ShowWithoutActivating, true);
     setFocusPolicy(Qt::NoFocus);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(4, 2, 4, 2);
-    layout->setSpacing(1);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
     adjustButton_ = new QToolButton(this);
     adjustButton_->setObjectName(QStringLiteral("tableToolButton"));
     adjustButton_->setIcon(adjustIcon());
@@ -163,21 +157,15 @@ TableToolBar::TableToolBar(QWidget* parent)
     adjustButton_->setCursor(Qt::PointingHandCursor);
     connect(adjustButton_, &QToolButton::clicked, this, &TableToolBar::showAdjustPanel);
     layout->addWidget(adjustButton_);
-    auto* separator = new QFrame(this);
-    separator->setObjectName(QStringLiteral("tableBarSeparator"));
-    separator->setFixedSize(1, 18);
-    layout->addWidget(separator);
     addAlignmentButton(Qt::AlignLeft, tr("左对齐"));
     addAlignmentButton(Qt::AlignHCenter, tr("居中"));
     addAlignmentButton(Qt::AlignRight, tr("右对齐"));
     addAlignmentButton(Qt::AlignJustify, tr("两端对齐"));
     setStyleSheet(QStringLiteral(R"css(
         QWidget#tableToolBar {
-            background: #fffefa;
-            border: 1px solid #b8c9c0;
-            border-radius: 7px;
+            background: transparent;
+            border: 0;
         }
-        QFrame#tableBarSeparator { background: #dbe4de; border: 0; }
         QToolButton#tableToolButton {
             border: 1px solid transparent;
             border-radius: 5px;
@@ -194,10 +182,10 @@ TableToolBar::TableToolBar(QWidget* parent)
         }
         QToolButton#tableAlignButton:hover { background: #eaf1ec; }
         QToolButton#tableAlignButton:checked {
-            background: #e2eee7; border-color: #c9dcd2;
+            background: #e6eeea; border-color: #d5e3db;
         }
     )css"));
-    setFixedHeight(32);
+    setFixedHeight(26);
     hide();
 }
 

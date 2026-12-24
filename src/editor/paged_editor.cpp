@@ -439,13 +439,13 @@ void PagedEditor::updateTableToolBar()
     tableToolBar_->adjustSize();
     const int width = tableToolBar_->width();
     const int height = tableToolBar_->height();
-    const int x = qBound(4, qRound(tableRect.left()), qMax(4, visible.width() - width - 4));
-    int y = qRound(tableRect.top()) - height - 4;
-    if (y < 4) {
-        const int below = qRound(tableRect.bottom()) + 4;
-        y = below + height <= visible.height() - 4 ? below : 4;
+    const int x = qBound(0, qRound(tableRect.left()) - 4, qMax(0, visible.width() - width));
+    int y = qRound(tableRect.top()) - height - 3;
+    if (y < 0) {
+        const int below = qRound(tableRect.bottom()) + 3;
+        y = below + height <= visible.height() ? below : 0;
     }
-    if (y + height > visible.height() - 4) y = qMax(4, visible.height() - height - 4);
+    if (y + height > visible.height()) y = qMax(0, visible.height() - height);
     tableToolBar_->move(x, y);
     tableToolBar_->show();
     tableToolBar_->raise();

@@ -486,11 +486,6 @@ void copyTableCellProperties(QTextTableCellFormat& target, const QTextTableCellF
     } else {
         target.clearProperty(QTextFormat::BackgroundBrush);
     }
-    if (source.hasProperty(TableEdit::CellAlignmentProperty)) {
-        target.setProperty(TableEdit::CellAlignmentProperty, source.property(TableEdit::CellAlignmentProperty));
-    } else {
-        target.clearProperty(TableEdit::CellAlignmentProperty);
-    }
 }
 
 void restoreTableSpans(QTextTable* table, const QList<TableSpan>& spans)
@@ -852,9 +847,11 @@ QString tableLatex(const QTextTable& table)
             spanStrings.append(QStringLiteral("%1,%2,%3,%4")
                 .arg(cell.row).arg(cell.column).arg(cell.rowSpan).arg(cell.columnSpan));
         }
-        if (cell.alignment != 0) {
-            alignStrings.append(QStringLiteral("%1,%2,%3")
-                .arg(cell.row).arg(cell.column).arg(cell.alignment));
+    }
+    for (int column = 0; column < data.columnAlignments.size(); ++column) {
+        if (data.columnAlignments.at(column) != 0) {
+            alignStrings.append(QStringLiteral("%1,%2")
+                .arg(column).arg(data.columnAlignments.at(column)));
         }
     }
     const int headerParagraph = style.headerParagraphStyleId >= 0
@@ -1147,17 +1144,17 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
     }
     if (widths.isEmpty()) return std::nullopt;
     const int columns = widths.size();
-    QMap<QPair<int, int>, int> alignments;
+    QList<int> columnAlignments;
+    columnAlignments.resize(columns);
     if (alignText != QStringLiteral("-")) {
         for (const auto& entry : alignText.split(u';')) {
             const auto parts = entry.split(u',');
-            if (parts.size() != 3) return std::nullopt;
+            if (parts.size() != 2) return std::nullopt;
             bool ok = false;
-            const int row = parts.at(0).toInt(&ok); if (!ok) return std::nullopt;
-            const int col = parts.at(1).toInt(&ok); if (!ok) return std::nullopt;
-            const int alignment = parts.at(2).toInt(&ok); if (!ok) return std::nullopt;
-            if (row < 0 || col < 0 || col >= columns || alignments.contains({row, col})) return std::nullopt;
-            alignments.insert({row, col}, alignment);
+            const int column = parts.at(0).toInt(&ok); if (!ok) return std::nullopt;
+            const int alignment = parts.at(1).toInt(&ok); if (!ok) return std::nullopt;
+            if (column < 0 || column >= columns || columnAlignments.at(column) != 0) return std::nullopt;
+            columnAlignments[column] = alignment;
         }
     }
     QMap<QPair<int, int>, QPair<int, int>> spans;
@@ -1208,6 +1205,7 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
     data.headerRows = headerRows;
     data.styleId = styleId;
     data.columnWidths = widths;
+    data.columnAlignments = columnAlignments;
     for (int row = 0; row < rowCount; ++row) {
         for (int column = 0; column < columns; ++column) {
             if (covered.at(row).at(column)) continue;
@@ -1230,7 +1228,6 @@ std::optional<TableData> parseTableBlock(QStringView beginLine, const QStringLis
             cell.column = column;
             cell.rowSpan = rowSpan;
             cell.columnSpan = columnSpan;
-            cell.alignment = alignments.value({row, column}, 0);
             cell.paragraphs = grid.at(row).at(column);
             data.cells.append(cell);
         }

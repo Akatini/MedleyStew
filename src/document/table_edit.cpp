@@ -3,6 +3,8 @@
 
 #include <QTextTable>
 
+#include <algorithm>
+
 namespace {
 
 void adjustInsertedColumn(QTextTable* table, int at)
@@ -96,14 +98,28 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
         table->insertRows(targetRow, 1);
         break;
     case TableOperation::InsertColumnLeft:
-        table->insertColumns(column, 1);
-        adjustInsertedColumn(table, column);
+        {
+            auto alignments = columnAlignments(*table);
+            alignments.resize(table->columns());
+            table->insertColumns(column, 1);
+            adjustInsertedColumn(table, column);
+            alignments.insert(qBound(0, column, alignments.size()), 0);
+            alignments.resize(table->columns());
+            setColumnAlignments(*table, alignments);
+        }
         targetColumn = column;
         break;
     case TableOperation::InsertColumnRight:
         targetColumn = column + cell.columnSpan();
-        table->insertColumns(targetColumn, 1);
-        adjustInsertedColumn(table, targetColumn);
+        {
+            auto alignments = columnAlignments(*table);
+            alignments.resize(table->columns());
+            table->insertColumns(targetColumn, 1);
+            adjustInsertedColumn(table, targetColumn);
+            alignments.insert(qBound(0, targetColumn, alignments.size()), 0);
+            alignments.resize(table->columns());
+            setColumnAlignments(*table, alignments);
+        }
         break;
     case TableOperation::DeleteRow:
         if (table->rows() <= 1) {
@@ -118,8 +134,15 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
             cursor.endEditBlock();
             return cursor;
         }
-        table->removeColumns(column, 1);
-        adjustRemovedColumn(table, column);
+        {
+            auto alignments = columnAlignments(*table);
+            alignments.resize(table->columns());
+            table->removeColumns(column, 1);
+            adjustRemovedColumn(table, column);
+            if (column >= 0 && column < alignments.size()) alignments.removeAt(column);
+            alignments.resize(table->columns());
+            setColumnAlignments(*table, alignments);
+        }
         targetColumn = qMin(column, table->columns() - 1);
         break;
     case TableOperation::MergeCells: {
@@ -166,16 +189,35 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
     return cursor;
 }
 
+QList<int> TableEdit::columnAlignments(const QTextTable& table)
+{
+    const auto format = table.format();
+    if (!format.hasProperty(ColumnAlignmentsProperty)) return {};
+    auto alignments = format.property(ColumnAlignmentsProperty).value<QList<int>>();
+    if (alignments.size() != table.columns()) alignments.resize(table.columns());
+    return alignments;
+}
+
+void TableEdit::setColumnAlignments(QTextTable& table, const QList<int>& alignments)
+{
+    auto format = table.format();
+    if (alignments.isEmpty() || std::ranges::all_of(alignments, [](int value) { return value == 0; })) {
+        format.clearProperty(ColumnAlignmentsProperty);
+    } else {
+        format.setProperty(ColumnAlignmentsProperty, QVariant::fromValue(alignments));
+    }
+    table.setFormat(format);
+}
+
 Qt::Alignment TableEdit::alignmentOf(const QTextCursor& cursor)
 {
     auto* table = cursor.currentTable();
     if (!table) return {};
     const auto cell = table->cellAt(cursor);
     if (!cell.isValid()) return {};
-    const auto format = cell.format().toTableCellFormat();
-    if (format.hasProperty(CellAlignmentProperty)) {
-        return Qt::Alignment(format.intProperty(CellAlignmentProperty));
-    }
+    const auto alignments = columnAlignments(*table);
+    const int alignment = alignments.value(cell.column(), 0);
+    if (alignment != 0) return Qt::Alignment(alignment);
     const auto block = cursor.document()->findBlock(cell.firstPosition());
     return block.isValid() ? block.blockFormat().alignment() : Qt::Alignment{};
 }
@@ -186,50 +228,22 @@ void TableEdit::setAlignment(QTextCursor cursor, Qt::Alignment alignment)
     if (!table || alignment == Qt::Alignment{}) return;
     const auto current = table->cellAt(cursor);
     if (!current.isValid()) return;
-    QList<QPair<int, int>> targets;
-    const auto addTarget = [&](int row, int column) {
-        if (!targets.contains({row, column})) targets.append({row, column});
-    };
+    int firstColumn = current.column();
+    int lastColumn = current.column() + current.columnSpan() - 1;
     if (cursor.hasSelection()) {
         const auto start = table->cellAt(cursor.selectionStart());
         const auto end = table->cellAt(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
-        const int firstRow = qMin(start.row(), end.row());
-        const int lastRow = qMax(start.row() + start.rowSpan() - 1, end.row() + end.rowSpan() - 1);
-        const int firstColumn = qMin(start.column(), end.column());
-        const int lastColumn = qMax(start.column() + start.columnSpan() - 1, end.column() + end.columnSpan() - 1);
-        if (firstRow != lastRow || firstColumn != lastColumn) {
-            for (int row = firstRow; row <= lastRow; ++row) {
-                for (int column = firstColumn; column <= lastColumn; ++column) {
-                    const auto cell = table->cellAt(row, column);
-                    if (cell.isValid()) addTarget(cell.row(), cell.column());
-                }
-            }
-        } else {
-            for (int row = 0; row < table->rows(); ++row) {
-                const auto cell = table->cellAt(row, current.column());
-                if (cell.isValid()) addTarget(cell.row(), cell.column());
-            }
-        }
-    } else {
-        for (int row = 0; row < table->rows(); ++row) {
-            const auto cell = table->cellAt(row, current.column());
-            if (cell.isValid()) addTarget(cell.row(), cell.column());
+        if (start.isValid() && end.isValid()) {
+            firstColumn = qMin(start.column(), end.column());
+            lastColumn = qMax(start.column() + start.columnSpan() - 1, end.column() + end.columnSpan() - 1);
         }
     }
-    cursor.beginEditBlock();
-    for (const auto& [row, column] : targets) {
-        auto cell = table->cellAt(row, column);
-        if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
-        auto cellFormat = cell.format().toTableCellFormat();
-        cellFormat.setProperty(CellAlignmentProperty, int(alignment));
-        cell.setFormat(cellFormat);
-        QTextBlock first = cursor.document()->findBlock(cell.firstPosition());
-        for (auto block = first; block.isValid() && block.position() <= cell.lastPosition(); block = block.next()) {
-            auto blockFormat = block.blockFormat();
-            blockFormat.setAlignment(alignment);
-            QTextCursor(block).setBlockFormat(blockFormat);
-        }
+    auto alignments = columnAlignments(*table);
+    alignments.resize(table->columns());
+    for (int column = qBound(0, firstColumn, table->columns() - 1);
+         column <= qBound(0, lastColumn, table->columns() - 1); ++column) {
+        alignments[column] = int(alignment);
     }
-    cursor.endEditBlock();
+    setColumnAlignments(*table, alignments);
     TableStyles::applyStyle(*table, TableStyles::styleIdOf(*table));
 }
