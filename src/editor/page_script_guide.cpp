@@ -1,4 +1,5 @@
 #include "page_script_guide.h"
+#include "document/expression_spec.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -98,7 +99,7 @@ QString guideHtml()
 <h3 style="color:#253431; font-size:15px; margin-top:16px; margin-bottom:6px;">输入辅助</h3>
 <table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
 <tr bgcolor="#eef3ef"><td width="22%"><b>功能</b></td><td><b>说明</b></td></tr>
-<tr><td><b>前缀补全</b></td><td>输入 <code>l</code> 会列出 <code>left()</code>、<code>line_above()</code>、<code>line_below()</code>，输入 <code>P</code> 会列出 <code>PAGE</code>、<code>PAGES</code> 等变量。按 Tab / Shift+Tab 或方向键切换，Enter 确认，Esc 关闭。</td></tr>
+<tr><td><b>前缀补全</b></td><td>输入函数或变量前缀（如 <code>l</code>、<code>P</code>）会列出所有匹配的候选。按 Tab / Shift+Tab 或方向键切换，Enter 确认，Esc 关闭。</td></tr>
 <tr><td><b>函数补全</b></td><td>确认布局或线条函数后自动补上括号，并把光标放到括号内。</td></tr>
 <tr><td><b>参数位置提示</b></td><td>光标位于多参数函数的某个参数位置时，以暗色显示该位置的含义与取值范围。</td></tr>
 <tr><td><b>颜色参数</b></td><td>在颜色位置列出带颜色格子的候选；点击色块或按 Enter 会把带引号的颜色填入当前位置；「自定义颜色…」会打开取色器。</td></tr>
@@ -123,14 +124,24 @@ QString guideHtml()
 )HTML");
 
     html += sectionHeading(QStringLiteral("functions"), QStringLiteral("全部函数"));
+    int layoutCount = 0;
+    int lineStyleCount = 0;
+    for (const auto& spec : ExpressionSpec::functions()) {
+        if (spec.kind == ExpressionSpec::FunctionKind::Layout) ++layoutCount;
+        else if (spec.kind == ExpressionSpec::FunctionKind::LineStyle) ++lineStyleCount;
+    }
+    html += QStringLiteral(
+        "<p>目前共有 %1 个函数：%2 个布局函数和 %3 个线条样式函数。</p>"
+        "<h3 style=\"color:#253431; font-size:15px; margin-top:14px; margin-bottom:6px;\">布局函数</h3>"
+        "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"6\" border=\"1\" bordercolor=\"#dbe4de\">"
+        "<tr bgcolor=\"#eef3ef\"><td width=\"27%\"><b>函数</b></td><td><b>作用与例子</b></td></tr>")
+        .arg(int(ExpressionSpec::functions().size())).arg(layoutCount).arg(lineStyleCount);
+    for (const auto& spec : ExpressionSpec::functions()) {
+        if (spec.kind != ExpressionSpec::FunctionKind::Layout) continue;
+        html += QStringLiteral("<tr><td><code>%1</code></td><td>%2</td></tr>")
+            .arg(escapeHtml(spec.signature), spec.guideSummary);
+    }
     html += QStringLiteral(R"HTML(
-<p>目前共有 5 个函数：3 个布局函数和 2 个线条样式函数。</p>
-<h3 style="color:#253431; font-size:15px; margin-top:14px; margin-bottom:6px;">布局函数</h3>
-<table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
-<tr bgcolor="#eef3ef"><td width="27%"><b>函数</b></td><td><b>作用与例子</b></td></tr>
-<tr><td><code>left(内容)</code></td><td>放在左栏；如 <code>left("文档标题")</code>。<code>left()</code> 表示空左栏。</td></tr>
-<tr><td><code>middle(内容)</code></td><td>放在中间栏；默认页脚模板就输出在中间栏。</td></tr>
-<tr><td><code>right(内容)</code></td><td>放在右栏；如 <code>right(f"第 {PAGE} 页")</code>。<code>right()</code> 表示空右栏。</td></tr>
 </table>
 <p style="margin-top:8px;">多个布局可用 <code>+</code> 组合，例如 <code>left("左") + middle("中") + right("右")</code>；布局函数<b>不能互相嵌套</b>，例如 <code>left(right("x"))</code> 会报错。</p>
 )HTML");
@@ -139,8 +150,13 @@ QString guideHtml()
 <h3 style="color:#253431; font-size:15px; margin-top:16px; margin-bottom:6px;">线条样式函数</h3>
 <table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
 <tr bgcolor="#eef3ef"><td width="27%"><b>函数</b></td><td><b>作用、参数与例子</b></td></tr>
-<tr><td><code>line_above(内容[, 粗细, 颜色])</code></td><td>在整行内容上方画一条横线。粗细单位 pt，范围 0.25～12，默认 0.5；颜色默认 <code>#000000</code>，如 <code>"#7a8a82"</code>。<br>例：<code>line_above(f"第 {PAGE} 页")</code></td></tr>
-<tr><td><code>line_below(内容[, 粗细, 颜色])</code></td><td>在整行内容下方画一条横线，参数同上。<br>例：<code>line_below(left("标题") + right(f"第 {PAGE} 页"))</code></td></tr>
+)HTML");
+    for (const auto& spec : ExpressionSpec::functions()) {
+        if (spec.kind != ExpressionSpec::FunctionKind::LineStyle) continue;
+        html += QStringLiteral("<tr><td><code>%1</code></td><td>%2</td></tr>")
+            .arg(escapeHtml(spec.signature), spec.guideSummary);
+    }
+    html += QStringLiteral(R"HTML(
 </table>
 <p style="margin-top:8px;">线条函数只能包在<b>整个表达式最外层</b>；可以上下同时使用（如 <code>line_above(line_below(内容))</code>），但同一侧不能重复。包在样式函数里的内容需要是表达式，有插值时请使用 f-string。</p>
 )HTML");
@@ -157,14 +173,13 @@ QString guideHtml()
 <p style="color:#506962; font-size:12px;">示例取值按文档共 3 页、2 节，当前为第 1 节首页（页码 1）计算。</p>
 <table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
 <tr bgcolor="#eef3ef"><td width="24%"><b>变量</b></td><td width="38%"><b>含义</b></td><td><b>示例与取值</b></td></tr>
-<tr><td><code>PAGE</code></td><td>当前页逻辑页码数值，受分节起始页码影响。</td><td><code>{PAGE}</code> → 1；<code>{PAGE:roman}</code> → i</td></tr>
-<tr><td><code>PAGES</code></td><td>文档总页数。</td><td><code>共 {PAGES} 页</code> → 共 3 页</td></tr>
-<tr><td><code>INDEX</code></td><td>物理页下标，从 0 开始，跨分节连续。</td><td><code>{INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始。</td><td><code>第 {SECTION} 节</code> → 第 1 节</td></tr>
-<tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始。</td><td><code>{SECTION_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTIONS</code></td><td>文档总节数。</td><td><code>共 {SECTIONS} 节</code> → 共 2 节</td></tr>
-<tr><td><code>SECTION_PAGE_INDEX</code></td><td>当前页在本节内的页下标，从 0 开始。</td><td><code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTION_PAGES</code></td><td>当前节总页数。</td><td><code>本节共 {SECTION_PAGES} 页</code> → 本节共 2 页</td></tr>
+)HTML");
+    for (const auto& spec : ExpressionSpec::variables()) {
+        if (spec.legacy) continue;
+        html += QStringLiteral("<tr><td><code>%1</code></td><td>%2</td><td>%3</td></tr>")
+            .arg(escapeHtml(spec.name), escapeHtml(spec.guideMeaning), spec.guideExample);
+    }
+    html += QStringLiteral(R"HTML(
 </table>
 <p style="color:#506962; font-size:12px; margin-top:6px;">说明：<code>PAGE</code> 是数值，显示格式由格式写法（如 <code>{PAGE:roman}</code>）决定；从 Word 导入时若某节使用罗马页码格式，导入结果会写成对应的显式格式。</p>
 )HTML");

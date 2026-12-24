@@ -1,4 +1,5 @@
 #include "footer_settings_dialog.h"
+#include "document/expression_spec.h"
 #include "expression_completion.h"
 #include "page_script_guide.h"
 #include "settings/user_settings.h"
@@ -36,7 +37,19 @@
 #include <QWheelEvent>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace {
+
+QRegularExpression identifierRegex(QStringList names)
+{
+    std::sort(names.begin(), names.end(), [](const QString& left, const QString& right) {
+        return left.size() > right.size();
+    });
+    QStringList escaped;
+    for (const auto& name : names) escaped.append(QRegularExpression::escape(name));
+    return QRegularExpression(QStringLiteral("\\b(?:%1)\\b").arg(escaped.join(u'|')));
+}
 
 class VariableHighlighter final : public QSyntaxHighlighter
 {
@@ -46,8 +59,7 @@ public:
 protected:
     void highlightBlock(const QString& text) override
     {
-        static const QRegularExpression variables(
-            QStringLiteral("\\b(?:SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\\b"));
+        static const QRegularExpression variables(identifierRegex(ExpressionSpec::documentedVariableNames()));
         QTextCharFormat variableFormat;
         variableFormat.setForeground(QColor(QStringLiteral("#1d5b4d")));
         variableFormat.setFontWeight(QFont::Bold);
@@ -55,11 +67,11 @@ protected:
             const auto match = it.next();
             setFormat(int(match.capturedStart()), int(match.capturedLength()), variableFormat);
         }
-        static const QRegularExpression layoutFunctions(QStringLiteral("\\b(?:left|middle|right)\\b"));
+        static const QRegularExpression functions(identifierRegex(ExpressionSpec::functionNames()));
         QTextCharFormat layoutFormat;
         layoutFormat.setForeground(QColor(QStringLiteral("#2b5f8a")));
         layoutFormat.setFontWeight(QFont::Bold);
-        for (auto it = layoutFunctions.globalMatch(text); it.hasNext();) {
+        for (auto it = functions.globalMatch(text); it.hasNext();) {
             const auto match = it.next();
             setFormat(int(match.capturedStart()), int(match.capturedLength()), layoutFormat);
         }

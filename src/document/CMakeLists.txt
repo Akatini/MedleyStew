@@ -1,6 +1,8 @@
 set(MEDLEY_DOCUMENT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/document_break.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/document_break.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/expression_spec.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/expression_spec.h
     ${CMAKE_CURRENT_SOURCE_DIR}/footer_expression.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/footer_expression.h
     ${CMAKE_CURRENT_SOURCE_DIR}/footer_word.cpp

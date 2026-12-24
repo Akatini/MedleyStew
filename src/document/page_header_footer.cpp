@@ -1,4 +1,5 @@
 #include "page_header_footer.h"
+#include "expression_spec.h"
 #include "footer_word.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -187,6 +188,13 @@ FooterExpression::Context evalContext(const QTextDocument& document, const PageI
 
 enum class ExprType { Int, Bool, String, Layout };
 
+bool isLegacyPageText(const FooterExpression::Node& node)
+{
+    if (node.kind != FooterExpression::Node::Kind::Variable) return false;
+    const auto* spec = ExpressionSpec::variable(node.text);
+    return spec && spec->id == ExpressionSpec::VariableId::LegacyPageText;
+}
+
 class LatexGenerator
 {
 public:
@@ -228,7 +236,9 @@ private:
 
     ExprType variableType(const QString& name) const
     {
-        return name == u"PAGE_TEXT" ? ExprType::String : ExprType::Int;
+        const auto* spec = ExpressionSpec::variable(name);
+        return spec && spec->type == ExpressionSpec::VariableType::String
+            ? ExprType::String : ExprType::Int;
     }
 
     ExprType inferType(const FooterExpression::Node& node, QString& error)
@@ -335,7 +345,7 @@ private:
         case Kind::String:
             return texEscape(node.text);
         case Kind::Variable:
-            return node.text == u"PAGE_TEXT" ? QStringLiteral("\\thepage") : QString{};
+            return isLegacyPageText(node) ? QStringLiteral("\\thepage") : QString{};
         case Kind::FString: {
             QString result;
             for (const auto& piece : node.pieces) {
@@ -344,7 +354,7 @@ private:
                 if (piece.formatSpec == u"roman" || piece.formatSpec == u"ROMAN"
                     || piece.formatSpec == u"02d" || piece.formatSpec == u"03d"
                     || piece.formatSpec == u"2d" || piece.formatSpec == u"3d") {
-                    if (piece.expression->kind == Kind::Variable && piece.expression->text == u"PAGE_TEXT") {
+                    if (isLegacyPageText(*piece.expression)) {
                         return {};
                     }
                 }
@@ -372,7 +382,7 @@ private:
             out += reg + u'=' + (node.boolean ? QStringLiteral("1") : QStringLiteral("0")) + QStringLiteral("\\relax ");
             return true;
         case Kind::Variable: {
-            if (node.text == u"PAGE_TEXT") {
+            if (isLegacyPageText(node)) {
                 error_ = QStringLiteral("此处需要数字，但得到了字符串");
                 return false;
             }
@@ -610,7 +620,7 @@ private:
             }
             return true;
         case Kind::Variable:
-            if (node.text == u"PAGE_TEXT") {
+            if (isLegacyPageText(node)) {
                 out += QStringLiteral("\\thepage ");
                 return true;
             }
@@ -729,8 +739,10 @@ void collectVariables(const FooterExpression::Node& node, bool& pages, bool& sec
 {
     using Kind = FooterExpression::Node::Kind;
     if (node.kind == Kind::Variable) {
-        if (node.text == u"PAGES") pages = true;
-        if (node.text == u"SECTION_PAGES") sectionPages = true;
+        const auto* spec = ExpressionSpec::variable(node.text);
+        if (!spec) return;
+        if (spec->id == ExpressionSpec::VariableId::Pages) pages = true;
+        if (spec->id == ExpressionSpec::VariableId::SectionPages) sectionPages = true;
         return;
     }
     if (node.kind == Kind::FString) {

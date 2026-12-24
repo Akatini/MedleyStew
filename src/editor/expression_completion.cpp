@@ -1,4 +1,5 @@
 #include "expression_completion.h"
+#include "document/expression_spec.h"
 
 #include <QColor>
 #include <QFontMetrics>
@@ -44,36 +45,6 @@ QString escapeHtml(QString text)
     text.replace(QChar(u'<'), QStringLiteral("&lt;"));
     text.replace(QChar(u'>'), QStringLiteral("&gt;"));
     return text;
-}
-
-struct FunctionSpec {
-    const char* name;
-    QStringList parameters;
-    QStringList descriptions;
-};
-
-const FunctionSpec* functionSpec(const QString& name)
-{
-    static const QList<FunctionSpec> specs{
-        {"left", {QStringLiteral("内容")},
-            {QStringLiteral("内容：文本或表达式，例如 left(\"标题\")")}},
-        {"middle", {QStringLiteral("内容")},
-            {QStringLiteral("内容：文本或表达式")}},
-        {"right", {QStringLiteral("内容")},
-            {QStringLiteral("内容：文本或表达式，例如 right(f\"第 {PAGE} 页\")")}},
-        {"line_above", {QStringLiteral("内容"), QStringLiteral("粗细"), QStringLiteral("颜色")},
-            {QStringLiteral("内容：表达式或文本；含插值时请用 f-string"),
-                QStringLiteral("粗细：单位 pt，范围 0.25～12，默认 0.5"),
-                QStringLiteral("颜色：带引号的颜色，如 \"#7a8a82\" 或 \"gray\"，默认 #000000")}},
-        {"line_below", {QStringLiteral("内容"), QStringLiteral("粗细"), QStringLiteral("颜色")},
-            {QStringLiteral("内容：表达式或文本；含插值时请用 f-string"),
-                QStringLiteral("粗细：单位 pt，范围 0.25～12，默认 0.5"),
-                QStringLiteral("颜色：带引号的颜色，如 \"#7a8a82\" 或 \"gray\"，默认 #000000")}},
-    };
-    for (const auto& spec : specs) {
-        if (name == QLatin1StringView(spec.name)) return &spec;
-    }
-    return nullptr;
 }
 
 struct CallFrame {
@@ -243,7 +214,7 @@ int findClosingQuote(const QString& text, int from, QChar quote)
 int activeFunctionFrame(const QList<CallFrame>& frames)
 {
     for (int index = int(frames.size()) - 1; index >= 0; --index) {
-        if (functionSpec(frames.at(index).name)) return index;
+        if (ExpressionSpec::function(frames.at(index).name)) return index;
     }
     return -1;
 }
@@ -251,10 +222,10 @@ int activeFunctionFrame(const QList<CallFrame>& frames)
 ExpressionParameterHint makeHint(const CallFrame& frame)
 {
     ExpressionParameterHint hint;
-    const auto* spec = functionSpec(frame.name);
+    const auto* spec = ExpressionSpec::function(frame.name);
     if (!spec) return hint;
     hint.functionName = frame.name;
-    hint.parameters = spec->parameters;
+    for (const auto& parameter : spec->parameters) hint.parameters.append(parameter.name);
     const bool overflow = frame.argIndex >= spec->parameters.size();
     hint.activeIndex = overflow ? spec->parameters.size() - 1
         : qBound(0, frame.argIndex, spec->parameters.size() - 1);
@@ -263,7 +234,7 @@ ExpressionParameterHint makeHint(const CallFrame& frame)
     } else {
         hint.description = QStringLiteral("参数 %1/%2 · %3")
             .arg(hint.activeIndex + 1).arg(spec->parameters.size())
-            .arg(spec->descriptions.value(hint.activeIndex));
+            .arg(spec->parameters.at(hint.activeIndex).description);
     }
     return hint;
 }
@@ -282,23 +253,13 @@ QList<ExpressionCompletionItem> symbolItems(const QString& prefix, bool allowSug
         item.cursorOffset = cursorOffset;
         items.append(std::move(item));
     };
-    add(QStringLiteral("left()"), QStringLiteral("布局函数 · 左栏"), QStringLiteral("left()"), 5);
-    add(QStringLiteral("middle()"), QStringLiteral("布局函数 · 中栏"), QStringLiteral("middle()"), 7);
-    add(QStringLiteral("right()"), QStringLiteral("布局函数 · 右栏"), QStringLiteral("right()"), 6);
-    add(QStringLiteral("line_above()"), QStringLiteral("线条样式 · 内容上方划线"),
-        QStringLiteral("line_above()"), 11);
-    add(QStringLiteral("line_below()"), QStringLiteral("线条样式 · 内容下方划线"),
-        QStringLiteral("line_below()"), 11);
-    add(QStringLiteral("PAGE"), QStringLiteral("当前逻辑页码数值"), QStringLiteral("PAGE"));
-    add(QStringLiteral("PAGES"), QStringLiteral("文档总页数"), QStringLiteral("PAGES"));
-    add(QStringLiteral("INDEX"), QStringLiteral("物理页下标（从 0 开始）"), QStringLiteral("INDEX"));
-    add(QStringLiteral("SECTION"), QStringLiteral("当前节序号（从 1 开始）"), QStringLiteral("SECTION"));
-    add(QStringLiteral("SECTION_INDEX"), QStringLiteral("当前节序号（从 0 开始）"),
-        QStringLiteral("SECTION_INDEX"));
-    add(QStringLiteral("SECTIONS"), QStringLiteral("文档总节数"), QStringLiteral("SECTIONS"));
-    add(QStringLiteral("SECTION_PAGE_INDEX"), QStringLiteral("本节内页下标（从 0 开始）"),
-        QStringLiteral("SECTION_PAGE_INDEX"));
-    add(QStringLiteral("SECTION_PAGES"), QStringLiteral("本节总页数"), QStringLiteral("SECTION_PAGES"));
+    for (const auto& spec : ExpressionSpec::functions()) {
+        add(spec.insertText, spec.completionDetail, spec.insertText, spec.cursorOffset);
+    }
+    for (const auto& spec : ExpressionSpec::variables()) {
+        if (spec.legacy) continue;
+        add(spec.name, spec.completionDetail, spec.name);
+    }
     add(QStringLiteral("True"), QStringLiteral("布尔值：真"), QStringLiteral("True"));
     add(QStringLiteral("False"), QStringLiteral("布尔值：假"), QStringLiteral("False"));
     return items;
@@ -307,26 +268,12 @@ QList<ExpressionCompletionItem> symbolItems(const QString& prefix, bool allowSug
 QList<ExpressionCompletionItem> colorItems()
 {
     QList<ExpressionCompletionItem> items;
-    const struct {
-        const char* hex;
-        const char* name;
-    } colors[] = {
-        {"#000000", "黑色"},
-        {"#333333", "深灰"},
-        {"#506962", "墨灰"},
-        {"#7a8a82", "灰绿"},
-        {"#2e6b59", "绿色"},
-        {"#2b5f8a", "蓝色"},
-        {"#c0564b", "红色"},
-        {"#d08a2e", "橙色"},
-        {"#8e6bb0", "紫色"},
-    };
-    for (const auto& color : colors) {
+    for (const auto& color : ExpressionSpec::colors()) {
         ExpressionCompletionItem item;
-        item.label = QString::fromLatin1(color.hex);
-        item.detail = QString::fromUtf8(color.name);
-        item.insertText = QStringLiteral("\"%1\"").arg(QLatin1StringView(color.hex));
-        item.color = QString::fromLatin1(color.hex);
+        item.label = color.hex;
+        item.detail = color.name;
+        item.insertText = QStringLiteral("\"%1\"").arg(color.hex);
+        item.color = color.hex;
         item.isColor = true;
         items.append(std::move(item));
     }
@@ -436,9 +383,13 @@ ExpressionCompletionResult computeExpressionCompletion(const QString& text, int 
     result.replaceStart = cursor;
     result.replaceEnd = cursor;
 
-    const bool styleFunction = hasActiveFrame
-        && (activeFrame.name == u"line_above" || activeFrame.name == u"line_below");
-    const bool colorContext = styleFunction && activeFrame.argIndex >= 2;
+    const auto* activeSpec = hasActiveFrame ? ExpressionSpec::function(activeFrame.name) : nullptr;
+    bool colorContext = false;
+    if (activeSpec && activeFrame.argIndex >= 0
+        && activeFrame.argIndex < activeSpec->parameters.size()) {
+        colorContext = activeSpec->parameters.at(activeFrame.argIndex).type
+            == ExpressionSpec::ParameterType::Color;
+    }
     if (colorContext) {
         const auto colors = colorItems();
         if (scan.inString) {

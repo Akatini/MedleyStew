@@ -1,4 +1,5 @@
 #include "footer_word.h"
+#include "expression_spec.h"
 #include "footer_expression.h"
 #include "page_header_footer.h"
 
@@ -151,10 +152,20 @@ void refreshFromExact(SymNum& number)
     number.zero = number.value == 0 ? SymNum::Zero::Yes : SymNum::Zero::No;
 }
 
+bool isLegacyPageTextVariable(const Node& node)
+{
+    if (node.kind != Kind::Variable) return false;
+    const auto* spec = ExpressionSpec::variable(node.text);
+    return spec && spec->id == ExpressionSpec::VariableId::LegacyPageText;
+}
+
 std::optional<SymNum> variableSymbol(const QString& name, const WordContext& context)
 {
+    const auto* spec = ExpressionSpec::variable(name);
+    if (!spec) return std::nullopt;
     SymNum number;
-    if (name == u"PAGE") {
+    switch (spec->id) {
+    case ExpressionSpec::VariableId::Page:
         if (context.firstOfSection && context.pageExactKnown) {
             number.exact = true;
             number.value = context.pageExact;
@@ -166,8 +177,7 @@ std::optional<SymNum> variableSymbol(const QString& name, const WordContext& con
         if (!number.exact) number.zero = SymNum::Zero::No;
         refreshFromExact(number);
         return number;
-    }
-    if (name == u"INDEX") {
+    case ExpressionSpec::VariableId::Index:
         if (context.sectionIndex == 0 && context.firstOfSection) {
             number.exact = true;
             number.value = 0;
@@ -180,26 +190,22 @@ std::optional<SymNum> variableSymbol(const QString& name, const WordContext& con
             number.parity = normalizeParity(context.pageParity - context.indexOffset);
         }
         return number;
-    }
-    if (name == u"SECTION") {
+    case ExpressionSpec::VariableId::Section:
         number.exact = true;
         number.value = context.sectionIndex + 1;
         refreshFromExact(number);
         return number;
-    }
-    if (name == u"SECTION_INDEX") {
+    case ExpressionSpec::VariableId::SectionIndex:
         number.exact = true;
         number.value = context.sectionIndex;
         refreshFromExact(number);
         return number;
-    }
-    if (name == u"SECTIONS") {
+    case ExpressionSpec::VariableId::Sections:
         number.exact = true;
         number.value = context.sectionCount;
         refreshFromExact(number);
         return number;
-    }
-    if (name == u"SECTION_PAGE_INDEX") {
+    case ExpressionSpec::VariableId::SectionPageIndex:
         if (context.firstOfSection) {
             number.exact = true;
             number.value = 0;
@@ -212,10 +218,12 @@ std::optional<SymNum> variableSymbol(const QString& name, const WordContext& con
             number.parity = normalizeParity(context.pageParity - context.sectionStartValue);
         }
         return number;
-    }
-    if (name == u"PAGES" || name == u"SECTION_PAGES") {
+    case ExpressionSpec::VariableId::Pages:
+    case ExpressionSpec::VariableId::SectionPages:
         number.zero = SymNum::Zero::No;
         return number;
+    case ExpressionSpec::VariableId::LegacyPageText:
+        return std::nullopt;
     }
     return std::nullopt;
 }
@@ -536,8 +544,11 @@ private:
                 }
             }
             return ExprType::String;
-        case Kind::Variable:
-            return node.text == u"PAGE_TEXT" ? ExprType::String : ExprType::Int;
+        case Kind::Variable: {
+            const auto* spec = ExpressionSpec::variable(node.text);
+            return spec && spec->type == ExpressionSpec::VariableType::String
+                ? ExprType::String : ExprType::Int;
+        }
         case Kind::Call: {
             const auto argument = inferType(*node.a, error);
             if (!error.isEmpty()) return ExprType::Layout;
@@ -792,7 +803,7 @@ private:
             error = QStringLiteral("格式 s 只能用于字符串");
             return false;
         }
-        if (node.kind == Kind::Variable && node.text == u"PAGE_TEXT") {
+        if (isLegacyPageTextVariable(node)) {
             Items instruction;
             appendText(instruction, QStringLiteral(" PAGE "));
             output.append(Item::field(instruction, QStringLiteral("1")));
@@ -891,7 +902,7 @@ private:
             }
             return true;
         case Kind::Variable: {
-            if (node.text == u"PAGE_TEXT") {
+            if (isLegacyPageTextVariable(node)) {
                 Items instruction;
                 appendText(instruction, QStringLiteral(" PAGE "));
                 output.append(Item::field(instruction, QStringLiteral("1")));

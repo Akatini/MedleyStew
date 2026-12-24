@@ -1,28 +1,16 @@
 #include "footer_expression.h"
+#include "expression_spec.h"
 
 #include <QColor>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
 namespace FooterExpression {
 namespace {
 
-const QStringList& variables()
-{
-    static const QStringList names{
-        QStringLiteral("PAGE"),
-        QStringLiteral("PAGES"),
-        QStringLiteral("INDEX"),
-        QStringLiteral("SECTION"),
-        QStringLiteral("SECTION_INDEX"),
-        QStringLiteral("SECTIONS"),
-        QStringLiteral("SECTION_PAGE_INDEX"),
-        QStringLiteral("SECTION_PAGES"),
-    };
-    return names;
-}
 
 QString quoted(const QString& text)
 {
@@ -369,7 +357,8 @@ private:
             const qsizetype start = position_;
             while (!atEnd() && (current().isLetterOrNumber() || current() == u'_')) ++position_;
             const QString name = source_.mid(start, position_ - start);
-            if (name == u"line_above" || name == u"line_below") {
+            const auto* function = ExpressionSpec::function(name);
+            if (function && function->kind == ExpressionSpec::FunctionKind::LineStyle) {
                 skipSpaces();
                 if (current() != u'(') {
                     fail(QStringLiteral("%1 是线条样式函数，需要使用括号，例如 %1(\"...\")").arg(name), position_);
@@ -438,7 +427,7 @@ private:
                 node->a = std::move(content);
                 return node;
             }
-            if (name == u"left" || name == u"middle" || name == u"right") {
+            if (function && function->kind == ExpressionSpec::FunctionKind::Layout) {
                 skipSpaces();
                 if (current() != u'(') {
                     fail(QStringLiteral("%1 是布局函数，需要使用括号，例如 %1(\"...\")").arg(name), position_);
@@ -479,9 +468,9 @@ private:
                 node->boolean = false;
                 return node;
             }
-            if (!variables().contains(name) && name != u"PAGE_TEXT") {
+            if (!ExpressionSpec::variable(name)) {
                 fail(QStringLiteral("未知变量 %1；可用变量：%2")
-                    .arg(quoted(name), variables().join(QStringLiteral("、"))), start);
+                    .arg(quoted(name), ExpressionSpec::documentedVariableNames().join(QStringLiteral("、"))), start);
                 return {};
             }
             auto node = make(Kind::Variable);
@@ -800,16 +789,27 @@ EvalResult evalNode(const Node& node, EvalContext& state)
     case Node::Kind::String:
         return finish(Value::fromString(node.text));
     case Node::Kind::Variable: {
+        const auto* spec = ExpressionSpec::variable(node.text);
+        if (!spec) {
+            state.fail(QStringLiteral("未知变量 %1").arg(quoted(node.text)));
+            return finish({});
+        }
         const auto& c = state.context;
-        if (node.text == u"PAGE") return finish(Value::fromInt(c.page));
-        if (node.text == u"PAGE_TEXT") return finish(Value::fromString(c.pageText));
-        if (node.text == u"PAGES") return finish(Value::fromInt(c.pages));
-        if (node.text == u"INDEX") return finish(Value::fromInt(c.index));
-        if (node.text == u"SECTION") return finish(Value::fromInt(c.section));
-        if (node.text == u"SECTION_INDEX") return finish(Value::fromInt(c.section - 1));
-        if (node.text == u"SECTIONS") return finish(Value::fromInt(c.sections));
-        if (node.text == u"SECTION_PAGE_INDEX") return finish(Value::fromInt(c.sectionPageIndex));
-        if (node.text == u"SECTION_PAGES") return finish(Value::fromInt(c.sectionPages));
+        switch (spec->id) {
+        case ExpressionSpec::VariableId::Page: return finish(Value::fromInt(c.page));
+        case ExpressionSpec::VariableId::Pages: return finish(Value::fromInt(c.pages));
+        case ExpressionSpec::VariableId::Index: return finish(Value::fromInt(c.index));
+        case ExpressionSpec::VariableId::Section: return finish(Value::fromInt(c.section));
+        case ExpressionSpec::VariableId::SectionIndex:
+            return finish(Value::fromInt(c.section - 1));
+        case ExpressionSpec::VariableId::Sections: return finish(Value::fromInt(c.sections));
+        case ExpressionSpec::VariableId::SectionPageIndex:
+            return finish(Value::fromInt(c.sectionPageIndex));
+        case ExpressionSpec::VariableId::SectionPages:
+            return finish(Value::fromInt(c.sectionPages));
+        case ExpressionSpec::VariableId::LegacyPageText:
+            return finish(Value::fromString(c.pageText));
+        }
         state.fail(QStringLiteral("未知变量 %1").arg(quoted(node.text)));
         return finish({});
     }
@@ -1009,7 +1009,15 @@ CompileResult normalizeStyle(CompileResult result)
     if (!result.ok || !result.node) return result;
     const Node* root = result.node.get();
     while (root && root->kind == Node::Kind::Style) {
-        const bool top = root->text == u"line_above";
+        const auto* function = ExpressionSpec::function(root->text);
+        if (!function || function->kind != ExpressionSpec::FunctionKind::LineStyle
+            || function->styleSlot == ExpressionSpec::StyleSlot::None) {
+            result.ok = false;
+            result.error = QStringLiteral("不支持的样式函数 %1").arg(quoted(root->text));
+            result.node.reset();
+            return result;
+        }
+        const bool top = function->styleSlot == ExpressionSpec::StyleSlot::Top;
         BorderLine& line = top ? result.style.top : result.style.bottom;
         if (line.enabled) {
             result.ok = false;
@@ -1055,8 +1063,17 @@ CompileResult compile(const QString& source)
         Parser templateParser(source);
         return normalizeStyle(templateParser.parseTemplate());
     }
-    static const QRegularExpression expressionStart(QStringLiteral(
-        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE|left|middle|right|line_above|line_below)\b|True\b|False\b|not\b))"));
+    static const QRegularExpression expressionStart = [] {
+        QStringList names = ExpressionSpec::variableNames();
+        names += ExpressionSpec::functionNames();
+        std::sort(names.begin(), names.end(), [](const QString& left, const QString& right) {
+            return left.size() > right.size();
+        });
+        QStringList escaped;
+        for (const auto& name : names) escaped.append(QRegularExpression::escape(name));
+        return QRegularExpression(QStringLiteral(R"(^(?:(?:%1)\b|True\b|False\b|not\b))")
+            .arg(escaped.join(u'|')));
+    }();
     const bool looksLikeExpression = expressionStart.match(trimmed).hasMatch()
         || trimmed.startsWith(u'(') || trimmed.startsWith(u'"') || trimmed.startsWith(u'\'')
         || (trimmed.size() > 1 && (trimmed.at(0) == u'f' || trimmed.at(0) == u'F')
@@ -1091,7 +1108,7 @@ EvalResult evaluate(const QString& source, const Context& context)
 
 QStringList variableNames()
 {
-    return variables();
+    return ExpressionSpec::documentedVariableNames();
 }
 
 }
