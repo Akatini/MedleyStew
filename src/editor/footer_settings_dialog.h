@@ -7,12 +7,10 @@
 #include <functional>
 #include <optional>
 
-class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
 class QPushButton;
-class QSpinBox;
 class QToolButton;
 class FooterExpressionEdit;
 class FooterPreviewWidget;
@@ -27,7 +25,6 @@ public:
         int sectionIndex, int sectionCount, QWidget* parent = nullptr);
 
     PageHeaderFooter::FooterScript script() const;
-    PageHeaderFooter::PageNumbering numbering() const;
 
 private:
     void validate();
@@ -44,9 +41,8 @@ private:
     QPushButton* deletePresetButton_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* sectionInfo_ = nullptr;
-    QCheckBox* restart_ = nullptr;
-    QSpinBox* startNumber_ = nullptr;
     PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
+    int start_ = 0;
     QToolButton* helpToggle_ = nullptr;
     QFrame* helpPanel_ = nullptr;
     QLabel* helpLabel_ = nullptr;
@@ -55,12 +51,7 @@ private:
     bool hasError_ = false;
 };
 
-struct FooterSettingsResult {
-    PageHeaderFooter::FooterScript script;
-    PageHeaderFooter::PageNumbering numbering;
-};
-
-std::optional<FooterSettingsResult> editFooterSettings(QWidget* parent,
+std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent,
     const PageHeaderFooter::FooterScript& script,
     const PageHeaderFooter::PageNumbering& numbering,
     int sectionIndex, int sectionCount);

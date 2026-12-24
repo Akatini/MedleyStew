@@ -87,7 +87,7 @@ td, th { vertical-align: top; }
 模板：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code>（默认居中）<br>
 布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code><br>
 多个布局可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
-格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
+格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE + 4}</code><br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
 运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
 也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
@@ -356,21 +356,7 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     status_->setObjectName(QStringLiteral("footerStatus"));
     status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     status_->setWordWrap(true);
-    auto* numberingLabel = new QLabel(tr("本节页码"), this);
-    numberingLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    restart_ = new QCheckBox(tr("起始"), this);
-    restart_->setObjectName(QStringLiteral("pageRestartNumber"));
-    restart_->setToolTip(tr("不勾选时续前节；第 1 节默认从 1 开始"));
-    startNumber_ = new QSpinBox(this);
-    startNumber_->setObjectName(QStringLiteral("pageStartNumber"));
-    startNumber_->setRange(1, 9999);
-    startNumber_->setValue(1);
-    startNumber_->setKeyboardTracking(false);
     statusRow->addWidget(status_, 1);
-    statusRow->addSpacing(8);
-    statusRow->addWidget(numberingLabel);
-    statusRow->addWidget(restart_);
-    statusRow->addWidget(startNumber_);
     layout->addLayout(statusRow);
 
     auto* previewLabel = new QLabel(tr("预览示例（代码修改后自动更新）"), this);
@@ -406,11 +392,8 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     layout->addLayout(buttons);
 
     expression_->setPlainText(script.expression);
-    const bool restart = numbering.start > 0;
-    restart_->setChecked(restart);
-    startNumber_->setValue(restart ? numbering.start : 1);
-    startNumber_->setEnabled(restart);
     format_ = numbering.format;
+    start_ = numbering.start > 0 ? numbering.start : 0;
 
     connect(expression_, &QTextEdit::textChanged, this, [this] {
         validate();
@@ -428,11 +411,6 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
         resize(checked ? 1020 : 780, height());
         adjustSize();
     });
-    connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
-        startNumber_->setEnabled(checked);
-        validate();
-    });
-    connect(startNumber_, &QSpinBox::valueChanged, this, [this] { validate(); });
     connect(cancelButton_, &QPushButton::clicked, this, &QDialog::reject);
     connect(okButton_, &QPushButton::clicked, this, &QDialog::accept);
 
@@ -444,14 +422,6 @@ PageHeaderFooter::FooterScript FooterSettingsDialog::script() const
 {
     PageHeaderFooter::FooterScript result;
     result.expression = expression_->toPlainText();
-    return result;
-}
-
-PageHeaderFooter::PageNumbering FooterSettingsDialog::numbering() const
-{
-    PageHeaderFooter::PageNumbering result;
-    result.start = restart_->isChecked() ? startNumber_->value() : 0;
-    result.format = format_;
     return result;
 }
 
@@ -485,8 +455,7 @@ void FooterSettingsDialog::validate()
 void FooterSettingsDialog::updatePreview()
 {
     if (!preview_) return;
-    preview_->setPreview(expression_->toPlainText(), format_,
-        restart_->isChecked() ? startNumber_->value() : 0);
+    preview_->setPreview(expression_->toPlainText(), format_, start_);
 }
 
 void FooterSettingsDialog::rebuildPresetCombo()
@@ -576,12 +545,12 @@ void FooterSettingsDialog::deletePreset()
     rebuildPresetCombo();
 }
 
-std::optional<FooterSettingsResult> editFooterSettings(QWidget* parent,
+std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent,
     const PageHeaderFooter::FooterScript& script,
     const PageHeaderFooter::PageNumbering& numbering,
     int sectionIndex, int sectionCount)
 {
     FooterSettingsDialog dialog(script, numbering, sectionIndex, sectionCount, parent);
     if (dialog.exec() != QDialog::Accepted) return std::nullopt;
-    return FooterSettingsResult{dialog.script(), dialog.numbering()};
+    return dialog.script();
 }

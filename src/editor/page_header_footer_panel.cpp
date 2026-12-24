@@ -81,19 +81,11 @@ void PageHeaderFooterPanel::openSettings()
     if (!result) return;
 
     const auto latestScript = PageHeaderFooter::footerScript(*document_);
-    auto latestSection = PageHeaderFooter::section(*document_, sectionIndex);
-    if (result->script == latestScript && result->numbering == latestSection.numbering) return;
+    if (*result == latestScript) return;
 
     QTextCursor transaction(document_);
     transaction.beginEditBlock();
-    if (result->script != latestScript) {
-        PageHeaderFooter::setFooterScript(*document_, result->script);
-    }
-    latestSection = PageHeaderFooter::section(*document_, sectionIndex);
-    if (result->numbering != latestSection.numbering) {
-        latestSection.numbering = result->numbering;
-        PageHeaderFooter::setSection(*document_, sectionIndex, latestSection);
-    }
+    PageHeaderFooter::setFooterScript(*document_, *result);
     transaction.endEditBlock();
     document_->setModified(true);
     emit documentModified();
