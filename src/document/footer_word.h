@@ -46,6 +46,7 @@ struct SectionPlan {
 
 struct Plan {
     QList<SectionPlan> sections;
+    FooterExpression::LineStyle style;
     bool hasContent = false;
     bool usesEvenPages = false;
     QString error;

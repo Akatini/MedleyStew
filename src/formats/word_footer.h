@@ -35,6 +35,7 @@ struct Paragraph {
     Qt::Alignment alignment = Qt::AlignLeft;
     QList<Fragment> fragments;
     QList<Qt::Alignment> tabStops;
+    FooterExpression::LineStyle borders;
 
     bool operator==(const Paragraph&) const = default;
 };

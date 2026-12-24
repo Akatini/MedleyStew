@@ -85,6 +85,7 @@ td, th { vertical-align: top; }
 模板：<code>第 {PAGE} 页 / 共 {PAGES} 页</code>（默认居中）<br>
 布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code>，可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
 格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>、<code>{PAGE + 4}</code><br>
+线条：<code>line_above(内容[, 粗细, 颜色])</code> / <code>line_below(...)</code>，只能放在整个表达式最外层；粗细单位为 pt，颜色如 <code>"#7a8a82"</code><br>
 条件：<code>{"封面" if INDEX == 0 else f"第 {PAGE} 页"}</code><br>
 运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
 也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
@@ -93,7 +94,9 @@ td, th { vertical-align: top; }
 奇数页靠左、偶数页靠右：<br>
 <code>left(f"奇 {PAGE}") if PAGE % 2 else right(f"偶 {PAGE}")</code><br>
 左右分布：<code>left(f"第 {PAGE} 页") + right(f"共 {PAGES} 页")</code><br>
-每节首页特殊：<code>{"节首 " if SECTION_PAGE_INDEX == 0 else ""}第 {PAGE} 页</code><br><br>
+每节首页特殊：<code>{"节首 " if SECTION_PAGE_INDEX == 0 else ""}第 {PAGE} 页</code><br>
+页眉下划线：<code>line_below(left(f"第 {PAGE} 页") + right("文档标题"))</code><br>
+页脚上划线：<code>line_above(f"第 {PAGE} 页 / 共 {PAGES} 页", 0.75, "#7a8a82")</code><br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="2">
 <tr><th>变量</th><th>含义 / 示例</th></tr>
@@ -268,9 +271,22 @@ protected:
             const qreal available = paper.width() - 24.0;
             const qreal leftX = paper.left() + 12.0;
             const qreal baseline = slot_ == PageHeaderFooter::Slot::Header
-                ? paper.top() + metrics.ascent() + 4.0
-                : paper.bottom() - 5.0;
+                ? paper.top() + metrics.ascent() + 5.0
+                : paper.bottom() - metrics.descent() - 5.0;
             painter.setClipRect(paper);
+            const qreal pointScale = qMax(1.0, painter.device()->logicalDpiY() / 72.0);
+            const auto drawBorder = [&](const FooterExpression::BorderLine& border, qreal y) {
+                if (!border.enabled) return;
+                QColor borderColor(border.color);
+                if (!borderColor.isValid()) borderColor = QColor(QStringLiteral("#000000"));
+                QPen pen(borderColor);
+                pen.setWidthF(qMax(0.5, border.width * pointScale));
+                painter.setPen(pen);
+                painter.drawLine(QPointF(leftX, y), QPointF(leftX + available, y));
+                painter.setPen(QColor(QStringLiteral("#202a27")));
+            };
+            drawBorder(compiled.style.top, baseline - metrics.ascent() - 2.0 * pointScale);
+            drawBorder(compiled.style.bottom, baseline + metrics.descent() + 2.0 * pointScale);
             if (!left.isEmpty()) painter.drawText(QPointF(leftX, baseline), left);
             if (!middle.isEmpty()) {
                 const qreal x = leftX + (available - metrics.horizontalAdvance(middle)) / 2.0;
@@ -485,6 +501,8 @@ void FooterSettingsDialog::rebuildPresetCombo()
         {"奇偶左右", "left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")"},
         {"左右分布", "left(f\"第 {PAGE} 页\") + right(f\"共 {PAGES} 页\")"},
         {"共 N 页", "共 {PAGES} 页"},
+        {"上方横线", "line_above(f\"第 {PAGE} 页 / 共 {PAGES} 页\")"},
+        {"下方横线", "line_below(f\"第 {PAGE} 页 / 共 {PAGES} 页\")"},
     };
     const auto addPreset = [&](const QString& label, const QString& expression) {
         presetCombo_->addItem(label, expression);

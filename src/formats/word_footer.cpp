@@ -1,5 +1,6 @@
 #include "word_footer.h"
 
+#include <QColor>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QJsonDocument>
@@ -291,7 +292,8 @@ void parseTabs(QXmlStreamReader& xml, QList<Qt::Alignment>& tabStops)
     }
 }
 
-void parseParagraphProperties(QXmlStreamReader& xml, Paragraph& paragraph)
+void parseParagraphProperties(QXmlStreamReader& xml, Paragraph& paragraph,
+    bool& supported, QString& reason)
 {
     while (xml.readNextStartElement()) {
         if (isWord(xml, u"jc")) {
@@ -303,6 +305,57 @@ void parseParagraphProperties(QXmlStreamReader& xml, Paragraph& paragraph)
             xml.skipCurrentElement();
         } else if (isWord(xml, u"tabs")) {
             parseTabs(xml, paragraph.tabStops);
+        } else if (isWord(xml, u"pBdr")) {
+            while (xml.readNextStartElement()) {
+                const bool top = isWord(xml, u"top");
+                const bool bottom = isWord(xml, u"bottom");
+                if (!top && !bottom) {
+                    const auto value = xml.attributes().value(WordNs, u"val").toString();
+                    if (!value.isEmpty() && value != u"nil" && value != u"none") {
+                        supported = false;
+                        if (reason.isEmpty()) reason = QStringLiteral("包含暂不支持的页眉页脚边框");
+                    }
+                    xml.skipCurrentElement();
+                    continue;
+                }
+                const auto value = xml.attributes().value(WordNs, u"val").toString();
+                if (value == u"nil" || value == u"none") {
+                    xml.skipCurrentElement();
+                    continue;
+                }
+                if (!value.isEmpty() && value != u"single") {
+                    supported = false;
+                    if (reason.isEmpty()) reason = QStringLiteral("包含暂不支持的页眉页脚边框样式");
+                    xml.skipCurrentElement();
+                    continue;
+                }
+                FooterExpression::BorderLine& line = top ? paragraph.borders.top : paragraph.borders.bottom;
+                line.enabled = true;
+                const auto sizeValue = xml.attributes().value(WordNs, u"sz").toString();
+                if (!sizeValue.isEmpty()) {
+                    bool ok = false;
+                    const int size = sizeValue.toInt(&ok);
+                    if (!ok || size < 2 || size > 96) {
+                        supported = false;
+                        if (reason.isEmpty()) reason = QStringLiteral("包含暂不支持的页眉页脚边框粗细");
+                    } else {
+                        line.width = size / 8.0;
+                    }
+                }
+                const auto colorValue = xml.attributes().value(WordNs, u"color").toString();
+                if (colorValue.isEmpty() || colorValue == u"auto") {
+                    line.color = QStringLiteral("#000000");
+                } else {
+                    const QColor color(QStringLiteral("#") + colorValue);
+                    if (!color.isValid()) {
+                        supported = false;
+                        if (reason.isEmpty()) reason = QStringLiteral("包含暂不支持的页眉页脚边框颜色");
+                    } else {
+                        line.color = color.name(QColor::HexRgb);
+                    }
+                }
+                xml.skipCurrentElement();
+            }
         } else {
             xml.skipCurrentElement();
         }
@@ -318,7 +371,7 @@ void parseParagraph(PageHeaderFooter::Slot slot, QXmlStreamReader& xml, Content&
     QList<bool> fieldResult;
     while (xml.readNextStartElement()) {
         if (isWord(xml, u"pPr")) {
-            parseParagraphProperties(xml, paragraph);
+            parseParagraphProperties(xml, paragraph, supported, reason);
         } else if (isWord(xml, u"r")) {
             parseRun(slot, xml, paragraph.fragments, fieldStack, fieldResult, supported, reason);
         } else if (isWord(xml, u"fldSimple")) {
@@ -509,6 +562,7 @@ struct ZonedContent {
     QList<Fragment> left;
     QList<Fragment> middle;
     QList<Fragment> right;
+    FooterExpression::LineStyle borders;
 };
 
 bool toZonedContent(const Content& content, ZonedContent& zoned, QString& reason)
@@ -523,6 +577,7 @@ bool toZonedContent(const Content& content, ZonedContent& zoned, QString& reason
         return false;
     }
     const auto& paragraph = content.paragraphs.first();
+    zoned.borders = paragraph.borders;
     QList<QList<Fragment>> segments;
     QList<Fragment> current;
     for (const auto& fragment : paragraph.fragments) {
@@ -566,7 +621,8 @@ bool toZonedContent(const Content& content, ZonedContent& zoned, QString& reason
 
 bool sameZones(const ZonedContent& left, const ZonedContent& right)
 {
-    return zoneCanonical(left.left) == zoneCanonical(right.left)
+    return left.borders == right.borders
+        && zoneCanonical(left.left) == zoneCanonical(right.left)
         && zoneCanonical(left.middle) == zoneCanonical(right.middle)
         && zoneCanonical(left.right) == zoneCanonical(right.right);
 }
@@ -660,11 +716,13 @@ QString layoutExpression(const ZonedContent& content, PageHeaderFooter::NumberFo
     return parts.isEmpty() ? QStringLiteral("left(\"\")") : parts.join(QStringLiteral(" + "));
 }
 
-QString contentExpression(const ZonedContent& content, bool layoutMode, PageHeaderFooter::NumberFormat sectionFormat)
+QString contentExpression(const ZonedContent& content, bool layoutMode,
+    PageHeaderFooter::NumberFormat sectionFormat, bool expressionOnly = false)
 {
     if (layoutMode) return layoutExpression(content, sectionFormat);
-    if (!zoneHasFields(content.middle)) return zonePythonString(content.middle, sectionFormat);
-    return zoneTemplate(content.middle, sectionFormat);
+    if (!expressionOnly && !zoneHasFields(content.middle)) return zonePythonString(content.middle, sectionFormat);
+    if (!expressionOnly) return zoneTemplate(content.middle, sectionFormat);
+    return zonePythonString(content.middle, sectionFormat);
 }
 
 QString joinConditional(const QString& whenTrue, const QString& condition, const QString& whenFalse)
@@ -677,6 +735,7 @@ QString joinConditional(const QString& whenTrue, const QString& condition, const
 bool Content::isEmpty() const
 {
     for (const auto& paragraph : paragraphs) {
+        if (!paragraph.borders.isEmpty()) return false;
         for (const auto& fragment : paragraph.fragments) {
             if (fragment.kind != FragmentKind::Text || !fragment.text.isEmpty()) return false;
         }
@@ -692,6 +751,13 @@ QString Content::canonical() const
         for (const auto& fragment : paragraph.fragments) {
             result += fragmentCanonical(fragment) + u'|';
         }
+        const auto borderCanonical = [](const QChar side, const FooterExpression::BorderLine& line) {
+            if (!line.enabled) return QString{};
+            return QStringLiteral("%1%2:%3|").arg(side)
+                .arg(QString::number(line.width, 'g', 4), line.color);
+        };
+        result += borderCanonical(u'T', paragraph.borders.top);
+        result += borderCanonical(u'B', paragraph.borders.bottom);
         result += u';';
     }
     return result;
@@ -805,6 +871,20 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
     QList<SectionZones> sectionZones;
     bool layoutMode = false;
     bool anyContent = false;
+    FooterExpression::LineStyle commonStyle;
+    bool haveStyle = false;
+    const auto acceptStyle = [&](const ZonedContent& target) {
+        if (!haveStyle) {
+            commonStyle = target.borders;
+            haveStyle = true;
+            return true;
+        }
+        if (!(target.borders == commonStyle)) {
+            if (reason) *reason = QStringLiteral("页眉页脚各页的边框样式不一致，暂不支持转换");
+            return false;
+        }
+        return true;
+    };
     for (int index = 0; index < parsed.sections.size(); ++index) {
         SectionZones zones;
         const auto convert = [&](int variant, ZonedContent& target) {
@@ -814,6 +894,7 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
                 return false;
             }
             if (!toZonedContent(content, target, *reason)) return false;
+            if (!acceptStyle(target)) return false;
             if (!content.isEmpty()) anyContent = true;
             if (zoneHasContent(target.left) || zoneHasContent(target.right)) layoutMode = true;
             return true;
@@ -824,14 +905,28 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
         sectionZones.append(std::move(zones));
     }
     if (!anyContent) return QString{};
+    const auto styleCall = [](const QString& name, const QString& inner,
+                              const FooterExpression::BorderLine& line) {
+        if (qFuzzyCompare(line.width, 0.5) && line.color == QStringLiteral("#000000")) {
+            return QStringLiteral("%1(%2)").arg(name, inner);
+        }
+        return QStringLiteral("%1(%2, %3, \"%4\")")
+            .arg(name, inner, QString::number(line.width, 'g', 4), line.color);
+    };
+    const auto wrapStyle = [&](QString expression) {
+        if (commonStyle.bottom.enabled) expression = styleCall(QStringLiteral("line_below"), expression, commonStyle.bottom);
+        if (commonStyle.top.enabled) expression = styleCall(QStringLiteral("line_above"), expression, commonStyle.top);
+        return expression;
+    };
+    const bool expressionOnly = !commonStyle.isEmpty();
 
     QStringList expressions;
     for (int index = 0; index < parsed.sections.size(); ++index) {
         const auto& section = parsed.sections.at(index);
         const auto& zones = sectionZones.at(index);
-        const auto def = contentExpression(zones.defaultZone, layoutMode, section.format);
-        const auto first = contentExpression(zones.firstZone, layoutMode, section.format);
-        const auto even = contentExpression(zones.evenZone, layoutMode, section.format);
+        const auto def = contentExpression(zones.defaultZone, layoutMode, section.format, expressionOnly);
+        const auto first = contentExpression(zones.firstZone, layoutMode, section.format, expressionOnly);
+        const auto even = contentExpression(zones.evenZone, layoutMode, section.format, expressionOnly);
         const bool evenDiffers = parsed.evenAndOdd && !sameZones(zones.evenZone, zones.defaultZone);
         const bool firstDiffers = section.titlePage && !sameZones(zones.firstZone, zones.defaultZone);
         QString expr;
@@ -854,13 +949,13 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
             break;
         }
     }
-    if (same) return expressions.first();
+    if (same) return wrapStyle(expressions.first());
     QString result = expressions.last();
     for (int index = int(expressions.size()) - 2; index >= 0; --index) {
         result = QStringLiteral("(%1) if SECTION == %2 else (%3)")
             .arg(expressions.at(index)).arg(index + 1).arg(result);
     }
-    return result;
+    return wrapStyle(result);
 }
 
 std::optional<Metadata> readMetadata(PageHeaderFooter::Slot slot, const QByteArray& settingsXml)

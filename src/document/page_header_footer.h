@@ -69,6 +69,7 @@ struct FooterText {
     QString middle;
     QString right;
     QString error;
+    FooterExpression::LineStyle style;
 
     bool isEmpty() const;
 };

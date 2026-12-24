@@ -1,5 +1,6 @@
 #include "footer_expression.h"
 
+#include <QColor>
 #include <QRegularExpression>
 
 #include <limits>
@@ -40,6 +41,21 @@ bool containsLayoutCall(const Node& node)
     if (node.a && containsLayoutCall(*node.a)) return true;
     if (node.b && containsLayoutCall(*node.b)) return true;
     if (node.c && containsLayoutCall(*node.c)) return true;
+    return false;
+}
+
+bool containsStyleCall(const Node& node)
+{
+    if (node.kind == Node::Kind::Style) return true;
+    if (node.kind == Node::Kind::FString) {
+        for (const auto& piece : node.pieces) {
+            if (piece.expression && containsStyleCall(*piece.expression)) return true;
+        }
+        return false;
+    }
+    if (node.a && containsStyleCall(*node.a)) return true;
+    if (node.b && containsStyleCall(*node.b)) return true;
+    if (node.c && containsStyleCall(*node.c)) return true;
     return false;
 }
 
@@ -353,6 +369,75 @@ private:
             const qsizetype start = position_;
             while (!atEnd() && (current().isLetterOrNumber() || current() == u'_')) ++position_;
             const QString name = source_.mid(start, position_ - start);
+            if (name == u"line_above" || name == u"line_below") {
+                skipSpaces();
+                if (current() != u'(') {
+                    fail(QStringLiteral("%1 是线条样式函数，需要使用括号，例如 %1(\"...\")").arg(name), position_);
+                    return {};
+                }
+                ++position_;
+                skipSpaces();
+                std::shared_ptr<Node> content;
+                if (current() == u')') {
+                    ++position_;
+                    content = make(Kind::String);
+                    content->text.clear();
+                } else {
+                    content = parseConditional();
+                    if (!content || failed_) return {};
+                    skipSpaces();
+                    double width = 0.5;
+                    QString color = QStringLiteral("#000000");
+                    if (!atEnd() && current() == u',') {
+                        ++position_;
+                        skipSpaces();
+                        const qsizetype numberStart = position_;
+                        QString number;
+                        while (!atEnd() && (current().isDigit() || current() == u'.')) {
+                            number += current();
+                            ++position_;
+                        }
+                        bool numberOk = false;
+                        width = number.toDouble(&numberOk);
+                        if (number.isEmpty() || !numberOk || width < 0.25 || width > 12.0) {
+                            fail(QStringLiteral("线条粗细需为 0.25 到 12 之间的数字（单位 pt），例如 0.5"), numberStart);
+                            return {};
+                        }
+                        skipSpaces();
+                        if (!atEnd() && current() == u',') {
+                            ++position_;
+                            skipSpaces();
+                            if (atEnd() || (current() != u'\"' && current() != u'\'')) {
+                                fail(QStringLiteral("线条颜色需要带引号，例如 \"#888888\""), position_);
+                                return {};
+                            }
+                            const auto colorNode = parseString();
+                            if (!colorNode || failed_) return {};
+                            const QColor parsedColor(colorNode->text);
+                            if (!parsedColor.isValid()) {
+                                fail(QStringLiteral("无法识别线条颜色 %1").arg(quoted(colorNode->text)), position_);
+                                return {};
+                            }
+                            color = parsedColor.name(QColor::HexRgb);
+                            skipSpaces();
+                        }
+                    }
+                    if (!consumeSingle(u')')) {
+                        fail(QStringLiteral("%1(...) 缺少右括号 )").arg(name), position_);
+                        return {};
+                    }
+                    auto node = make(Kind::Style);
+                    node->text = name;
+                    node->a = std::move(content);
+                    node->borderWidth = width;
+                    node->borderColor = std::move(color);
+                    return node;
+                }
+                auto node = make(Kind::Style);
+                node->text = name;
+                node->a = std::move(content);
+                return node;
+            }
             if (name == u"left" || name == u"middle" || name == u"right") {
                 skipSpaces();
                 if (current() != u'(') {
@@ -919,6 +1004,40 @@ bool Value::truthy() const
     return false;
 }
 
+CompileResult normalizeStyle(CompileResult result)
+{
+    if (!result.ok || !result.node) return result;
+    const Node* root = result.node.get();
+    while (root && root->kind == Node::Kind::Style) {
+        const bool top = root->text == u"line_above";
+        BorderLine& line = top ? result.style.top : result.style.bottom;
+        if (line.enabled) {
+            result.ok = false;
+            result.error = QStringLiteral("同一侧不能重复设置线条样式");
+            result.node.reset();
+            return result;
+        }
+        line.enabled = true;
+        line.width = root->borderWidth;
+        line.color = root->borderColor;
+        root = root->a.get();
+    }
+    if (!root) {
+        result.ok = false;
+        result.error = QStringLiteral("线条样式缺少内容");
+        result.node.reset();
+        return result;
+    }
+    if (containsStyleCall(*root)) {
+        result.ok = false;
+        result.error = QStringLiteral("line_above()/line_below() 只能放在整个表达式最外层");
+        result.node.reset();
+        return result;
+    }
+    result.node = std::shared_ptr<const Node>(result.node, root);
+    return result;
+}
+
 CompileResult compile(const QString& source)
 {
     const auto trimmed = source.trimmed();
@@ -930,14 +1049,14 @@ CompileResult compile(const QString& source)
     }
     Parser parser(source);
     const auto expression = parser.parse();
-    if (expression.ok) return expression;
+    if (expression.ok) return normalizeStyle(expression);
 
     if (source.contains(u'{') || source.contains(u'}')) {
         Parser templateParser(source);
-        return templateParser.parseTemplate();
+        return normalizeStyle(templateParser.parseTemplate());
     }
     static const QRegularExpression expressionStart(QStringLiteral(
-        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE|left|middle|right)\b|True\b|False\b|not\b))"));
+        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE|left|middle|right|line_above|line_below)\b|True\b|False\b|not\b))"));
     const bool looksLikeExpression = expressionStart.match(trimmed).hasMatch()
         || trimmed.startsWith(u'(') || trimmed.startsWith(u'"') || trimmed.startsWith(u'\'')
         || (trimmed.size() > 1 && (trimmed.at(0) == u'f' || trimmed.at(0) == u'F')
@@ -946,7 +1065,7 @@ CompileResult compile(const QString& source)
     if (looksLikeExpression) return expression;
 
     Parser templateParser(source);
-    const auto templated = templateParser.parseTemplate();
+    const auto templated = normalizeStyle(templateParser.parseTemplate());
     if (templated.ok) return templated;
     return expression;
 }

@@ -32,6 +32,22 @@ struct Value {
     bool truthy() const;
 };
 
+struct BorderLine {
+    bool enabled = false;
+    double width = 0.5;
+    QString color = QStringLiteral("#000000");
+
+    bool operator==(const BorderLine&) const = default;
+};
+
+struct LineStyle {
+    BorderLine top;
+    BorderLine bottom;
+
+    bool isEmpty() const { return !top.enabled && !bottom.enabled; }
+    bool operator==(const LineStyle&) const = default;
+};
+
 struct Context {
     qlonglong page = 1;
     qlonglong pages = 1;
@@ -60,6 +76,7 @@ struct Node {
         Binary,
         Conditional,
         Call,
+        Style,
     };
 
     Kind kind = Kind::Integer;
@@ -67,6 +84,8 @@ struct Node {
     bool boolean = false;
     QString text;
     QList<Piece> pieces;
+    double borderWidth = 0.5;
+    QString borderColor = QStringLiteral("#000000");
     std::shared_ptr<Node> a;
     std::shared_ptr<Node> b;
     std::shared_ptr<Node> c;
@@ -75,6 +94,7 @@ struct Node {
 struct CompileResult {
     bool ok = false;
     std::shared_ptr<const Node> node;
+    LineStyle style;
     QString error;
     int position = 0;
 };

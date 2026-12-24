@@ -764,7 +764,7 @@ bool FooterScript::isEmpty() const
 
 bool FooterText::isEmpty() const
 {
-    return left.isEmpty() && middle.isEmpty() && right.isEmpty();
+    return left.isEmpty() && middle.isEmpty() && right.isEmpty() && style.isEmpty();
 }
 
 Section defaultSection()
@@ -999,12 +999,18 @@ FooterText evaluatePart(const QTextDocument& document, const FooterScript& scrip
     if (script.isEmpty()) return result;
     const auto infos = pageInfos(document);
     if (pageIndex < 0 || pageIndex >= infos.size()) return result;
+    const auto compiled = FooterExpression::compile(script.expression);
+    if (!compiled.ok) {
+        result.error = compiled.error;
+        return result;
+    }
     const auto context = evalContext(document, infos.at(pageIndex));
-    const auto evaluated = FooterExpression::evaluate(script.expression, context);
+    const auto evaluated = FooterExpression::evaluate(*compiled.node, context);
     if (!evaluated.ok) {
         result.error = evaluated.error;
         return result;
     }
+    result.style = compiled.style;
     if (evaluated.value.type == FooterExpression::ValueType::Layout) {
         result.left = evaluated.value.left;
         result.middle = evaluated.value.middle;
@@ -1042,6 +1048,20 @@ void paintPart(QPainter& painter, const FooterText& text, int pageIndex,
     painter.save();
     painter.setClipRect(paperRect);
     painter.setFont(font);
+    painter.setPen(QColor(QStringLiteral("#202a27")));
+    const auto drawBorder = [&](const FooterExpression::BorderLine& border, qreal y) {
+        if (!border.enabled || available <= 0.0) return;
+        QColor color(border.color);
+        if (!color.isValid()) color = QColor(QStringLiteral("#000000"));
+        QPen pen(color);
+        pen.setWidthF(qMax(0.5, border.width * pixelsPerPoint));
+        painter.setPen(pen);
+        painter.drawLine(QPointF(left, y), QPointF(left + available, y));
+    };
+    const qreal topLine = baseline - metrics.ascent() - 2.0 * pixelsPerPoint;
+    const qreal bottomLine = baseline + metrics.descent() + 2.0 * pixelsPerPoint;
+    drawBorder(text.style.top, topLine);
+    drawBorder(text.style.bottom, bottomLine);
     painter.setPen(QColor(QStringLiteral("#202a27")));
     if (!text.left.isEmpty()) {
         painter.drawText(QPointF(left, baseline), text.left);
@@ -1103,10 +1123,12 @@ QString pageHeaderFooterLatex(const QTextDocument& document)
     bool usesPages = false;
     bool usesSectionPages = false;
     const auto generatePart = [&](const FooterScript& script, QString& leftCode,
-                                  QString& middleCode, QString& rightCode) {
+                                  QString& middleCode, QString& rightCode,
+                                  FooterExpression::LineStyle& style) {
         if (script.isEmpty()) return true;
         const auto compiled = FooterExpression::compile(script.expression);
         if (!compiled.ok) return false;
+        style = compiled.style;
         QString error;
         LatexGenerator generator(sectionCountValue, error);
         if (!generator.generate(*compiled.node, leftCode, middleCode, rightCode)) return false;
@@ -1117,10 +1139,25 @@ QString pageHeaderFooterLatex(const QTextDocument& document)
     };
     QString headLeft, headMiddle, headRight;
     QString footLeft, footMiddle, footRight;
-    if (!generatePart(header, headLeft, headMiddle, headRight)
-        || !generatePart(footer, footLeft, footMiddle, footRight)) {
+    FooterExpression::LineStyle headStyle, footStyle;
+    if (!generatePart(header, headLeft, headMiddle, headRight, headStyle)
+        || !generatePart(footer, footLeft, footMiddle, footRight, footStyle)) {
         return {};
     }
+    const auto ruleFor = [](const FooterExpression::BorderLine& border, bool above) {
+        if (!border.enabled) return QString{};
+        QString color = border.color;
+        if (color.startsWith(u'#')) color.remove(0, 1);
+        color = color.toUpper();
+        const QString width = QString::number(border.width, 'g', 4) + QStringLiteral("bp");
+        const QString raise = above ? QStringLiteral("10bp") : QStringLiteral("-5bp");
+        return QStringLiteral("\\rlap{\\smash{\\raisebox{%1}{\\textcolor[HTML]{%2}{\\rule{\\textwidth}{%3}}}}}")
+            .arg(raise, color, width);
+    };
+    const QString headTopRule = ruleFor(headStyle.top, true);
+    const QString headBottomRule = ruleFor(headStyle.bottom, false);
+    const QString footTopRule = ruleFor(footStyle.top, true);
+    const QString footBottomRule = ruleFor(footStyle.bottom, false);
     const bool usesAux = usesPages || usesSectionPages;
 
     QString result;
@@ -1143,14 +1180,18 @@ QString pageHeaderFooterLatex(const QTextDocument& document)
         result += QStringLiteral("\\def\\MedleyFinishSection#1{}\n");
         result += QStringLiteral("\\def\\MedleyFinishSectionAtEnd#1{}\n");
     }
+    result += QStringLiteral("\\newcommand\\MedleyHeadRuleTop{%1}\n").arg(headTopRule);
+    result += QStringLiteral("\\newcommand\\MedleyHeadRuleBottom{%1}\n").arg(headBottomRule);
+    result += QStringLiteral("\\newcommand\\MedleyFootRuleTop{%1}\n").arg(footTopRule);
+    result += QStringLiteral("\\newcommand\\MedleyFootRuleBottom{%1}\n").arg(footBottomRule);
     result += QStringLiteral("\\newcommand\\MedleyHeadLeft{%1}\n").arg(headLeft);
     result += QStringLiteral("\\newcommand\\MedleyHeadMiddle{%1}\n").arg(headMiddle);
     result += QStringLiteral("\\newcommand\\MedleyHeadRight{%1}\n").arg(headRight);
     result += QStringLiteral("\\newcommand\\MedleyFootLeft{%1}\n").arg(footLeft);
     result += QStringLiteral("\\newcommand\\MedleyFootMiddle{%1}\n").arg(footMiddle);
     result += QStringLiteral("\\newcommand\\MedleyFootRight{%1}\n").arg(footRight);
-    result += QStringLiteral("\\newcommand\\MedleyHeadLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\rlap{\\MedleyHeadLeft}\\hfil\\MedleyHeadMiddle\\hfil\\llap{\\MedleyHeadRight}}}\n");
-    result += QStringLiteral("\\newcommand\\MedleyFootLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootMiddle\\hfil\\llap{\\MedleyFootRight}}}\n");
+    result += QStringLiteral("\\newcommand\\MedleyHeadLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\MedleyHeadRuleTop\\MedleyHeadRuleBottom\\rlap{\\MedleyHeadLeft}\\hfil\\MedleyHeadMiddle\\hfil\\llap{\\MedleyHeadRight}}}\n");
+    result += QStringLiteral("\\newcommand\\MedleyFootLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\MedleyFootRuleTop\\MedleyFootRuleBottom\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootMiddle\\hfil\\llap{\\MedleyFootRight}}}\n");
     result += QStringLiteral("\\def\\ps@Medley{\\let\\@mkboth\\@gobbletwo\\def\\@oddhead{\\MedleyHeadLine}\\let\\@evenhead\\@oddhead\\def\\@oddfoot{\\MedleyFootLine}\\let\\@evenfoot\\@oddfoot}\n");
     result += QStringLiteral("\\makeatother\n");
     result += QStringLiteral("\\pagestyle{Medley}\n");

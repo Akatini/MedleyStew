@@ -1585,7 +1585,8 @@ QString footerPlanKey(const FooterWord::VariantPlan& plan)
     return footerItemsKey(plan.left) + u'|' + footerItemsKey(plan.middle) + u'|' + footerItemsKey(plan.right);
 }
 
-QByteArray partXml(const FooterWord::VariantPlan& plan, PageHeaderFooter::Slot slot)
+QByteArray partXml(const FooterWord::VariantPlan& plan, PageHeaderFooter::Slot slot,
+    const FooterExpression::LineStyle& style)
 {
     const bool header = slot == PageHeaderFooter::Slot::Header;
     QString result;
@@ -1596,6 +1597,25 @@ QByteArray partXml(const FooterWord::VariantPlan& plan, PageHeaderFooter::Slot s
     xml.writeStartElement(QStringLiteral("w:p"));
     xml.writeStartElement(QStringLiteral("w:pPr"));
     wordValue(xml, u"w:pStyle", header ? QStringLiteral("Header") : QStringLiteral("Footer"));
+    if (style.top.enabled || style.bottom.enabled) {
+        xml.writeStartElement(QStringLiteral("w:pBdr"));
+        const auto writeBorder = [&](const QString& element, const FooterExpression::BorderLine& border) {
+            if (!border.enabled) return;
+            QString color = border.color;
+            if (color.startsWith(u'#')) color.remove(0, 1);
+            color = color.toUpper();
+            if (color.size() != 6) color = QStringLiteral("000000");
+            const int size = qBound(2, qRound(border.width * 8.0), 96);
+            xml.writeEmptyElement(element);
+            xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("single"));
+            xml.writeAttribute(QStringLiteral("w:sz"), QString::number(size));
+            xml.writeAttribute(QStringLiteral("w:space"), QStringLiteral("2"));
+            xml.writeAttribute(QStringLiteral("w:color"), color);
+        };
+        writeBorder(QStringLiteral("w:top"), style.top);
+        writeBorder(QStringLiteral("w:bottom"), style.bottom);
+        xml.writeEndElement();
+    }
     xml.writeStartElement(QStringLiteral("w:tabs"));
     xml.writeEmptyElement(QStringLiteral("w:tab"));
     xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("center"));
@@ -2198,7 +2218,8 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
             : QStringLiteral("footer%1.xml")).arg(index);
         relIds.insert(key, relId);
         relationships.append({relId, target});
-        pageParts.insert(QStringLiteral("word/") + target, partXml(plan, slot));
+        const auto& style = header ? headerPlan.style : footerPlan.style;
+        pageParts.insert(QStringLiteral("word/") + target, partXml(plan, slot, style));
         return relId;
     };
     if (footerPlan.hasContent) {

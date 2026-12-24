@@ -434,6 +434,7 @@ public:
             plan.error = compiled.error;
             return plan;
         }
+        plan.style = compiled.style;
         const auto node = compiled.node;
         for (int index = 0; index < sectionCount_; ++index) {
             SectionPlan sectionPlan;
