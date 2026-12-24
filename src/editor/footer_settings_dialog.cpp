@@ -17,6 +17,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -80,14 +81,10 @@ code { background: #eef3ef; color: #1d5b4d; }
 th { color: #34443d; text-align: left; }
 td, th { vertical-align: top; }
 </style>
-<table cellspacing="0" cellpadding="2">
-<tr>
-<td valign="top" style="padding-right: 16px;">
 <b>写法</b><br>
 模板：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code>（默认居中）<br>
-布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code><br>
-多个布局可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
-格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE + 4}</code><br>
+布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code>，可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
+格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>、<code>{PAGE + 4}</code><br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
 运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
 也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
@@ -96,29 +93,24 @@ td, th { vertical-align: top; }
 奇数页靠左、偶数页靠右：<br>
 <code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
 左右分布：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
-每节首页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code>
-</td>
-<td valign="top">
+每节首页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code><br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="2">
 <tr><th>变量</th><th>含义 / 示例</th></tr>
-<tr><td><code>PAGE</code></td><td>当前显示逻辑页码数值；<code>{PAGE}</code> → 3</td></tr>
-<tr><td><code>PAGE_TEXT</code></td><td>按本节页码格式的显示文本；<code>{PAGE_TEXT}</code> → iii</td></tr>
+<tr><td><code>PAGE</code></td><td>当前逻辑页码数值（如 3；即使显示为 iii，数值仍是 3）；<code>{PAGE}</code> → 3</td></tr>
+<tr><td><code>PAGE_TEXT</code></td><td>当前页码按本节格式得到的显示文本：默认与 PAGE 相同（<code>3</code>），从 Word 导入或旧文档带罗马页码等格式时显示为 <code>iii</code>；也可直接用 <code>{PAGE:roman}</code> / <code>{PAGE:ROMAN}</code> 指定格式</td></tr>
 <tr><td><code>PAGES</code></td><td>文档总页数；<code>共 {PAGES} 页</code></td></tr>
-<tr><td><code>INDEX</code></td><td>物理页下标，从 0 跨节连续；<code>{INDEX}</code> → 0,1,2</td></tr>
+<tr><td><code>INDEX</code></td><td>物理页下标，从 0 开始跨节连续；<code>{INDEX}</code> → 0, 1, 2</td></tr>
 <tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始；<code>第 {SECTION} 节</code></td></tr>
 <tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始；<code>{SECTION_INDEX}</code> → 0</td></tr>
 <tr><td><code>SECTIONS</code></td><td>文档总节数；<code>共 {SECTIONS} 节</code></td></tr>
-<tr><td><code>SECTION_PAGE_INDEX</code></td><td>本节内页下标，从 0 开始；<code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTION_PAGES</code></td><td>本节总页数；<code>本节共 {SECTION_PAGES} 页</code></td></tr>
-</table>
-</td>
-</tr>
+<tr><td><code>SECTION_PAGE_INDEX</code></td><td>当前页在本节内的页下标，从 0 开始；<code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
+<tr><td><code>SECTION_PAGES</code></td><td>当前节总页数；<code>本节共 {SECTION_PAGES} 页</code></td></tr>
 </table>
 )html");
 }
-}
 
+}
 
 class FooterExpressionEdit final : public QTextEdit
 {
@@ -368,14 +360,22 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     helpPanel_ = new QFrame(this);
     helpPanel_->setObjectName(QStringLiteral("footerHelpPanel"));
     auto* helpOuter = new QVBoxLayout(helpPanel_);
-    helpOuter->setContentsMargins(6, 5, 6, 5);
-    helpLabel_ = new QLabel(helpHtml(), helpPanel_);
+    helpOuter->setContentsMargins(4, 4, 4, 4);
+    auto* helpScroll = new QScrollArea(helpPanel_);
+    helpScroll->setObjectName(QStringLiteral("footerHelpScroll"));
+    helpScroll->setFrameShape(QFrame::NoFrame);
+    helpScroll->setWidgetResizable(true);
+    helpScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    helpScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    helpScroll->setFixedHeight(250);
+    helpLabel_ = new QLabel(helpHtml(), helpScroll);
     helpLabel_->setObjectName(QStringLiteral("footerHelpLabel"));
     helpLabel_->setTextFormat(Qt::RichText);
     helpLabel_->setWordWrap(false);
     helpLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     helpLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    helpOuter->addWidget(helpLabel_);
+    helpScroll->setWidget(helpLabel_);
+    helpOuter->addWidget(helpScroll);
     helpPanel_->hide();
     layout->addWidget(helpPanel_);
 
@@ -407,8 +407,6 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     connect(deletePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::deletePreset);
     connect(helpToggle_, &QToolButton::toggled, this, [this](bool checked) {
         helpPanel_->setVisible(checked);
-        setMinimumWidth(checked ? 1020 : 780);
-        resize(checked ? 1020 : 780, height());
         adjustSize();
     });
     connect(cancelButton_, &QPushButton::clicked, this, &QDialog::reject);
