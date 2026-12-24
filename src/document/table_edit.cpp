@@ -1,6 +1,9 @@
 #include "table_edit.h"
 #include "table_styles.h"
+#include "note_styles.h"
 
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QTextTable>
 
 #include <algorithm>
@@ -85,6 +88,47 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
     const int row = cell.row();
     const int column = cell.column();
     const int styleId = TableStyles::styleIdOf(*table);
+    if (operation == TableOperation::InsertParagraphAbove || operation == TableOperation::InsertParagraphBelow) {
+        auto* document = table->document();
+        if (!document) return cursor;
+        cursor.beginEditBlock();
+        QTextCursor target(document);
+        if (operation == TableOperation::InsertParagraphAbove) {
+            const int previousPosition = qBound(0, table->firstPosition() - 1, document->characterCount() - 1);
+            QTextCursor before(document);
+            before.setPosition(previousPosition);
+            before.movePosition(QTextCursor::EndOfBlock);
+            const auto previousBlock = before.block();
+            if (previousBlock.text().isEmpty()) {
+                target = QTextCursor(previousBlock);
+            } else {
+                before.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+                target = before;
+            }
+        } else {
+            QTextCursor after = TableStyles::cursorAfterTable(*document, table);
+            if (after.currentTable() == table) {
+                after.movePosition(QTextCursor::End);
+            }
+            const auto trailingBlock = after.block();
+            if (trailingBlock.text().isEmpty()) {
+                target = QTextCursor(trailingBlock);
+                target.movePosition(QTextCursor::EndOfBlock);
+            } else {
+                QTextCursor split(document);
+                split.setPosition(trailingBlock.position());
+                split.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+                target = QTextCursor(split.block().previous());
+                target.movePosition(QTextCursor::EndOfBlock);
+            }
+        }
+        const int paragraphStyleId = NoteStyles::defaultStyleId(*document);
+        const auto settings = NoteStyles::styleSettings(*document, paragraphStyleId);
+        NoteStyles::applyStyle(target, settings.base, {}, paragraphStyleId);
+        target.setPosition(target.block().position());
+        cursor.endEditBlock();
+        return target;
+    }
     cursor.beginEditBlock();
     int targetRow = row;
     int targetColumn = column;

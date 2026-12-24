@@ -14,6 +14,8 @@ enum class TableOperation {
     DeleteColumn,
     MergeCells,
     SplitCell,
+    InsertParagraphAbove,
+    InsertParagraphBelow,
 };
 
 namespace TableEdit {

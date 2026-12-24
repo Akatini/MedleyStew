@@ -97,9 +97,11 @@ public:
             {tr("删除当前列"), TableOperation::DeleteColumn},
             {tr("合并单元格"), TableOperation::MergeCells},
             {tr("拆分单元格"), TableOperation::SplitCell},
+            {tr("段落（上方）"), TableOperation::InsertParagraphAbove},
+            {tr("段落（下方）"), TableOperation::InsertParagraphBelow},
         };
         for (int index = 0; index < actions.size(); ++index) {
-            if (index == 4 || index == 6) {
+            if (index == 4 || index == 6 || index == 8) {
                 auto* separator = new QFrame(panel);
                 separator->setObjectName(QStringLiteral("tableAdjustSeparator"));
                 separator->setFixedHeight(1);

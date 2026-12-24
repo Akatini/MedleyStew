@@ -165,6 +165,8 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
         addTableOperation(tr("删除当前列"), TableOperation::DeleteColumn);
         addTableOperation(tr("合并单元格"), TableOperation::MergeCells, true);
         addTableOperation(tr("拆分单元格"), TableOperation::SplitCell);
+        addTableOperation(tr("段落（上方）"), TableOperation::InsertParagraphAbove, true);
+        addTableOperation(tr("段落（下方）"), TableOperation::InsertParagraphBelow);
         tableColumnLayout->addWidget(tablePanel);
         tableColumnLayout->addStretch();
         tableColumn_->hide();
