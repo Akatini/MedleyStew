@@ -14,6 +14,7 @@
 #include "document/image_size.h"
 #include "document/image_styles.h"
 #include "document/note_styles.h"
+#include "document/page_header_footer.h"
 #include "document/table_edit.h"
 #include "document/table_styles.h"
 #include "formats/latex_project.h"
@@ -964,17 +965,27 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QLabel#footerWordStatus[state="error"] { color: #b03d32; background: #fff2ef; border-color: #e0b0aa; }
         QLabel#footerSummary { color: #506962; font-size: 12px; }
-        QToolButton#footerSettingsButton {
+        QPushButton#footerSettingsButton {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
-            border-radius: 5px; padding: 4px 10px; font-size: 12px;
+            border-radius: 5px; padding: 4px 12px; font-size: 12px;
         }
-        QToolButton#footerSettingsButton:hover { background: #eaf1ec; }
-        QToolButton#footerSettingsButton::menu-indicator { image: none; width: 0; }
-        QFrame#footerSettingsPopup { background: #f8faf8; border: 1px solid #b8c9c0; border-radius: 8px; }
-        QFrame#footerSettingsPopup QComboBox, QFrame#footerSettingsPopup QSpinBox {
+        QPushButton#footerSettingsButton:hover { background: #eaf1ec; }
+        QPushButton#footerSettingsButton:focus { border-color: #528475; }
+        QDialog#footerSettingsDialog QComboBox, QDialog#footerSettingsDialog QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;
         }
+        QDialog#footerSettingsDialog QPushButton#footerSettingsOk {
+            background: #285c4e; color: #ffffff; border: 1px solid #285c4e;
+            border-radius: 5px; padding: 5px 16px; font-size: 12px;
+        }
+        QDialog#footerSettingsDialog QPushButton#footerSettingsOk:hover { background: #336c5d; }
+        QDialog#footerSettingsDialog QPushButton#footerSettingsOk:disabled { background: #c9d7cf; border-color: #c9d7cf; color: #ffffff; }
+        QDialog#footerSettingsDialog QPushButton#footerSettingsCancel {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 5px; padding: 5px 16px; font-size: 12px;
+        }
+        QDialog#footerSettingsDialog QPushButton#footerSettingsCancel:hover { background: #eaf1ec; }
         QComboBox#footerPresetCombo { min-height: 24px; }
         QPushButton#footerPresetSave, QPushButton#footerPresetDelete {
             background: #fffefa; color: #253431; border: 1px solid #dbe4de;
@@ -988,12 +999,16 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QToolButton#footerHelpToggle:hover, QToolButton#footerHelpToggle:checked { background: #eaf1ec; }
         QFrame#footerHelpPanel { background: #fffefa; border: 1px solid #dbe4de; border-radius: 6px; }
+        QScrollArea#footerHelpScroll { background: #fffefa; }
+        QScrollArea#footerHelpScroll > QWidget > QWidget { background: #fffefa; }
         QLabel#footerHelpLabel { background: #fffefa; color: #253431; }
-        QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox {
+        QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox,
+        QDialog#footerSettingsDialog QComboBox, QDialog#footerSettingsDialog QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;
         }
-        QWidget#pageHeaderFooter QComboBox:disabled, QWidget#pageHeaderFooter QSpinBox:disabled { color: #8b9890; }
+        QWidget#pageHeaderFooter QComboBox:disabled, QWidget#pageHeaderFooter QSpinBox:disabled,
+        QDialog#footerSettingsDialog QComboBox:disabled, QDialog#footerSettingsDialog QSpinBox:disabled { color: #8b9890; }
         QTextEdit#pageContentEdit {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
             padding: 4px 6px; font-size: 13px;

@@ -3,6 +3,8 @@ set(MEDLEY_EDITOR_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/latex_source_editor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_menu_actions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_menu_actions.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/footer_settings_dialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/footer_settings_dialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.h
     ${CMAKE_CURRENT_SOURCE_DIR}/image_context_menu.cpp
