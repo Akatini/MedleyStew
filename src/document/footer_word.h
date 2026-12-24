@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <Qt>
 
 class QTextDocument;
 
@@ -26,9 +27,7 @@ struct Item {
 using Items = QList<Item>;
 
 struct VariantPlan {
-    Items left;
-    Items center;
-    Items right;
+    Items content;
 
     bool isEmpty() const;
     bool operator==(const VariantPlan& other) const;
@@ -45,6 +44,7 @@ struct Plan {
     QList<SectionPlan> sections;
     bool hasFooter = false;
     bool usesEvenPages = false;
+    Qt::Alignment alignment = Qt::AlignHCenter;
     QString error;
 
     bool ok() const { return error.isEmpty(); }

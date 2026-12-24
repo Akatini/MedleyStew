@@ -1,11 +1,13 @@
 #include "page_header_footer_panel.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSpinBox>
@@ -14,7 +16,9 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 namespace {
 
@@ -35,9 +39,9 @@ protected:
             const auto match = it.next();
             setFormat(int(match.capturedStart()), int(match.capturedLength()), variableFormat);
         }
-        static const QRegularExpression strings(QStringLiteral(R"((?:f)?\"(?:\\.|[^\"\\])*\")"));
         QTextCharFormat stringFormat;
         stringFormat.setForeground(QColor(QStringLiteral("#7a4e2d")));
+        static const QRegularExpression strings(QStringLiteral(R"((?:f)?\"(?:\\.|[^\"\\])*\")"));
         for (auto it = strings.globalMatch(text); it.hasNext();) {
             const auto match = it.next();
             setFormat(int(match.capturedStart()), int(match.capturedLength()), stringFormat);
@@ -49,6 +53,42 @@ protected:
         }
     }
 };
+
+QString helpHtml()
+{
+    return QStringLiteral(R"html(
+<style>
+body { color: #253431; font-size: 13px; }
+code { background: #eef3ef; color: #1d5b4d; }
+th { color: #34443d; text-align: left; }
+td { vertical-align: top; }
+</style>
+<b>页脚写法</b><br>
+直接输入文字，用 <code>{表达式}</code> 插入动态内容，例如：<br>
+<code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
+格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
+条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+也兼容 Python 风格完整表达式，如 <code>f"第 {PAGE} 页"</code>、<code>"奇数" if PAGE % 2 else "偶数"</code>。<br><br>
+<b>可用变量</b><br>
+<table border="1" cellspacing="0" cellpadding="4">
+<tr><th>变量</th><th>含义</th><th>示例</th></tr>
+<tr><td><code>PAGE</code></td><td>当前页真正显示的逻辑页码数值，受本节起始页码影响</td><td><code>{PAGE}</code> → 3</td></tr>
+<tr><td><code>PAGE_TEXT</code></td><td>按本节页码格式得到的显示文本</td><td><code>{PAGE_TEXT}</code> → iii</td></tr>
+<tr><td><code>PAGES</code></td><td>文档总页数</td><td><code>共 {PAGES} 页</code></td></tr>
+<tr><td><code>INDEX</code></td><td>文档物理页下标，从 0 开始，跨分节连续</td><td><code>{INDEX}</code> → 0, 1, 2</td></tr>
+<tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始</td><td><code>第 {SECTION} 节</code></td></tr>
+<tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始</td><td><code>{SECTION_INDEX}</code> → 0</td></tr>
+<tr><td><code>SECTIONS</code></td><td>文档总节数</td><td><code>共 {SECTIONS} 节</code></td></tr>
+<tr><td><code>SECTION_PAGE_INDEX</code></td><td>当前页在本节内的页下标，从 0 开始</td><td><code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
+<tr><td><code>SECTION_PAGES</code></td><td>当前节总页数</td><td><code>本节共 {SECTION_PAGES} 页</code></td></tr>
+</table>
+<br>
+<b>常用例子</b><br>
+首页显示封面：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+奇偶页不同：<code>{"偶 " + PAGE_TEXT if PAGE % 2 == 0 else "奇 " + PAGE_TEXT}</code><br>
+每节第一页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code>
+)html");
+}
 
 }
 
@@ -63,6 +103,7 @@ public:
         setLineWrapMode(QTextEdit::NoWrap);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页"));
         new VariableHighlighter(document());
     }
 
@@ -100,39 +141,63 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     sectionInfo_->setObjectName(QStringLiteral("pagePanelHint"));
     auto* headerHint = new QLabel(tr("页眉：暂未启用（本版预留）"), this);
     headerHint->setObjectName(QStringLiteral("pagePanelHint"));
+    auto* helpButton = new QToolButton(this);
+    helpButton->setObjectName(QStringLiteral("pageHelpButton"));
+    helpButton->setText(tr("变量与语法 ?"));
+    helpButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    helpButton->setCursor(Qt::PointingHandCursor);
+    helpMenu_ = new QMenu(this);
+    helpMenu_->setObjectName(QStringLiteral("footerHelpMenu"));
+    auto* helpLabel = new QLabel(helpHtml(), helpMenu_);
+    helpLabel->setObjectName(QStringLiteral("footerHelpLabel"));
+    helpLabel->setTextFormat(Qt::RichText);
+    helpLabel->setWordWrap(false);
+    helpLabel->setMinimumWidth(620);
+    helpLabel->setContentsMargins(10, 8, 10, 8);
+    auto* helpAction = new QWidgetAction(helpMenu_);
+    helpAction->setDefaultWidget(helpLabel);
+    helpMenu_->addAction(helpAction);
+    helpButton->setMenu(helpMenu_);
+    helpButton->setPopupMode(QToolButton::InstantPopup);
     top->addWidget(title);
     top->addWidget(sectionInfo_);
     top->addStretch();
+    top->addWidget(helpButton);
+    top->addSpacing(6);
     top->addWidget(headerHint);
     layout->addLayout(top);
 
-    auto* grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(8);
-    grid->setVerticalSpacing(4);
-    const auto addZone = [this, grid](int row, const QString& labelText, const QString& objectName,
-                                      const QString& placeholder, FooterExpressionEdit*& edit) {
-        auto* label = new QLabel(labelText, this);
-        label->setObjectName(QStringLiteral("pagePanelZoneLabel"));
-        label->setFixedWidth(24);
-        edit = new FooterExpressionEdit(this);
-        edit->setObjectName(objectName);
-        edit->setAccessibleName(tr("%1页脚表达式").arg(labelText));
-        edit->setPlaceholderText(placeholder);
-        grid->addWidget(label, row, 0);
-        grid->addWidget(edit, row, 1);
+    auto* contentRow = new QHBoxLayout;
+    contentRow->setSpacing(7);
+    auto* footerLabel = new QLabel(tr("页脚"), this);
+    footerLabel->setObjectName(QStringLiteral("pagePanelLabel"));
+    auto* alignLabel = new QLabel(tr("对齐"), this);
+    alignLabel->setObjectName(QStringLiteral("pagePanelLabel"));
+    alignment_ = new QButtonGroup(this);
+    alignment_->setExclusive(true);
+    const auto addAlign = [this, contentRow](const QString& text, int id, const QString& objectName) {
+        auto* button = new QPushButton(text, this);
+        button->setObjectName(objectName);
+        button->setCheckable(true);
+        button->setFixedWidth(34);
+        alignment_->addButton(button, id);
+        contentRow->addWidget(button);
     };
-    addZone(0, tr("左"), QStringLiteral("footerLeftEdit"), tr("留空表示不显示左侧页脚"), left_);
-    addZone(1, tr("中"), QStringLiteral("footerCenterEdit"), tr("例如：f\"第 {PAGE} 页 / 共 {PAGES} 页\""), center_);
-    addZone(2, tr("右"), QStringLiteral("footerRightEdit"), tr("例如：f\"{PAGE_TEXT}\""), right_);
-    grid->setColumnStretch(1, 1);
-    layout->addLayout(grid);
+    addAlign(tr("左"), 0, QStringLiteral("footerAlignLeft"));
+    addAlign(tr("中"), 1, QStringLiteral("footerAlignCenter"));
+    addAlign(tr("右"), 2, QStringLiteral("footerAlignRight"));
+    expression_ = new FooterExpressionEdit(this);
+    expression_->setAccessibleName(tr("页脚表达式"));
+    contentRow->addWidget(footerLabel);
+    contentRow->addWidget(alignLabel);
+    contentRow->addSpacing(1);
+    contentRow->addWidget(expression_, 1);
+    layout->addLayout(contentRow);
 
     auto* statusRow = new QHBoxLayout;
     statusRow->setSpacing(8);
     status_ = new QLabel(this);
     status_->setObjectName(QStringLiteral("footerStatus"));
-    status_->setWordWrap(false);
     status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     wordStatus_ = new QLabel(this);
     wordStatus_->setObjectName(QStringLiteral("footerWordStatus"));
@@ -163,18 +228,14 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     statusRow->addWidget(format_);
     layout->addLayout(statusRow);
 
-    variableHint_ = new QLabel(tr("变量：PAGE  PAGE_TEXT  PAGES  INDEX  SECTION  SECTION_INDEX  SECTIONS  SECTION_PAGE_INDEX  SECTION_PAGES"), this);
-    variableHint_->setObjectName(QStringLiteral("pagePanelHint"));
-    variableHint_->setToolTip(tr("PAGE=显示逻辑页码数值，PAGE_TEXT=按本节格式显示的页码，PAGES=总页数，INDEX=物理页下标(从0)，SECTION=节序号(从1)，"
-        "SECTION_INDEX=节序号(从0)，SECTIONS=总节数，SECTION_PAGE_INDEX=本节内页下标(从0)，SECTION_PAGES=本节总页数"));
-    layout->addWidget(variableHint_);
-
-    for (auto* edit : {left_, center_, right_}) {
-        connect(edit, &QTextEdit::textChanged, this, [this] {
-            if (updating_) return;
-            commitScript();
-        });
-    }
+    connect(expression_, &QTextEdit::textChanged, this, [this] {
+        if (updating_) return;
+        commitScript();
+    });
+    connect(alignment_, &QButtonGroup::idClicked, this, [this](int) {
+        if (updating_) return;
+        commitScript();
+    });
     connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
         if (updating_) return;
         const int start = checked ? startNumber_->value() : 0;
@@ -206,6 +267,14 @@ void PageHeaderFooterPanel::setCursorPosition(int position)
     refresh();
 }
 
+Qt::Alignment PageHeaderFooterPanel::currentAlignment() const
+{
+    const int id = alignment_->checkedId();
+    if (id == 0) return Qt::AlignLeft;
+    if (id == 2) return Qt::AlignRight;
+    return Qt::AlignHCenter;
+}
+
 void PageHeaderFooterPanel::refresh()
 {
     if (!document_) return;
@@ -214,12 +283,12 @@ void PageHeaderFooterPanel::refresh()
     sectionInfo_->setText(tr("第 %1 节 / 共 %2 节 · 光标所在节")
         .arg(sectionIndex_ + 1).arg(PageHeaderFooter::sectionCount(*document_)));
     const auto script = PageHeaderFooter::footerScript(*document_);
-    const auto setText = [](FooterExpressionEdit* edit, const QString& text) {
-        if (edit->toPlainText() != text) edit->setPlainText(text);
-    };
-    setText(left_, script.left);
-    setText(center_, script.center);
-    setText(right_, script.right);
+    if (expression_->toPlainText() != script.expression) {
+        expression_->setPlainText(script.expression);
+    }
+    const int alignId = script.alignment.testFlag(Qt::AlignLeft) ? 0
+        : script.alignment.testFlag(Qt::AlignRight) ? 2 : 1;
+    if (auto* button = alignment_->button(alignId)) button->setChecked(true);
     const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
     const bool restart = current.numbering.start > 0;
     restart_->setChecked(restart);
@@ -235,11 +304,9 @@ void PageHeaderFooterPanel::commitScript()
 {
     if (!document_) return;
     PageHeaderFooter::FooterScript script;
-    script.left = left_->toPlainText();
-    script.center = center_->toPlainText();
-    script.right = right_->toPlainText();
-    const auto current = PageHeaderFooter::footerScript(*document_);
-    if (script == current) return;
+    script.expression = expression_->toPlainText();
+    script.alignment = currentAlignment();
+    if (script == PageHeaderFooter::footerScript(*document_)) return;
     QTextCursor transaction(document_);
     transaction.beginEditBlock();
     PageHeaderFooter::setFooterScript(*document_, script);
@@ -252,49 +319,38 @@ void PageHeaderFooterPanel::commitScript()
 void PageHeaderFooterPanel::updateStatus()
 {
     if (!document_) return;
-    FooterExpressionEdit* edits[] = {left_, center_, right_};
-    const QString names[] = {tr("左"), tr("中"), tr("右")};
-    QString firstError;
-    bool anyInvalid = false;
-    for (int index = 0; index < 3; ++index) {
-        const auto text = edits[index]->toPlainText();
-        QString error;
-        if (!text.trimmed().isEmpty()) {
-            const auto compiled = FooterExpression::compile(text);
-            if (!compiled.ok) {
-                error = compiled.error;
-                if (firstError.isEmpty()) firstError = names[index] + QStringLiteral("：") + error;
-            }
-        }
-        edits[index]->setInvalid(!error.isEmpty());
-        edits[index]->setToolTip(error.isEmpty() ? QString{} : error);
-        anyInvalid |= !error.isEmpty();
+    const auto expression = expression_->toPlainText();
+    QString error;
+    if (!expression.trimmed().isEmpty()) {
+        const auto compiled = FooterExpression::compile(expression);
+        if (!compiled.ok) error = compiled.error;
     }
-    const auto script = PageHeaderFooter::footerScript(*document_);
-    if (anyInvalid) {
-        status_->setText(firstError);
+    expression_->setInvalid(!error.isEmpty());
+    expression_->setToolTip(error);
+    if (!error.isEmpty()) {
+        status_->setText(tr("语法错误：%1").arg(error));
         status_->setProperty("state", QStringLiteral("error"));
         wordStatus_->setText(tr("Word 兼容：表达式有误"));
         wordStatus_->setProperty("state", QStringLiteral("error"));
-        wordStatus_->setToolTip(firstError);
+        wordStatus_->setToolTip(error);
+    } else if (PageHeaderFooter::footerScript(*document_).isEmpty()) {
+        status_->setText(tr("页脚为空（留空则不显示页脚）"));
+        status_->setProperty("state", QStringLiteral("ok"));
+        wordStatus_->setText(tr("页脚为空"));
+        wordStatus_->setProperty("state", QStringLiteral("ok"));
+        wordStatus_->setToolTip(QString{});
     } else {
         status_->setText(tr("语法正确"));
         status_->setProperty("state", QStringLiteral("ok"));
-        if (script.isEmpty()) {
-            wordStatus_->setText(tr("页脚为空"));
+        const auto compatibility = PageHeaderFooter::wordCompatibility(*document_);
+        if (compatibility.dynamic) {
+            wordStatus_->setText(tr("Word 动态兼容"));
             wordStatus_->setProperty("state", QStringLiteral("ok"));
-            wordStatus_->setToolTip(QString{});
+            wordStatus_->setToolTip(tr("导出 DOCX 时生成原生 Word 域，Word 中会自动更新"));
         } else {
-            const auto compatibility = PageHeaderFooter::wordCompatibility(*document_);
-            if (compatibility.dynamic) {
-                wordStatus_->setText(tr("Word 动态兼容"));
-                wordStatus_->setProperty("state", QStringLiteral("ok"));
-                wordStatus_->setToolTip(tr("导出 DOCX 时生成原生 Word 域，Word 中会自动更新"));
-            } else {
-                wordStatus_->setText(tr("Word 兼容：受限"));
-                wordStatus_->setProperty("state", QStringLiteral("warning"));
-                wordStatus_->setToolTip(compatibility.reason);
-            }
+            wordStatus_->setText(tr("Word 兼容：受限"));
+            wordStatus_->setProperty("state", QStringLiteral("warning"));
+            wordStatus_->setToolTip(compatibility.reason);
         }
     }
     for (auto* label : {status_, wordStatus_}) {

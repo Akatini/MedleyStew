@@ -924,6 +924,27 @@ NotesWindow::NotesWindow(QWidget* parent)
             background: #deece4; color: #244b3f; border-color: #8fb2a4; font-weight: 600;
         }
         QLabel#pagePanelZoneLabel { color: #34443d; font-size: 12px; font-weight: 600; }
+        QToolButton#pageHelpButton {
+            background: #fffefa; color: #285c4e; border: 1px solid #b8c9c0;
+            border-radius: 9px; padding: 2px 9px; font-size: 12px;
+        }
+        QToolButton#pageHelpButton:hover { background: #eaf1ec; }
+        QToolButton#pageHelpButton::menu-indicator { image: none; width: 0; }
+        QMenu#footerHelpMenu { background: #fffefa; border: 1px solid #b8c9c0; padding: 2px; }
+        QLabel#footerHelpLabel { background: #fffefa; color: #253431; }
+        QPushButton#footerAlignLeft, QPushButton#footerAlignCenter, QPushButton#footerAlignRight {
+            background: #fffefa; color: #253431; border: 1px solid #dbe4de;
+            border-radius: 5px; padding: 4px 0; font-size: 12px;
+        }
+        QPushButton#footerAlignLeft:hover, QPushButton#footerAlignCenter:hover, QPushButton#footerAlignRight:hover {
+            background: #eaf1ec;
+        }
+        QPushButton#footerAlignLeft:checked, QPushButton#footerAlignCenter:checked, QPushButton#footerAlignRight:checked {
+            background: #deece4; border-color: #528475; color: #244b3f; font-weight: 600;
+        }
+        QPushButton#footerAlignLeft:focus, QPushButton#footerAlignCenter:focus, QPushButton#footerAlignRight:focus {
+            border-color: #528475;
+        }
         QTextEdit#footerExpressionEdit {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
             padding: 3px 7px; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";

@@ -26,9 +26,8 @@ enum class NumberFormat {
 };
 
 struct FooterScript {
-    QString left;
-    QString center = QStringLiteral("f\"{PAGE}\"");
-    QString right;
+    QString expression = QStringLiteral("{PAGE}");
+    Qt::Alignment alignment = Qt::AlignHCenter;
 
     bool isEmpty() const;
     bool operator==(const FooterScript&) const = default;
@@ -61,9 +60,7 @@ struct PageInfo {
 };
 
 struct FooterText {
-    QString left;
-    QString center;
-    QString right;
+    QString text;
     QString error;
 
     bool isEmpty() const;

@@ -429,18 +429,13 @@ public:
         Plan plan;
         plan.hasFooter = !script.isEmpty();
         if (!plan.hasFooter) return plan;
-        const QString* zones[] = {&script.left, &script.center, &script.right};
-        std::optional<std::shared_ptr<const Node>> nodes[3];
-        const QString names[] = {QStringLiteral("左"), QStringLiteral("中"), QStringLiteral("右")};
-        for (int index = 0; index < 3; ++index) {
-            if (zones[index]->trimmed().isEmpty()) continue;
-            const auto compiled = FooterExpression::compile(*zones[index]);
-            if (!compiled.ok) {
-                plan.error = names[index] + QStringLiteral("：") + compiled.error;
-                return plan;
-            }
-            nodes[index] = compiled.node;
+        plan.alignment = script.alignment;
+        const auto compiled = FooterExpression::compile(script.expression);
+        if (!compiled.ok) {
+            plan.error = compiled.error;
+            return plan;
         }
+        const auto node = compiled.node;
         for (int index = 0; index < sectionCount_; ++index) {
             SectionPlan sectionPlan;
             const auto& section = sections_.at(index);
@@ -471,21 +466,10 @@ public:
             even.pageParityKnown = true;
             even.pageParity = 0;
 
-            QString error;
             const auto compileVariant = [&](const WordContext& context, VariantPlan& variant, QString& errorOut) {
-                Items* wanted[] = {&variant.left, &variant.center, &variant.right};
-                for (int zone = 0; zone < 3; ++zone) {
-                    if (!nodes[zone]) continue;
-                    Items items;
-                    QString zoneError;
-                    if (!compileText(**nodes[zone], context, items, zoneError)) {
-                        errorOut = names[zone] + QStringLiteral("：") + zoneError;
-                        return false;
-                    }
-                    *wanted[zone] = std::move(items);
-                }
-                return true;
+                return compileText(*node, context, variant.content, errorOut);
             };
+            QString error;
             if (!compileVariant(odd, sectionPlan.defaultPlan, error)) {
                 plan.error = error;
                 return plan;
@@ -917,12 +901,12 @@ Item Item::field(QList<Item> instruction, QString cached)
 
 bool VariantPlan::operator==(const VariantPlan& other) const
 {
-    return left == other.left && center == other.center && right == other.right;
+    return content == other.content;
 }
 
 bool VariantPlan::isEmpty() const
 {
-    return left.isEmpty() && center.isEmpty() && right.isEmpty();
+    return content.isEmpty();
 }
 
 Plan compile(const QTextDocument& document)

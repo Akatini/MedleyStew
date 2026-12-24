@@ -418,6 +418,11 @@ private:
     {
         ++position_; // f
         const QChar quote = source_.at(position_++);
+        return parseTemplateBody(true, quote);
+    }
+
+    std::shared_ptr<Node> parseTemplateBody(bool withQuote, QChar quote)
+    {
         QList<Piece> pieces;
         QString literal;
         const auto flushLiteral = [&] {
@@ -427,15 +432,23 @@ private:
                 pieces.append(std::move(piece));
             }
         };
-        while (!atEnd()) {
-            const QChar ch = source_.at(position_++);
-            if (ch == quote) {
-                flushLiteral();
-                auto node = make(Kind::FString);
-                node->pieces = std::move(pieces);
-                return node;
+        const auto finish = [&] {
+            flushLiteral();
+            auto node = make(Kind::FString);
+            node->pieces = std::move(pieces);
+            return node;
+        };
+        while (true) {
+            if (atEnd()) {
+                if (!withQuote) return finish();
+                fail(QStringLiteral("字符串没有结束引号"), position_);
+                return {};
             }
-            if (ch == u'\\') {
+            const QChar ch = source_.at(position_++);
+            if (withQuote && ch == quote) {
+                return finish();
+            }
+            if (quoted && ch == u'\\') {
                 const QChar escaped = parseEscape();
                 if (failed_) return {};
                 literal += escaped;
@@ -485,14 +498,14 @@ private:
                     ++position_;
                 }
                 if (!closed) {
-                    fail(QStringLiteral("f-string 中的表达式缺少右花括号 }"), expressionStart);
+                    fail(QStringLiteral("花括号中的表达式缺少右花括号 }"), expressionStart);
                     return {};
                 }
                 const qsizetype expressionEnd = colon >= 0 ? colon : position_;
                 const QString expressionText = source_.mid(expressionStart, expressionEnd - expressionStart).trimmed();
                 const QString formatSpec = colon >= 0 ? source_.mid(colon + 1, position_ - colon - 1).trimmed() : QString{};
                 if (expressionText.isEmpty()) {
-                    fail(QStringLiteral("f-string 中的表达式为空"), expressionStart);
+                    fail(QStringLiteral("花括号中的表达式为空"), expressionStart);
                     return {};
                 }
                 if (!validFormatSpec(formatSpec)) {
@@ -518,15 +531,26 @@ private:
                     literal += u'}';
                     continue;
                 }
-                fail(QStringLiteral("f-string 中有单独的右花括号 }；需要写成 }}"), position_ - 1);
+                fail(QStringLiteral("模板中有单独的右花括号 }；需要写成 }}"), position_ - 1);
                 return {};
             }
             literal += ch;
         }
-        fail(QStringLiteral("f-string 没有结束引号"), position_);
-        return {};
     }
 
+public:
+    CompileResult parseTemplate()
+    {
+        const auto node = parseTemplateBody(false, QChar{});
+        CompileResult result;
+        result.ok = node && !failed_;
+        result.node = node;
+        result.error = error_;
+        result.position = baseOffset_ + errorPosition_;
+        return result;
+    }
+
+private:
     const QString& source_;
     qsizetype position_ = 0;
     int baseOffset_ = 0;
@@ -814,14 +838,31 @@ bool Value::truthy() const
 
 CompileResult compile(const QString& source)
 {
-    if (source.trimmed().isEmpty()) {
+    const auto trimmed = source.trimmed();
+    if (trimmed.isEmpty()) {
         CompileResult result;
         result.ok = false;
         result.error = QStringLiteral("表达式不能为空");
         return result;
     }
     Parser parser(source);
-    return parser.parse();
+    const auto expression = parser.parse();
+    if (expression.ok) return expression;
+
+    static const QRegularExpression expressionStart(QStringLiteral(
+        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\b|True\b|False\b|not\b))"));
+    const bool looksLikeExpression = expressionStart.match(trimmed).hasMatch()
+        || trimmed.startsWith(u'(') || trimmed.startsWith(u'"') || trimmed.startsWith(u'\'')
+        || (trimmed.size() > 1 && (trimmed.at(0) == u'f' || trimmed.at(0) == u'F')
+            && (trimmed.at(1) == u'"' || trimmed.at(1) == u'\''))
+        || trimmed.front().isDigit() || trimmed.front() == u'-' || trimmed.front() == u'+';
+    if (looksLikeExpression) return expression;
+
+    Parser templateParser(source);
+    const auto templated = templateParser.parseTemplate();
+    if (templated.ok) return templated;
+    if (source.contains(u'{') || source.contains(u'}')) return templated;
+    return expression;
 }
 
 EvalResult evaluate(const Node& node, const Context& context)

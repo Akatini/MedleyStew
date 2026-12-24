@@ -68,21 +68,54 @@ QString romanNumber(int number, bool upper)
     return upper ? result : result.toLower();
 }
 
+QString alignmentName(Qt::Alignment alignment)
+{
+    if (alignment.testFlag(Qt::AlignLeft)) return QStringLiteral("left");
+    if (alignment.testFlag(Qt::AlignRight)) return QStringLiteral("right");
+    return QStringLiteral("center");
+}
+
+Qt::Alignment alignmentFromName(const QString& name)
+{
+    if (name == u"left") return Qt::AlignLeft;
+    if (name == u"right") return Qt::AlignRight;
+    return Qt::AlignHCenter;
+}
+
 QJsonObject scriptToJson(const FooterScript& script)
 {
     return QJsonObject{
-        {"center", script.center},
-        {"left", script.left},
-        {"right", script.right},
+        {"alignment", alignmentName(script.alignment)},
+        {"expression", script.expression},
     };
 }
 
 FooterScript scriptFromJson(const QJsonObject& object)
 {
     FooterScript script;
-    script.left = object.value("left").toString();
-    script.center = object.value("center").toString();
-    script.right = object.value("right").toString();
+    if (object.contains("expression")) {
+        script.expression = object.value("expression").toString();
+        script.alignment = alignmentFromName(object.value("alignment").toString("center"));
+        return script;
+    }
+    // Previous format: left / center / right zones. Prefer the center zone,
+    // then left, then right when migrating to the single alignment slot.
+    const auto left = object.value("left").toString();
+    const auto center = object.value("center").toString();
+    const auto right = object.value("right").toString();
+    if (!center.trimmed().isEmpty()) {
+        script.expression = center;
+        script.alignment = Qt::AlignHCenter;
+    } else if (!left.trimmed().isEmpty()) {
+        script.expression = left;
+        script.alignment = Qt::AlignLeft;
+    } else if (!right.trimmed().isEmpty()) {
+        script.expression = right;
+        script.alignment = Qt::AlignRight;
+    } else {
+        script.expression.clear();
+        script.alignment = Qt::AlignHCenter;
+    }
     return script;
 }
 
@@ -126,7 +159,7 @@ QString migrateOldContent(const QJsonObject& content)
 FooterScript migrateOldFooter(const QJsonObject& object, bool enabled)
 {
     FooterScript script;
-    script.center.clear();
+    script.expression.clear();
     if (!enabled) return script;
     const auto slot = object.value("footer");
     if (!slot.isObject()) return script;
@@ -134,10 +167,8 @@ FooterScript migrateOldFooter(const QJsonObject& object, bool enabled)
     if (!content.isObject()) return script;
     const auto expression = migrateOldContent(content.toObject());
     if (expression.isEmpty()) return script;
-    const auto align = content.toObject().value("align").toString("center");
-    if (align == u"left") script.left = expression;
-    else if (align == u"right") script.right = expression;
-    else script.center = expression;
+    script.expression = expression;
+    script.alignment = alignmentFromName(content.toObject().value("align").toString("center"));
     return script;
 }
 
@@ -696,12 +727,12 @@ QString sectionSuffix(int sectionIndex)
 
 bool FooterScript::isEmpty() const
 {
-    return left.trimmed().isEmpty() && center.trimmed().isEmpty() && right.trimmed().isEmpty();
+    return expression.trimmed().isEmpty();
 }
 
 bool FooterText::isEmpty() const
 {
-    return left.isEmpty() && center.isEmpty() && right.isEmpty();
+    return text.isEmpty();
 }
 
 Section defaultSection()
@@ -714,8 +745,7 @@ Section defaultSection()
 Section blankSection()
 {
     Section section;
-    section.footer = FooterScript{};
-    section.footer.center.clear();
+    section.footer.expression.clear();
     return section;
 }
 
@@ -764,7 +794,7 @@ Section section(const QTextDocument& document, int index)
             if (!data.isEmpty()) {
                 result = decodeSection(data).value_or(result);
             }
-            result.footer = FooterScript{};
+            result.footer.expression.clear();
             return result;
         }
     }
@@ -846,17 +876,10 @@ bool hasSectionsOrPageSetup(const QTextDocument& document)
 
 QString validateFooterScript(const FooterScript& script, int* zone)
 {
-    const QString* zones[] = {&script.left, &script.center, &script.right};
-    for (int index = 0; index < 3; ++index) {
-        if (zones[index]->trimmed().isEmpty()) continue;
-        const auto compiled = FooterExpression::compile(*zones[index]);
-        if (!compiled.ok) {
-            if (zone) *zone = index;
-            return compiled.error;
-        }
-    }
     if (zone) *zone = -1;
-    return {};
+    if (script.expression.trimmed().isEmpty()) return {};
+    const auto compiled = FooterExpression::compile(script.expression);
+    return compiled.ok ? QString{} : compiled.error;
 }
 
 QList<PageInfo> pageInfos(const QTextDocument& document)
@@ -925,19 +948,12 @@ FooterText footerText(const QTextDocument& document, int pageIndex)
     const auto infos = pageInfos(document);
     if (pageIndex < 0 || pageIndex >= infos.size()) return result;
     const auto context = evalContext(document, infos.at(pageIndex));
-    const QString* zones[] = {&script.left, &script.center, &script.right};
-    QString* outputs[] = {&result.left, &result.center, &result.right};
-    const QString names[] = {QStringLiteral("左"), QStringLiteral("中"), QStringLiteral("右")};
-    for (int index = 0; index < 3; ++index) {
-        if (zones[index]->trimmed().isEmpty()) continue;
-        const auto evaluated = FooterExpression::evaluate(*zones[index], context);
-        if (!evaluated.ok) {
-            if (!result.error.isEmpty()) result.error += u'\n';
-            result.error += names[index] + QStringLiteral("：") + evaluated.error;
-            continue;
-        }
-        *outputs[index] = evaluated.value.text();
+    const auto evaluated = FooterExpression::evaluate(script.expression, context);
+    if (!evaluated.ok) {
+        result.error = evaluated.error;
+        return result;
     }
+    result.text = evaluated.value.text();
     return result;
 }
 
@@ -946,28 +962,23 @@ void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex
 {
     const auto footer = footerText(document, pageIndex);
     if (footer.isEmpty()) return;
+    const auto script = footerScript(document);
     QFont font;
     font.setFamilies({QStringLiteral("Times New Roman"), QStringLiteral("SimSun")});
     font.setPointSizeF(10.5);
     const QFontMetricsF metrics(font, painter.device());
     const qreal available = qMax(0.0, paperRect.width() - 2.0 * margin);
     const qreal left = paperRect.left() + margin;
+    const qreal width = metrics.horizontalAdvance(footer.text);
+    const qreal x = script.alignment.testFlag(Qt::AlignLeft) ? left
+        : script.alignment.testFlag(Qt::AlignRight) ? left + available - width
+        : left + (available - width) / 2.0;
     const qreal baseline = paperRect.bottom() - 42.0 * pixelsPerPoint;
     painter.save();
     painter.setClipRect(paperRect);
     painter.setFont(font);
     painter.setPen(QColor(QStringLiteral("#202a27")));
-    if (!footer.left.isEmpty()) {
-        painter.drawText(QPointF(left, baseline), footer.left);
-    }
-    if (!footer.center.isEmpty()) {
-        const qreal x = left + (available - metrics.horizontalAdvance(footer.center)) / 2.0;
-        painter.drawText(QPointF(x, baseline), footer.center);
-    }
-    if (!footer.right.isEmpty()) {
-        const qreal x = left + available - metrics.horizontalAdvance(footer.right);
-        painter.drawText(QPointF(x, baseline), footer.right);
-    }
+    painter.drawText(QPointF(x, baseline), footer.text);
     painter.restore();
 }
 
@@ -999,28 +1010,15 @@ QString footerLatex(const QTextDocument& document)
     if (script.isEmpty()) return {};
     const auto allSections = sections(document);
     const int sectionCountValue = int(allSections.size());
-
+    const auto compiled = FooterExpression::compile(script.expression);
+    if (!compiled.ok) return {};
     QString error;
-    QString leftCode, centerCode, rightCode;
-    bool usesPages = false;
-    bool usesSectionPages = false;
-    const QString* zones[] = {&script.left, &script.center, &script.right};
-    QString* outputs[] = {&leftCode, &centerCode, &rightCode};
-    const QString names[] = {QStringLiteral("左"), QStringLiteral("中"), QStringLiteral("右")};
-    for (int index = 0; index < 3; ++index) {
-        if (zones[index]->trimmed().isEmpty()) continue;
-        const auto compiled = FooterExpression::compile(*zones[index]);
-        if (!compiled.ok) {
-            return {};
-        }
-        LatexGenerator generator(sectionCountValue, error);
-        if (!generator.generate(*compiled.node, *outputs[index])) {
-            return {};
-        }
-        usesPages |= generator.usesPages;
-        usesSectionPages |= generator.usesSectionPages;
-        collectVariables(*compiled.node, usesPages, usesSectionPages);
-    }
+    QString contentCode;
+    LatexGenerator generator(sectionCountValue, error);
+    if (!generator.generate(*compiled.node, contentCode)) return {};
+    bool usesPages = generator.usesPages;
+    bool usesSectionPages = generator.usesSectionPages;
+    collectVariables(*compiled.node, usesPages, usesSectionPages);
     const bool usesAux = usesPages || usesSectionPages;
 
     QString result;
@@ -1028,7 +1026,6 @@ QString footerLatex(const QTextDocument& document)
     result += QStringLiteral("\\makeatletter\n");
     result += QStringLiteral("\\newcount\\MedleySectionIndex\\relax\n");
     result += QStringLiteral("\\newcount\\MedleySectionStart\\relax\n");
-    result += QStringLiteral("\\newcount\\MedleyCurrentSuffix\\relax\n");
     for (int slot = 0; slot < 26; ++slot) {
         result += QStringLiteral("\\newcount\\MedleyCalc%1\\relax\n").arg(QChar(u'A' + slot));
     }
@@ -1044,13 +1041,13 @@ QString footerLatex(const QTextDocument& document)
         result += QStringLiteral("\\def\\MedleyFinishSection#1{}\n");
         result += QStringLiteral("\\def\\MedleyFinishSectionAtEnd#1{}\n");
     }
-    result += QStringLiteral("\\newcommand\\MedleyFootLeft{%1}\n").arg(leftCode);
-    result += QStringLiteral("\\newcommand\\MedleyFootCenter{%1}\n").arg(centerCode);
-    result += QStringLiteral("\\newcommand\\MedleyFootRight{%1}\n").arg(rightCode);
+    result += QStringLiteral("\\newcommand\\MedleyFootContent{%1}\n").arg(contentCode);
+    const auto alignment = script.alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("l")
+        : script.alignment.testFlag(Qt::AlignRight) ? QStringLiteral("r") : QStringLiteral("c");
     result += QStringLiteral("\\def\\ps@Medley{\\let\\@mkboth\\@gobbletwo\\def\\@oddhead{}\\let\\@evenhead\\@oddhead"
         "\\def\\@oddfoot{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont"
-        "\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootCenter\\hfil\\llap{\\MedleyFootRight}}}"
-        "\\let\\@evenfoot\\@oddfoot}\n");
+        "\\makebox[\\textwidth][%1]{\\MedleyFootContent}}}"
+        "\\let\\@evenfoot\\@oddfoot}\n").arg(alignment);
     result += QStringLiteral("\\makeatother\n");
     result += QStringLiteral("\\pagestyle{Medley}\n");
     for (int index = 0; index < sectionCountValue; ++index) {
@@ -1123,8 +1120,7 @@ std::optional<Section> decodeSection(const QByteArray& data)
         const bool enabled = numbering.value("enabled").toBool(true);
         result.footer = migrateOldFooter(object, enabled);
     } else {
-        result.footer = FooterScript{};
-        result.footer.center.clear();
+        result.footer.expression.clear();
     }
     return result;
 }
