@@ -3,3 +3,4 @@ documents/reference/*
 /build/
 /.vscode/
 output/
+/tests/
