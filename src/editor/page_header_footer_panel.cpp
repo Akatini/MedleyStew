@@ -1,12 +1,17 @@
 #include "page_header_footer_panel.h"
+#include "settings/user_settings.h"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
@@ -68,7 +73,8 @@ td { vertical-align: top; }
 <code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
 格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-也兼容 Python 风格完整表达式，如 <code>f"第 {PAGE} 页"</code>、<code>"奇数" if PAGE % 2 else "偶数"</code>。<br><br>
+也兼容 Python 风格完整表达式，如 <code>f"第 {PAGE} 页"</code>、<code>"奇数" if PAGE % 2 else "偶数"</code>。<br>
+点击右侧“预设”可选择内置设计，也可把当前代码保存为自定义预设。<br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="4">
 <tr><th>变量</th><th>含义</th><th>示例</th></tr>
@@ -99,7 +105,8 @@ public:
     {
         setObjectName(QStringLiteral("footerExpressionEdit"));
         setAcceptRichText(false);
-        setFixedHeight(36);
+        document()->setDocumentMargin(0);
+        setFixedHeight(38);
         setLineWrapMode(QTextEdit::NoWrap);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -188,10 +195,22 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     addAlign(tr("右"), 2, QStringLiteral("footerAlignRight"));
     expression_ = new FooterExpressionEdit(this);
     expression_->setAccessibleName(tr("页脚表达式"));
+    presetMenu_ = new QMenu(this);
+    presetMenu_->setObjectName(QStringLiteral("footerPresetMenu"));
+    presetMenu_->setToolTipsVisible(true);
+    presetButton_ = new QToolButton(this);
+    presetButton_->setObjectName(QStringLiteral("footerPresetButton"));
+    presetButton_->setText(tr("预设 ▾"));
+    presetButton_->setToolTip(tr("打开页脚预设，或把当前代码保存为自定义预设"));
+    presetButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    presetButton_->setCursor(Qt::PointingHandCursor);
+    presetButton_->setMenu(presetMenu_);
+    presetButton_->setPopupMode(QToolButton::InstantPopup);
     contentRow->addWidget(footerLabel);
     contentRow->addWidget(alignLabel);
     contentRow->addSpacing(1);
     contentRow->addWidget(expression_, 1);
+    contentRow->addWidget(presetButton_);
     layout->addLayout(contentRow);
 
     auto* statusRow = new QHBoxLayout;
@@ -232,6 +251,7 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
         if (updating_) return;
         commitScript();
     });
+    connect(presetMenu_, &QMenu::aboutToShow, this, &PageHeaderFooterPanel::rebuildPresetMenu);
     connect(alignment_, &QButtonGroup::idClicked, this, [this](int) {
         if (updating_) return;
         commitScript();
@@ -371,4 +391,99 @@ void PageHeaderFooterPanel::applyNumbering(const std::function<void(PageHeaderFo
     document_->setModified(true);
     updateStatus();
     emit documentModified();
+}
+
+void PageHeaderFooterPanel::rebuildPresetMenu()
+{
+    presetMenu_->clear();
+    struct Preset {
+        const char* name;
+        const char* expression;
+    };
+    static const Preset builtIns[] = {
+        {"页码", "{PAGE}"},
+        {"第 X 页", "第 {PAGE} 页"},
+        {"第 X 页 / 共 Y 页", "第 {PAGE} 页 / 共 {PAGES} 页"},
+        {"X / Y", "{PAGE} / {PAGES}"},
+        {"大写罗马页码", "{PAGE:ROMAN}"},
+        {"小写罗马页码", "{PAGE:roman}"},
+        {"本节页码", "第 {SECTION_PAGE_INDEX + 1} 页 / 共 {SECTION_PAGES} 页"},
+        {"节与页码", "第 {SECTION} 节 · 第 {PAGE} 页"},
+        {"首页封面", "{\"封面\" if INDEX == 0 else \"第 \" + PAGE_TEXT + \" 页\"}"},
+        {"首页空白", "{ \"\" if INDEX == 0 else PAGE_TEXT }"},
+        {"奇偶页不同", "{\"偶 \" + PAGE_TEXT if PAGE % 2 == 0 else \"奇 \" + PAGE_TEXT}"},
+        {"共 N 页", "共 {PAGES} 页"},
+    };
+    const auto current = expression_ ? expression_->toPlainText() : QString{};
+    const auto addPresetAction = [&](QMenu* menu, const QString& label, const QString& expression) {
+        auto* action = menu->addAction(label);
+        action->setToolTip(expression);
+        action->setCheckable(true);
+        action->setChecked(current == expression);
+        connect(action, &QAction::triggered, this, [this, expression] {
+            applyPresetExpression(expression);
+        });
+        return action;
+    };
+    for (const auto& preset : builtIns) {
+        addPresetAction(presetMenu_, QString::fromUtf8(preset.name), QString::fromUtf8(preset.expression));
+    }
+    const auto custom = UserSettings::instance().footerPresets();
+    if (!custom.isEmpty()) {
+        presetMenu_->addSeparator();
+        for (const auto& preset : custom) {
+            addPresetAction(presetMenu_, tr("★ %1").arg(preset.name), preset.expression);
+        }
+    }
+    presetMenu_->addSeparator();
+    auto* save = presetMenu_->addAction(tr("保存当前为自定义预设…"));
+    connect(save, &QAction::triggered, this, &PageHeaderFooterPanel::saveCurrentPreset);
+    if (!custom.isEmpty()) {
+        auto* removeMenu = presetMenu_->addMenu(tr("删除自定义预设"));
+        for (const auto& preset : custom) {
+            auto* action = removeMenu->addAction(preset.name);
+            connect(action, &QAction::triggered, this, [this, name = preset.name] {
+                removePreset(name);
+            });
+        }
+    }
+}
+
+void PageHeaderFooterPanel::applyPresetExpression(const QString& expression)
+{
+    if (!expression_) return;
+    expression_->setPlainText(expression);
+    QTextCursor cursor(expression_->document());
+    cursor.movePosition(QTextCursor::End);
+    expression_->setTextCursor(cursor);
+    expression_->setFocus();
+}
+
+void PageHeaderFooterPanel::saveCurrentPreset()
+{
+    if (!expression_) return;
+    const auto expression = expression_->toPlainText();
+    if (expression.trimmed().isEmpty()) {
+        QMessageBox::information(this, tr("保存自定义预设"), tr("当前页脚为空，请先填写页脚代码。"));
+        return;
+    }
+    bool accepted = false;
+    const auto name = QInputDialog::getText(this, tr("保存自定义预设"), tr("预设名称"),
+        QLineEdit::Normal, QString{}, &accepted).trimmed();
+    if (!accepted || name.isEmpty()) return;
+    UserSettings::instance().saveFooterPreset(name, expression);
+    if (status_) {
+        status_->setText(tr("已保存自定义预设「%1」").arg(name));
+        status_->setProperty("state", QStringLiteral("ok"));
+        status_->style()->unpolish(status_);
+        status_->style()->polish(status_);
+    }
+}
+
+void PageHeaderFooterPanel::removePreset(const QString& name)
+{
+    const auto answer = QMessageBox::question(this, tr("删除自定义预设"),
+        tr("确定删除自定义预设「%1」？").arg(name), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) return;
+    UserSettings::instance().removeFooterPreset(name);
 }

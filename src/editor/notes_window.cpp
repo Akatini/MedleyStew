@@ -924,13 +924,14 @@ NotesWindow::NotesWindow(QWidget* parent)
             background: #deece4; color: #244b3f; border-color: #8fb2a4; font-weight: 600;
         }
         QLabel#pagePanelZoneLabel { color: #34443d; font-size: 12px; font-weight: 600; }
-        QToolButton#pageHelpButton {
+        QToolButton#pageHelpButton, QToolButton#footerPresetButton {
             background: #fffefa; color: #285c4e; border: 1px solid #b8c9c0;
             border-radius: 9px; padding: 2px 9px; font-size: 12px;
         }
-        QToolButton#pageHelpButton:hover { background: #eaf1ec; }
-        QToolButton#pageHelpButton::menu-indicator { image: none; width: 0; }
-        QMenu#footerHelpMenu { background: #fffefa; border: 1px solid #b8c9c0; padding: 2px; }
+        QToolButton#footerPresetButton { border-radius: 5px; padding: 6px 10px; color: #253431; }
+        QToolButton#pageHelpButton:hover, QToolButton#footerPresetButton:hover { background: #eaf1ec; }
+        QToolButton#pageHelpButton::menu-indicator, QToolButton#footerPresetButton::menu-indicator { image: none; width: 0; }
+        QMenu#footerHelpMenu, QMenu#footerPresetMenu { background: #fffefa; border: 1px solid #b8c9c0; padding: 2px; }
         QLabel#footerHelpLabel { background: #fffefa; color: #253431; }
         QPushButton#footerAlignLeft, QPushButton#footerAlignCenter, QPushButton#footerAlignRight {
             background: #fffefa; color: #253431; border: 1px solid #dbe4de;
@@ -947,7 +948,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QTextEdit#footerExpressionEdit {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
-            padding: 3px 7px; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
+            padding: 9px 7px; font-family: "Microsoft YaHei UI", "Segoe UI";
             font-size: 12px; selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QTextEdit#footerExpressionEdit[invalid="true"] { border-color: #c0564b; background: #fff7f5; }
