@@ -231,11 +231,22 @@ void TableEdit::setAlignment(QTextCursor cursor, Qt::Alignment alignment)
     int firstColumn = current.column();
     int lastColumn = current.column() + current.columnSpan() - 1;
     if (cursor.hasSelection()) {
-        const auto start = table->cellAt(cursor.selectionStart());
-        const auto end = table->cellAt(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
-        if (start.isValid() && end.isValid()) {
-            firstColumn = qMin(start.column(), end.column());
-            lastColumn = qMax(start.column() + start.columnSpan() - 1, end.column() + end.columnSpan() - 1);
+        const int selectionStart = cursor.selectionStart();
+        const int selectionEnd = cursor.selectionEnd();
+        int minColumn = table->columns();
+        int maxColumn = -1;
+        for (int row = 0; row < table->rows(); ++row) {
+            for (int column = 0; column < table->columns(); ++column) {
+                const auto cell = table->cellAt(row, column);
+                if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
+                if (cell.firstPosition() > selectionEnd || cell.lastPosition() < selectionStart) continue;
+                minColumn = qMin(minColumn, column);
+                maxColumn = qMax(maxColumn, column + cell.columnSpan() - 1);
+            }
+        }
+        if (maxColumn >= minColumn) {
+            firstColumn = minColumn;
+            lastColumn = maxColumn;
         }
     }
     auto alignments = columnAlignments(*table);
