@@ -923,6 +923,24 @@ NotesWindow::NotesWindow(QWidget* parent)
         QLabel#footerLinkBadge[linked="true"] {
             background: #deece4; color: #244b3f; border-color: #8fb2a4; font-weight: 600;
         }
+        QLabel#pagePanelZoneLabel { color: #34443d; font-size: 12px; font-weight: 600; }
+        QTextEdit#footerExpressionEdit {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
+            padding: 3px 7px; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
+            font-size: 12px; selection-background-color: #d8eae0; selection-color: #17352b;
+        }
+        QTextEdit#footerExpressionEdit[invalid="true"] { border-color: #c0564b; background: #fff7f5; }
+        QLabel#footerStatus { color: #6e7d74; font-size: 12px; }
+        QLabel#footerStatus[state="ok"] { color: #2e6b59; }
+        QLabel#footerStatus[state="error"] { color: #b03d32; font-weight: 600; }
+        QLabel#footerWordStatus {
+            color: #2e6b59; font-size: 12px; border: 1px solid #c9d7cf; border-radius: 9px;
+            padding: 1px 8px; background: #f1f7f3;
+        }
+        QLabel#footerWordStatus[state="warning"] {
+            color: #8a5a18; background: #fff6e7; border-color: #e2c08e; font-weight: 600;
+        }
+        QLabel#footerWordStatus[state="error"] { color: #b03d32; background: #fff2ef; border-color: #e0b0aa; }
         QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;

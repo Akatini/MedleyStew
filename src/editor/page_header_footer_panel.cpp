@@ -1,12 +1,11 @@
 #include "page_header_footer_panel.h"
 
-#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
-#include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSpinBox>
@@ -19,48 +18,7 @@
 
 namespace {
 
-PageHeaderFooter::Slot* slotFor(PageHeaderFooter::Section& section, PageHeaderFooter::Variant variant)
-{
-    if (variant == PageHeaderFooter::Variant::First) return &section.footerFirst;
-    if (variant == PageHeaderFooter::Variant::Even) return &section.footerEven;
-    return &section.footer;
-}
-
-const PageHeaderFooter::Slot* slotFor(const PageHeaderFooter::Section& section, PageHeaderFooter::Variant variant)
-{
-    if (variant == PageHeaderFooter::Variant::First) return &section.footerFirst;
-    if (variant == PageHeaderFooter::Variant::Even) return &section.footerEven;
-    return &section.footer;
-}
-
-PageHeaderFooter::Content parseContent(const QString& text, Qt::Alignment alignment)
-{
-    PageHeaderFooter::Content content;
-    content.alignment = alignment;
-    QString buffer;
-    const auto flush = [&] {
-        if (!buffer.isEmpty()) {
-            content.runs.append(PageHeaderFooter::Run{PageHeaderFooter::RunType::Text, std::exchange(buffer, {})});
-        }
-    };
-    for (qsizetype index = 0; index < text.size();) {
-        if (text.mid(index).startsWith(QStringLiteral("{PAGE}"))) {
-            flush();
-            content.runs.append(PageHeaderFooter::Run{PageHeaderFooter::RunType::PageNumber, {}});
-            index += 6;
-        } else if (text.mid(index).startsWith(QStringLiteral("{NUMPAGES}"))) {
-            flush();
-            content.runs.append(PageHeaderFooter::Run{PageHeaderFooter::RunType::TotalPages, {}});
-            index += 10;
-        } else {
-            buffer += text.at(index++);
-        }
-    }
-    flush();
-    return content;
-}
-
-class FieldHighlighter final : public QSyntaxHighlighter
+class VariableHighlighter final : public QSyntaxHighlighter
 {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
@@ -68,38 +26,52 @@ public:
 protected:
     void highlightBlock(const QString& text) override
     {
-        static const QRegularExpression fields(QStringLiteral("\\{(?:PAGE|NUMPAGES)\\}"));
-        for (auto it = fields.globalMatch(text); it.hasNext();) {
+        static const QRegularExpression variables(
+            QStringLiteral("\\b(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\\b"));
+        QTextCharFormat variableFormat;
+        variableFormat.setForeground(QColor(QStringLiteral("#1d5b4d")));
+        variableFormat.setFontWeight(QFont::Bold);
+        for (auto it = variables.globalMatch(text); it.hasNext();) {
             const auto match = it.next();
-            QTextCharFormat format;
-            format.setForeground(QColor(QStringLiteral("#1d5b4d")));
-            format.setBackground(QColor(QStringLiteral("#d9ece4")));
-            format.setFontWeight(QFont::Bold);
-            setFormat(int(match.capturedStart()), int(match.capturedLength()), format);
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), variableFormat);
+        }
+        static const QRegularExpression strings(QStringLiteral(R"((?:f)?\"(?:\\.|[^\"\\])*\")"));
+        QTextCharFormat stringFormat;
+        stringFormat.setForeground(QColor(QStringLiteral("#7a4e2d")));
+        for (auto it = strings.globalMatch(text); it.hasNext();) {
+            const auto match = it.next();
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), stringFormat);
+        }
+        static const QRegularExpression stringSingle(QStringLiteral(R"((?:f)?'(?:\\.|[^'\\])*')"));
+        for (auto it = stringSingle.globalMatch(text); it.hasNext();) {
+            const auto match = it.next();
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), stringFormat);
         }
     }
 };
 
 }
 
-class PageContentEdit final : public QTextEdit
+class FooterExpressionEdit final : public QTextEdit
 {
 public:
-    explicit PageContentEdit(QWidget* parent = nullptr) : QTextEdit(parent)
+    explicit FooterExpressionEdit(QWidget* parent = nullptr) : QTextEdit(parent)
     {
-        setObjectName(QStringLiteral("pageContentEdit"));
+        setObjectName(QStringLiteral("footerExpressionEdit"));
         setAcceptRichText(false);
-        setFixedHeight(42);
+        setFixedHeight(36);
         setLineWrapMode(QTextEdit::NoWrap);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setPlaceholderText(tr("输入页脚文字，或插入 {PAGE} / {NUMPAGES}"));
-        new FieldHighlighter(document());
+        new VariableHighlighter(document());
     }
 
-    void insertToken(const QString& token)
+    void setInvalid(bool invalid)
     {
-        insertPlainText(token);
+        if (property("invalid").toBool() == invalid) return;
+        setProperty("invalid", invalid);
+        style()->unpolish(this);
+        style()->polish(this);
     }
 
 protected:
@@ -118,7 +90,7 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     setObjectName(QStringLiteral("pageHeaderFooterPanel"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 7, 18, 8);
-    layout->setSpacing(6);
+    layout->setSpacing(5);
 
     auto* top = new QHBoxLayout;
     top->setSpacing(8);
@@ -126,86 +98,47 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     title->setObjectName(QStringLiteral("pagePanelTitle"));
     sectionInfo_ = new QLabel(this);
     sectionInfo_->setObjectName(QStringLiteral("pagePanelHint"));
-    enabled_ = new QCheckBox(tr("启用页脚页码"), this);
-    enabled_->setObjectName(QStringLiteral("pageFooterEnabled"));
-    firstDifferent_ = new QCheckBox(tr("首页不同"), this);
-    firstDifferent_->setObjectName(QStringLiteral("pageFirstDifferent"));
-    oddEvenDifferent_ = new QCheckBox(tr("奇偶页不同"), this);
-    oddEvenDifferent_->setObjectName(QStringLiteral("pageOddEvenDifferent"));
     auto* headerHint = new QLabel(tr("页眉：暂未启用（本版预留）"), this);
     headerHint->setObjectName(QStringLiteral("pagePanelHint"));
     top->addWidget(title);
     top->addWidget(sectionInfo_);
-    top->addSpacing(8);
-    top->addWidget(enabled_);
-    top->addWidget(firstDifferent_);
-    top->addWidget(oddEvenDifferent_);
     top->addStretch();
     top->addWidget(headerHint);
     layout->addLayout(top);
 
-    auto* footerRow = new QHBoxLayout;
-    footerRow->setSpacing(7);
-    auto* footerLabel = new QLabel(tr("页脚"), this);
-    footerLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    variant_ = new QComboBox(this);
-    variant_->setObjectName(QStringLiteral("pageFooterVariant"));
-    variant_->addItem(tr("默认页脚（奇数页/默认）"), int(PageHeaderFooter::Variant::Default));
-    variant_->addItem(tr("首页页脚"), int(PageHeaderFooter::Variant::First));
-    variant_->addItem(tr("偶数页页脚"), int(PageHeaderFooter::Variant::Even));
-    variant_->setMinimumWidth(166);
-    alignment_ = new QButtonGroup(this);
-    alignment_->setExclusive(true);
-    const auto addAlign = [this, footerRow](const QString& text, int id) {
-        auto* button = new QPushButton(text, this);
-        button->setObjectName(QStringLiteral("pageFooterAlign"));
-        button->setCheckable(true);
-        alignment_->addButton(button, id);
-        footerRow->addWidget(button);
+    auto* grid = new QGridLayout;
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(4);
+    const auto addZone = [this, grid](int row, const QString& labelText, const QString& objectName,
+                                      const QString& placeholder, FooterExpressionEdit*& edit) {
+        auto* label = new QLabel(labelText, this);
+        label->setObjectName(QStringLiteral("pagePanelZoneLabel"));
+        label->setFixedWidth(24);
+        edit = new FooterExpressionEdit(this);
+        edit->setObjectName(objectName);
+        edit->setAccessibleName(tr("%1页脚表达式").arg(labelText));
+        edit->setPlaceholderText(placeholder);
+        grid->addWidget(label, row, 0);
+        grid->addWidget(edit, row, 1);
     };
-    footerRow->addWidget(footerLabel);
-    footerRow->addWidget(variant_);
-    addAlign(tr("左"), 0);
-    addAlign(tr("中"), 1);
-    addAlign(tr("右"), 2);
-    preset_ = new QComboBox(this);
-    preset_->setObjectName(QStringLiteral("pageFooterPreset"));
-    preset_->addItem(tr("自定义"), QString{});
-    preset_->addItem(tr("1"), QStringLiteral("{PAGE}"));
-    preset_->addItem(tr("第 1 页"), QStringLiteral("第 {PAGE} 页"));
-    preset_->addItem(tr("第 1 页 / 共 N 页"), QStringLiteral("第 {PAGE} 页 / 共 {NUMPAGES} 页"));
-    footerRow->addWidget(preset_);
-    footerRow->addStretch();
-    layout->addLayout(footerRow);
+    addZone(0, tr("左"), QStringLiteral("footerLeftEdit"), tr("留空表示不显示左侧页脚"), left_);
+    addZone(1, tr("中"), QStringLiteral("footerCenterEdit"), tr("例如：f\"第 {PAGE} 页 / 共 {PAGES} 页\""), center_);
+    addZone(2, tr("右"), QStringLiteral("footerRightEdit"), tr("例如：f\"{PAGE_TEXT}\""), right_);
+    grid->setColumnStretch(1, 1);
+    layout->addLayout(grid);
 
-    auto* editRow = new QHBoxLayout;
-    editRow->setSpacing(7);
-    content_ = new PageContentEdit(this);
-    content_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    insertPage_ = new QPushButton(tr("插入页码"), this);
-    insertTotal_ = new QPushButton(tr("插入总页数"), this);
-    insertPage_->setObjectName(QStringLiteral("pageInsertField"));
-    insertTotal_->setObjectName(QStringLiteral("pageInsertField"));
-    insertPage_->setToolTip(tr("在当前光标处插入自动页码字段 {PAGE}"));
-    insertTotal_->setToolTip(tr("在当前光标处插入自动总页数字段 {NUMPAGES}"));
-    editRow->addWidget(content_, 1);
-    editRow->addWidget(insertPage_);
-    editRow->addWidget(insertTotal_);
-    layout->addLayout(editRow);
-
-    auto* linkRow = new QHBoxLayout;
-    linkRow->setSpacing(7);
-    linkBadge_ = new QLabel(this);
-    linkBadge_->setObjectName(QStringLiteral("footerLinkBadge"));
-    linkAction_ = new QPushButton(this);
-    linkAction_->setObjectName(QStringLiteral("pageFooterLinkAction"));
-    linkDefaultAction_ = new QPushButton(tr("与默认页脚相同"), this);
-    linkDefaultAction_->setObjectName(QStringLiteral("pageFooterLinkAction"));
-    hint_ = new QLabel(this);
-    hint_->setObjectName(QStringLiteral("pagePanelHint"));
-    auto* restartLabel = new QLabel(tr("起始页码"), this);
-    restartLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    restart_ = new QCheckBox(this);
+    auto* statusRow = new QHBoxLayout;
+    statusRow->setSpacing(8);
+    status_ = new QLabel(this);
+    status_->setObjectName(QStringLiteral("footerStatus"));
+    status_->setWordWrap(false);
+    status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    wordStatus_ = new QLabel(this);
+    wordStatus_->setObjectName(QStringLiteral("footerWordStatus"));
+    auto* numberingLabel = new QLabel(tr("本节页码"), this);
+    numberingLabel->setObjectName(QStringLiteral("pagePanelLabel"));
+    restart_ = new QCheckBox(tr("起始"), this);
     restart_->setObjectName(QStringLiteral("pageRestartNumber"));
     restart_->setToolTip(tr("不勾选时续前节；第 1 节默认从 1 开始"));
     startNumber_ = new QSpinBox(this);
@@ -213,118 +146,49 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     startNumber_->setRange(1, 9999);
     startNumber_->setValue(1);
     startNumber_->setKeyboardTracking(false);
-    auto* formatLabel = new QLabel(tr("页码格式"), this);
+    auto* formatLabel = new QLabel(tr("格式"), this);
     formatLabel->setObjectName(QStringLiteral("pagePanelLabel"));
     format_ = new QComboBox(this);
     format_->setObjectName(QStringLiteral("pageNumberFormat"));
     format_->addItem(tr("1, 2, 3"), int(PageHeaderFooter::NumberFormat::Arabic));
     format_->addItem(tr("i, ii, iii"), int(PageHeaderFooter::NumberFormat::LowerRoman));
     format_->addItem(tr("I, II, III"), int(PageHeaderFooter::NumberFormat::UpperRoman));
-    linkRow->addWidget(linkBadge_);
-    linkRow->addWidget(linkAction_);
-    linkRow->addWidget(linkDefaultAction_);
-    linkRow->addWidget(hint_, 1);
-    linkRow->addWidget(restartLabel);
-    linkRow->addWidget(restart_);
-    linkRow->addWidget(startNumber_);
-    linkRow->addWidget(formatLabel);
-    linkRow->addWidget(format_);
-    layout->addLayout(linkRow);
+    statusRow->addWidget(status_, 1);
+    statusRow->addWidget(wordStatus_);
+    statusRow->addSpacing(8);
+    statusRow->addWidget(numberingLabel);
+    statusRow->addWidget(restart_);
+    statusRow->addWidget(startNumber_);
+    statusRow->addWidget(formatLabel);
+    statusRow->addWidget(format_);
+    layout->addLayout(statusRow);
 
-    connect(enabled_, &QCheckBox::toggled, this, [this](bool checked) {
-        if (updating_) return;
-        applyDocumentEdit([checked](PageHeaderFooter::Section& root) { root.numbering.enabled = checked; });
-    });
-    connect(firstDifferent_, &QCheckBox::toggled, this, [this](bool checked) {
-        if (updating_) return;
-        applyDocumentEdit([checked](PageHeaderFooter::Section& root) { root.differentFirstPage = checked; });
-    });
-    connect(oddEvenDifferent_, &QCheckBox::toggled, this, [this](bool checked) {
-        if (updating_) return;
-        applyDocumentEdit([checked](PageHeaderFooter::Section& root) { root.differentOddEven = checked; });
-    });
-    connect(variant_, &QComboBox::currentIndexChanged, this, [this] {
-        if (!updating_) refresh();
-    });
-    connect(preset_, &QComboBox::activated, this, [this](int index) {
-        if (updating_ || index <= 0 || !document_) return;
-        const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-        const auto root = PageHeaderFooter::section(*document_, 0);
-        if (!slotEditable(root, current)) return;
-        const QScopedValueRollback updating(updating_, true);
-        content_->setPlainText(preset_->itemData(index).toString());
-        updating_ = false;
-        commitContent();
-    });
-    connect(content_, &QTextEdit::textChanged, this, [this] {
-        if (updating_ || !document_) return;
-        const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-        const auto root = PageHeaderFooter::section(*document_, 0);
-        if (!slotEditable(root, current)) return;
-        commitContent();
-    });
-    connect(insertPage_, &QPushButton::clicked, this, [this] {
-        insertToken(QStringLiteral("{PAGE}"));
-    });
-    connect(insertTotal_, &QPushButton::clicked, this, [this] {
-        insertToken(QStringLiteral("{NUMPAGES}"));
-    });
-    connect(alignment_, &QButtonGroup::idClicked, this, [this](int id) {
-        if (updating_ || !document_) return;
-        const auto variant = currentVariant();
-        const auto alignment = id == 0 ? Qt::AlignLeft : id == 2 ? Qt::AlignRight : Qt::AlignHCenter;
-        applySectionEdit([variant, alignment](PageHeaderFooter::Section& section) {
-            slotFor(section, variant)->content.alignment = alignment;
+    variableHint_ = new QLabel(tr("变量：PAGE  PAGE_TEXT  PAGES  INDEX  SECTION  SECTION_INDEX  SECTIONS  SECTION_PAGE_INDEX  SECTION_PAGES"), this);
+    variableHint_->setObjectName(QStringLiteral("pagePanelHint"));
+    variableHint_->setToolTip(tr("PAGE=显示逻辑页码数值，PAGE_TEXT=按本节格式显示的页码，PAGES=总页数，INDEX=物理页下标(从0)，SECTION=节序号(从1)，"
+        "SECTION_INDEX=节序号(从0)，SECTIONS=总节数，SECTION_PAGE_INDEX=本节内页下标(从0)，SECTION_PAGES=本节总页数"));
+    layout->addWidget(variableHint_);
+
+    for (auto* edit : {left_, center_, right_}) {
+        connect(edit, &QTextEdit::textChanged, this, [this] {
+            if (updating_) return;
+            commitScript();
         });
-    });
-    connect(linkAction_, &QPushButton::clicked, this, [this] {
-        if (!document_) return;
-        const auto variant = currentVariant();
-        const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-        const auto* slot = slotFor(current, variant);
-        if (sectionIndex_ > 0 && slot->linkedToPrevious) {
-            const auto inherited = PageHeaderFooter::effectiveFooterContent(*document_, sectionIndex_, variant);
-            applySectionEdit([variant, inherited](PageHeaderFooter::Section& section) {
-                auto* target = slotFor(section, variant);
-                target->linkedToPrevious = false;
-                target->linkedToDefault = false;
-                target->content = inherited;
-            });
-        } else if (variant != PageHeaderFooter::Variant::Default && slot->linkedToDefault) {
-            const auto inherited = PageHeaderFooter::effectiveFooterContent(*document_, sectionIndex_, variant);
-            applySectionEdit([variant, inherited](PageHeaderFooter::Section& section) {
-                auto* target = slotFor(section, variant);
-                target->linkedToDefault = false;
-                target->content = inherited;
-            });
-        } else if (sectionIndex_ > 0) {
-            applySectionEdit([variant](PageHeaderFooter::Section& section) {
-                auto* target = slotFor(section, variant);
-                target->linkedToPrevious = true;
-                target->linkedToDefault = false;
-            });
-        }
-    });
-    connect(linkDefaultAction_, &QPushButton::clicked, this, [this] {
-        const auto variant = currentVariant();
-        applySectionEdit([variant](PageHeaderFooter::Section& section) {
-            slotFor(section, variant)->linkedToDefault = true;
-        });
-    });
+    }
     connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
         if (updating_) return;
         const int start = checked ? startNumber_->value() : 0;
         startNumber_->setEnabled(checked);
-        applySectionEdit([start](PageHeaderFooter::Section& section) { section.numbering.start = start; });
+        applyNumbering([start](PageHeaderFooter::PageNumbering& numbering) { numbering.start = start; });
     });
     connect(startNumber_, &QSpinBox::valueChanged, this, [this](int value) {
         if (updating_ || !restart_->isChecked()) return;
-        applySectionEdit([value](PageHeaderFooter::Section& section) { section.numbering.start = value; });
+        applyNumbering([value](PageHeaderFooter::PageNumbering& numbering) { numbering.start = value; });
     });
     connect(format_, &QComboBox::currentIndexChanged, this, [this] {
         if (updating_) return;
         const auto format = static_cast<PageHeaderFooter::NumberFormat>(format_->currentData().toInt());
-        applySectionEdit([format](PageHeaderFooter::Section& section) { section.numbering.format = format; });
+        applyNumbering([format](PageHeaderFooter::PageNumbering& numbering) { numbering.format = format; });
     });
 }
 
@@ -342,221 +206,113 @@ void PageHeaderFooterPanel::setCursorPosition(int position)
     refresh();
 }
 
-PageHeaderFooterPanel::Variant PageHeaderFooterPanel::currentVariant() const
-{
-    return static_cast<Variant>(variant_->currentData().toInt());
-}
-
-PageHeaderFooter::Slot* PageHeaderFooterPanel::currentSlot(PageHeaderFooter::Section& section) const
-{
-    return slotFor(section, currentVariant());
-}
-
-const PageHeaderFooter::Slot* PageHeaderFooterPanel::currentSlot(const PageHeaderFooter::Section& section) const
-{
-    return slotFor(section, currentVariant());
-}
-
-bool PageHeaderFooterPanel::variantActive(const PageHeaderFooter::Section& root) const
-{
-    switch (currentVariant()) {
-    case PageHeaderFooter::Variant::First:
-        return root.differentFirstPage;
-    case PageHeaderFooter::Variant::Even:
-        return root.differentOddEven;
-    case PageHeaderFooter::Variant::Default:
-        return true;
-    }
-    return true;
-}
-
-bool PageHeaderFooterPanel::slotEditable(const PageHeaderFooter::Section& root,
-    const PageHeaderFooter::Section& current) const
-{
-    if (!variantActive(root)) return false;
-    const auto* slot = currentSlot(current);
-    if (sectionIndex_ > 0 && slot->linkedToPrevious) return false;
-    if (currentVariant() != PageHeaderFooter::Variant::Default && slot->linkedToDefault) return false;
-    return true;
-}
-
 void PageHeaderFooterPanel::refresh()
 {
     if (!document_) return;
+    const QScopedValueRollback updating(updating_, true);
     sectionIndex_ = PageHeaderFooter::sectionIndexAt(*document_, cursorPosition_);
-    const auto root = PageHeaderFooter::section(*document_, 0);
-    const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-    updating_ = true;
     sectionInfo_->setText(tr("第 %1 节 / 共 %2 节 · 光标所在节")
         .arg(sectionIndex_ + 1).arg(PageHeaderFooter::sectionCount(*document_)));
-    enabled_->setChecked(root.numbering.enabled);
-    firstDifferent_->setChecked(root.differentFirstPage);
-    oddEvenDifferent_->setChecked(root.differentOddEven);
+    const auto script = PageHeaderFooter::footerScript(*document_);
+    const auto setText = [](FooterExpressionEdit* edit, const QString& text) {
+        if (edit->toPlainText() != text) edit->setPlainText(text);
+    };
+    setText(left_, script.left);
+    setText(center_, script.center);
+    setText(right_, script.right);
+    const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
     const bool restart = current.numbering.start > 0;
     restart_->setChecked(restart);
     startNumber_->setValue(restart ? current.numbering.start : 1);
     startNumber_->setEnabled(restart);
     const int formatIndex = format_->findData(int(current.numbering.format));
     if (formatIndex >= 0) format_->setCurrentIndex(formatIndex);
-    const auto* slot = currentSlot(current);
-    const bool editable = slotEditable(root, current);
-    const auto& content = editable ? slot->content
-        : PageHeaderFooter::effectiveFooterContent(*document_, sectionIndex_, currentVariant());
-    const int alignId = content.alignment.testFlag(Qt::AlignLeft) ? 0
-        : content.alignment.testFlag(Qt::AlignRight) ? 2 : 1;
-    if (auto* button = alignment_->button(alignId)) button->setChecked(true);
-    updatePreset(content);
     updating_ = false;
-    if (auto* button = alignment_->button(alignId)) button->setChecked(true);
-    updateLinkControls(root, current, editable);
-    refreshContent(true);
+    updateStatus();
 }
 
-void PageHeaderFooterPanel::refreshContent(bool force)
+void PageHeaderFooterPanel::commitScript()
 {
     if (!document_) return;
-    const auto root = PageHeaderFooter::section(*document_, 0);
-    const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-    const auto* slot = currentSlot(current);
-    const bool editable = slotEditable(root, current);
-    const auto& content = editable ? slot->content
-        : PageHeaderFooter::effectiveFooterContent(*document_, sectionIndex_, currentVariant());
-    const QString wanted = content.templateText();
-    const QScopedValueRollback updating(updating_, true);
-    content_->setReadOnly(!editable);
-    content_->setProperty("linked", !editable);
-    content_->style()->unpolish(content_);
-    content_->style()->polish(content_);
-    insertPage_->setEnabled(editable);
-    insertTotal_->setEnabled(editable);
-    preset_->setEnabled(editable);
-    for (auto* button : alignment_->buttons()) button->setEnabled(editable);
-    if (force || !content_->hasFocus() || content_->toPlainText() != wanted) {
-        if (content_->toPlainText() != wanted) {
-            content_->setPlainText(wanted);
+    PageHeaderFooter::FooterScript script;
+    script.left = left_->toPlainText();
+    script.center = center_->toPlainText();
+    script.right = right_->toPlainText();
+    const auto current = PageHeaderFooter::footerScript(*document_);
+    if (script == current) return;
+    QTextCursor transaction(document_);
+    transaction.beginEditBlock();
+    PageHeaderFooter::setFooterScript(*document_, script);
+    transaction.endEditBlock();
+    document_->setModified(true);
+    updateStatus();
+    emit documentModified();
+}
+
+void PageHeaderFooterPanel::updateStatus()
+{
+    if (!document_) return;
+    FooterExpressionEdit* edits[] = {left_, center_, right_};
+    const QString names[] = {tr("左"), tr("中"), tr("右")};
+    QString firstError;
+    bool anyInvalid = false;
+    for (int index = 0; index < 3; ++index) {
+        const auto text = edits[index]->toPlainText();
+        QString error;
+        if (!text.trimmed().isEmpty()) {
+            const auto compiled = FooterExpression::compile(text);
+            if (!compiled.ok) {
+                error = compiled.error;
+                if (firstError.isEmpty()) firstError = names[index] + QStringLiteral("：") + error;
+            }
+        }
+        edits[index]->setInvalid(!error.isEmpty());
+        edits[index]->setToolTip(error.isEmpty() ? QString{} : error);
+        anyInvalid |= !error.isEmpty();
+    }
+    const auto script = PageHeaderFooter::footerScript(*document_);
+    if (anyInvalid) {
+        status_->setText(firstError);
+        status_->setProperty("state", QStringLiteral("error"));
+        wordStatus_->setText(tr("Word 兼容：表达式有误"));
+        wordStatus_->setProperty("state", QStringLiteral("error"));
+        wordStatus_->setToolTip(firstError);
+    } else {
+        status_->setText(tr("语法正确"));
+        status_->setProperty("state", QStringLiteral("ok"));
+        if (script.isEmpty()) {
+            wordStatus_->setText(tr("页脚为空"));
+            wordStatus_->setProperty("state", QStringLiteral("ok"));
+            wordStatus_->setToolTip(QString{});
+        } else {
+            const auto compatibility = PageHeaderFooter::wordCompatibility(*document_);
+            if (compatibility.dynamic) {
+                wordStatus_->setText(tr("Word 动态兼容"));
+                wordStatus_->setProperty("state", QStringLiteral("ok"));
+                wordStatus_->setToolTip(tr("导出 DOCX 时生成原生 Word 域，Word 中会自动更新"));
+            } else {
+                wordStatus_->setText(tr("Word 兼容：受限"));
+                wordStatus_->setProperty("state", QStringLiteral("warning"));
+                wordStatus_->setToolTip(compatibility.reason);
+            }
         }
     }
-    content_->setToolTip(editable ? tr("可直接编辑；{PAGE} 与 {NUMPAGES} 是自动页码字段")
-        : tr("当前内容继承自链接，断开链接后可单独编辑"));
+    for (auto* label : {status_, wordStatus_}) {
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    }
 }
 
-void PageHeaderFooterPanel::updateLinkControls(const PageHeaderFooter::Section& root,
-    const PageHeaderFooter::Section& current, bool editable)
-{
-    const auto variant = currentVariant();
-    const auto* slot = currentSlot(current);
-    bool linked = false;
-    QString badge;
-    if (sectionIndex_ > 0 && slot->linkedToPrevious) {
-        badge = tr("已链接到上一节");
-        linked = true;
-    } else if (variant != PageHeaderFooter::Variant::Default && slot->linkedToDefault) {
-        badge = tr("与默认页脚相同");
-        linked = true;
-    } else {
-        badge = tr("独立设置");
-    }
-    if (!variantActive(root)) {
-        badge += variant == PageHeaderFooter::Variant::First ? tr(" · 未启用首页不同") : tr(" · 未启用奇偶页不同");
-    }
-    linkBadge_->setText(badge);
-    linkBadge_->setProperty("linked", linked);
-    linkBadge_->style()->unpolish(linkBadge_);
-    linkBadge_->style()->polish(linkBadge_);
-
-    if (sectionIndex_ > 0 && slot->linkedToPrevious) {
-        linkAction_->setText(tr("断开链接"));
-        linkAction_->setVisible(true);
-    } else if (variant != PageHeaderFooter::Variant::Default && slot->linkedToDefault) {
-        linkAction_->setText(tr("单独设置"));
-        linkAction_->setVisible(true);
-    } else if (sectionIndex_ > 0) {
-        linkAction_->setText(tr("链接到上一节"));
-        linkAction_->setVisible(true);
-    } else {
-        linkAction_->setVisible(false);
-    }
-    const bool own = !(sectionIndex_ > 0 && slot->linkedToPrevious)
-        && !(variant != PageHeaderFooter::Variant::Default && slot->linkedToDefault);
-    linkDefaultAction_->setVisible(own && variant != PageHeaderFooter::Variant::Default && sectionIndex_ >= 0
-        && !(sectionIndex_ > 0 && slot->linkedToPrevious));
-    linkDefaultAction_->setEnabled(own && variantActive(root));
-
-    QString hint;
-    if (!root.numbering.enabled) {
-        hint = tr("页脚已关闭，勾选“启用页脚页码”后显示");
-    } else if (!editable && variantActive(root)) {
-        hint = tr("当前继承链接内容，断开链接后可单独编辑");
-    } else if (!variantActive(root)) {
-        hint = tr("勾选对应选项后此页脚生效");
-    } else {
-        hint = tr("编辑会即时显示在页面底部；{PAGE} / {NUMPAGES} 为自动字段");
-    }
-    hint_->setText(hint);
-}
-
-void PageHeaderFooterPanel::updatePreset(const PageHeaderFooter::Content& content)
-{
-    const QString text = content.templateText();
-    for (int index = 1; index < preset_->count(); ++index) {
-        if (preset_->itemData(index).toString() == text) {
-            preset_->setCurrentIndex(index);
-            return;
-        }
-    }
-    preset_->setCurrentIndex(0);
-}
-
-void PageHeaderFooterPanel::applySectionEdit(const std::function<void(PageHeaderFooter::Section&)>& edit, bool doRefresh)
+void PageHeaderFooterPanel::applyNumbering(const std::function<void(PageHeaderFooter::PageNumbering&)>& edit)
 {
     if (!document_) return;
     auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-    edit(current);
+    edit(current.numbering);
     QTextCursor transaction(document_);
     transaction.beginEditBlock();
     PageHeaderFooter::setSection(*document_, sectionIndex_, current);
     transaction.endEditBlock();
     document_->setModified(true);
-    if (doRefresh) refresh();
+    updateStatus();
     emit documentModified();
-}
-
-void PageHeaderFooterPanel::applyDocumentEdit(const std::function<void(PageHeaderFooter::Section&)>& edit)
-{
-    if (!document_) return;
-    auto root = PageHeaderFooter::section(*document_, 0);
-    edit(root);
-    QTextCursor transaction(document_);
-    transaction.beginEditBlock();
-    PageHeaderFooter::setSection(*document_, 0, root);
-    transaction.endEditBlock();
-    document_->setModified(true);
-    refresh();
-    emit documentModified();
-}
-
-void PageHeaderFooterPanel::commitContent()
-{
-    if (!document_) return;
-    const auto variant = currentVariant();
-    const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-    const auto* slot = currentSlot(current);
-    const auto content = parseContent(content_->toPlainText(), slot->content.alignment);
-    applySectionEdit([variant, content](PageHeaderFooter::Section& section) {
-        slotFor(section, variant)->content = content;
-    }, false);
-    updatePreset(content);
-    const auto root = PageHeaderFooter::section(*document_, 0);
-    const auto updated = PageHeaderFooter::section(*document_, sectionIndex_);
-    updateLinkControls(root, updated, slotEditable(root, updated));
-}
-
-void PageHeaderFooterPanel::insertToken(const QString& token)
-{
-    if (!document_) return;
-    const auto root = PageHeaderFooter::section(*document_, 0);
-    const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
-    if (!slotEditable(root, current)) return;
-    content_->setFocus();
-    content_->insertToken(token);
 }

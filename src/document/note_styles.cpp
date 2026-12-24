@@ -1290,12 +1290,18 @@ std::optional<QList<BodyItem>> readBody(QStringView body, const QMap<int, StyleS
         if (line.isEmpty() || line.startsWith(u'%')) {
             continue;
         }
-        if (line.startsWith(u"\\MedleySection")) {
-            bool suffix = line.size() > 14;
-            for (qsizetype index = 14; suffix && index < line.size(); ++index) {
+        const auto isMedleyGeneratedCommand = [&](QStringView prefix) {
+            if (!line.startsWith(prefix)) return false;
+            bool suffix = line.size() > prefix.size();
+            for (qsizetype index = prefix.size(); suffix && index < line.size(); ++index) {
                 suffix = line.at(index).isLetter();
             }
-            if (suffix) continue;
+            return suffix;
+        };
+        if (isMedleyGeneratedCommand(u"\\MedleySection")) continue;
+        if (line == u"\\MedleyFinishSectionA" || line.startsWith(u"\\MedleyFinishSectionAtEnd")
+            || line.startsWith(u"\\MedleyFinishSection{") || line.startsWith(u"\\MedleyFinishSectionAtEnd{")) {
+            continue;
         }
         if (line == PageHeaderFooter::lastPageLabelLatex().trimmed()) {
             continue;
@@ -2309,6 +2315,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
                 result += u'\n';
                 line += 2;
                 if (!footerBlock.isEmpty()) {
+                    result += QStringLiteral("\\MedleyFinishSection{%1}\n")
+                        .arg(PageHeaderFooter::sectionLatexSuffix(sectionNumber));
+                    ++line;
                     result += PageHeaderFooter::sectionLatexCommand(++sectionNumber) + u'\n';
                     ++line;
                 }
@@ -2354,8 +2363,9 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     if (inList) {
         result += listBoundary(QLatin1StringView("\\end")) + u'\n';
     }
-    if (!footerBlock.isEmpty() && PageHeaderFooter::needsLastPageLabel(document)) {
-        result += PageHeaderFooter::lastPageLabelLatex();
+    if (!footerBlock.isEmpty()) {
+        result += QStringLiteral("\\MedleyFinishSectionAtEnd{%1}\n")
+            .arg(PageHeaderFooter::sectionLatexSuffix(sectionNumber));
     }
     return result + QStringLiteral("\\end{document}\n");
 }

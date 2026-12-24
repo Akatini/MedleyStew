@@ -1,5 +1,7 @@
 #pragma once
 
+#include "footer_expression.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QRectF>
@@ -23,46 +25,16 @@ enum class NumberFormat {
     UpperRoman,
 };
 
-enum class Variant {
-    Default,
-    First,
-    Even,
-};
-
-enum class RunType {
-    Text,
-    PageNumber,
-    TotalPages,
-};
-
-struct Run {
-    RunType type = RunType::Text;
-    QString text;
-
-    bool operator==(const Run&) const = default;
-};
-
-struct Content {
-    Qt::Alignment alignment = Qt::AlignHCenter;
-    QList<Run> runs;
+struct FooterScript {
+    QString left;
+    QString center = QStringLiteral("f\"{PAGE}\"");
+    QString right;
 
     bool isEmpty() const;
-    QString plainText(int pageNumber, int totalPages, NumberFormat format) const;
-    QString templateText() const;
-
-    bool operator==(const Content&) const = default;
-};
-
-struct Slot {
-    bool linkedToPrevious = false;
-    bool linkedToDefault = false;
-    Content content;
-
-    bool operator==(const Slot&) const = default;
+    bool operator==(const FooterScript&) const = default;
 };
 
 struct PageNumbering {
-    bool enabled = true;
     int start = 0; // 0 means continue from the previous section (or 1 for the first section).
     NumberFormat format = NumberFormat::Arabic;
 
@@ -70,13 +42,8 @@ struct PageNumbering {
 };
 
 struct Section {
-    bool differentFirstPage = false;
-    bool differentOddEven = false;
     PageNumbering numbering;
-    Slot footer;
-    Slot footerFirst;
-    Slot footerEven;
-
+    FooterScript footer;
     bool operator==(const Section&) const = default;
 };
 
@@ -84,8 +51,27 @@ struct PageInfo {
     int sectionIndex = 0;
     int sectionFirstPage = 0;
     int pageNumber = 1;
+    QString pageText;
     NumberFormat format = NumberFormat::Arabic;
-    bool numberingEnabled = true;
+    int index = 0;
+    int pages = 1;
+    int sectionPageIndex = 0;
+    int sectionPages = 1;
+    int sections = 1;
+};
+
+struct FooterText {
+    QString left;
+    QString center;
+    QString right;
+    QString error;
+
+    bool isEmpty() const;
+};
+
+struct WordCompatibility {
+    bool dynamic = true;
+    QString reason;
 };
 
 Section defaultSection();
@@ -98,19 +84,23 @@ Section section(const QTextDocument& document, int index);
 QList<Section> sections(const QTextDocument& document);
 void setSection(QTextDocument& document, int index, const Section& section);
 void setInitialSection(QTextDocument& document, const Section& section);
+FooterScript footerScript(const QTextDocument& document);
+void setFooterScript(QTextDocument& document, const FooterScript& script);
 bool isSectionBreak(const QTextBlock& block);
 bool isBlankSectionSetup(const Section& section);
 bool hasSectionsOrPageSetup(const QTextDocument& document);
 
-Content effectiveFooterContent(const QTextDocument& document, int sectionIndex, Variant variant);
+QString validateFooterScript(const FooterScript& script, int* zone = nullptr);
 QList<PageInfo> pageInfos(const QTextDocument& document);
-Content pageFooter(const QTextDocument& document, int pageIndex);
+FooterText footerText(const QTextDocument& document, int pageIndex);
 void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex,
     const QRectF& paperRect, qreal margin, qreal pixelsPerPoint);
+WordCompatibility wordCompatibility(const QTextDocument& document);
 
 QString formatPageNumber(int number, NumberFormat format);
 QString footerLatex(const QTextDocument& document);
 QString sectionLatexCommand(int sectionIndex);
+QString sectionLatexSuffix(int sectionIndex);
 bool needsLastPageLabel(const QTextDocument& document);
 QString lastPageLabelLatex();
 
