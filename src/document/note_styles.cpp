@@ -1590,19 +1590,49 @@ int followingStyleId(int id, const StyleSettings& settings, const QMap<int, Styl
     return returnToBody ? int(Style::Body) : id;
 }
 
-int styleAfterPicture(const QTextBlock& picture)
+namespace {
+
+bool blockInsideTable(const QTextBlock& block)
 {
-    const auto& document = *picture.document();
-    for (auto block = picture.previous(); block.isValid(); block = block.previous()) {
-        const auto text = block.text();
-        if (std::ranges::any_of(text, [](QChar character) {
-                return character != QChar::ObjectReplacementCharacter && !character.isSpace();
-            })) {
-            const int id = styleIdOf(block);
-            return followingStyleId(id, styleSettings(document, id), documentStyles(document), defaultStyleId(document));
+    auto* document = block.document();
+    if (!document) return false;
+    for (auto* frame : document->rootFrame()->childFrames()) {
+        auto* table = qobject_cast<QTextTable*>(frame);
+        if (!table) continue;
+        if (block.position() >= table->firstPosition() && block.position() <= table->lastPosition()) {
+            return true;
         }
     }
-    return defaultStyleId(document);
+    return false;
+}
+
+bool blockHasText(const QTextBlock& block)
+{
+    const auto text = block.text();
+    return std::ranges::any_of(text, [](QChar character) {
+        return character != QChar::ObjectReplacementCharacter && !character.isSpace();
+    });
+}
+
+}
+
+int styleFromPrecedingText(const QTextBlock& block)
+{
+    auto* document = block.document();
+    if (!document) return int(Style::Body);
+    const bool referenceInsideTable = blockInsideTable(block);
+    for (auto previous = block.previous(); previous.isValid(); previous = previous.previous()) {
+        if (!referenceInsideTable && blockInsideTable(previous)) continue;
+        if (!blockHasText(previous)) continue;
+        const int id = styleIdOf(previous);
+        return followingStyleId(id, styleSettings(*document, id), documentStyles(*document), defaultStyleId(*document));
+    }
+    return defaultStyleId(*document);
+}
+
+int styleAfterPicture(const QTextBlock& picture)
+{
+    return styleFromPrecedingText(picture);
 }
 
 QTextCharFormat characterFormat(const StyleSettings& settings)

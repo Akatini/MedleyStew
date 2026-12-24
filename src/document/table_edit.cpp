@@ -241,7 +241,7 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
             target = QTextCursor(inserted.block().previous());
         }
         target.movePosition(QTextCursor::EndOfBlock);
-        const int paragraphStyleId = NoteStyles::defaultStyleId(*document);
+        const int paragraphStyleId = NoteStyles::styleFromPrecedingText(target.block());
         const auto settings = NoteStyles::styleSettings(*document, paragraphStyleId);
         NoteStyles::applyStyle(target, settings.base, {}, paragraphStyleId);
         target.setPosition(target.block().position());

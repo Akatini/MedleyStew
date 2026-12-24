@@ -94,6 +94,7 @@ QString styleDisplayName(int id, const StyleSettings& setting, bool journal);
 void loadJournal(QTextDocument& document, const QString& text = {});
 StyleSettings styleSettings(const QTextDocument& document, int id);
 int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles, int firstStyleId);
+int styleFromPrecedingText(const QTextBlock& block);
 int styleAfterPicture(const QTextBlock& picture);
 QTextCharFormat characterFormat(const StyleSettings& settings);
 bool isParagraphLayoutValid(const StyleSettings& settings);
