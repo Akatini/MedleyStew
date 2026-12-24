@@ -3,6 +3,7 @@
 #include "document/document_break.h"
 
 #include "document/note_styles.h"
+#include "document/table_edit.h"
 #include "document/table_styles.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -1705,6 +1706,7 @@ QByteArray WordNote::save(const QTextDocument& document, QString& error, const P
     QList<Replacement> updates;
     QString rebuilt;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        if (TableEdit::isLayoutSpacer(block)) continue;
         QList<Replacement> changes;
         const int link = links.at(block.blockNumber());
         const auto writeNewParagraph = [&](QString& output) {
@@ -1862,27 +1864,47 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
         usedStyles.insert(exportedFollowingStyleId(it.key(), it.value(), documentStyles, replaceNormal, firstStyleId));
     }
     document.documentLayout()->documentSize();
+    struct BodyItem {
+        QTextBlock block;
+        QTextTable* table = nullptr;
+    };
+    QList<BodyItem> bodyItems;
     for (auto frameIt = document.rootFrame()->begin(); frameIt != document.rootFrame()->end(); ++frameIt) {
         if (auto* frame = frameIt.currentFrame()) {
             if (auto* table = qobject_cast<QTextTable*>(frame)) {
-                const auto tableData = TableStyles::content(*table);
-                for (const auto& cell : tableData.cells) {
-                    for (const auto& paragraph : cell.paragraphs) {
-                        if (paragraph.paragraphStyleId >= 0 && documentStyles.contains(paragraph.paragraphStyleId)) {
-                            usedStyles.insert(exportedStyleId(paragraph.paragraphStyleId, replaceNormal));
-                        }
+                bodyItems.append({QTextBlock(), table});
+            }
+        } else if (auto block = frameIt.currentBlock(); block.isValid()) {
+            bodyItems.append({block, nullptr});
+        }
+    }
+    for (qsizetype index = 0; index < bodyItems.size(); ++index) {
+        const auto& item = bodyItems.at(index);
+        if (auto* table = item.table) {
+            const auto tableData = TableStyles::content(*table);
+            for (const auto& cell : tableData.cells) {
+                for (const auto& paragraph : cell.paragraphs) {
+                    if (paragraph.paragraphStyleId >= 0 && documentStyles.contains(paragraph.paragraphStyleId)) {
+                        usedStyles.insert(exportedStyleId(paragraph.paragraphStyleId, replaceNormal));
                     }
                 }
-                if (!writeTable(xml, *table, documentStyles, replaceNormal)) {
-                    error = message("有表格无法按 Word 模板导出。");
-                    return {};
-                }
-                previousWasList = false;
             }
+            if (!writeTable(xml, *table, documentStyles, replaceNormal)) {
+                error = message("有表格无法按 Word 模板导出。");
+                return {};
+            }
+            previousWasList = false;
             continue;
         }
-        const auto block = frameIt.currentBlock();
+        const auto block = item.block;
         if (!block.isValid()) continue;
+        if (TableEdit::isLayoutSpacer(block)) {
+            // 编辑器的表格布局占位段落不属于正文内容，导出时移除；仅保留分隔相邻表格或文末表格所需的空段落。
+            const bool previousTable = index > 0 && bodyItems.at(index - 1).table;
+            const bool nextTable = index + 1 < bodyItems.size() && bodyItems.at(index + 1).table;
+            const bool atEnd = index + 1 == bodyItems.size();
+            if (!previousTable || !(nextTable || atEnd)) continue;
+        }
         usedStyles.insert(exportedStyleId(block, documentStyles, replaceNormal));
         const bool isList = NoteStyles::styleOf(block) == Style::Checklist;
         if (isList && !previousWasList) {
