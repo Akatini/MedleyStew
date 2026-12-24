@@ -7,9 +7,11 @@
 #include <QListWidgetItem>
 #include <QPainter>
 #include <QStyledItemDelegate>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -500,7 +502,11 @@ ExpressionCompletionPopup::ExpressionCompletionPopup(QWidget* parent) : QFrame(p
     hintLabel_->setTextFormat(Qt::RichText);
     hintLabel_->setWordWrap(true);
     hintLabel_->setTextInteractionFlags(Qt::NoTextInteraction);
+    hintLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     hintLabel_->setContentsMargins(8, 6, 8, 6);
+    QFont hintFont = hintLabel_->font();
+    hintFont.setPixelSize(12);
+    hintLabel_->setFont(hintFont);
     hintLabel_->setFixedWidth(PopupWidth);
     hintLabel_->hide();
     layout->addWidget(hintLabel_);
@@ -563,12 +569,23 @@ void ExpressionCompletionPopup::setContent(const QList<ExpressionCompletionItem>
         row->setSizeHint(QSize(PopupWidth - 4, RowHeight));
     }
     const bool hasHint = hint.isValid();
+    int hintHeight = 0;
     hintLabel_->setVisible(hasHint);
     if (hasHint) {
-        hintLabel_->setText(hintHtml(hint));
+        const QString html = hintHtml(hint);
+        hintLabel_->setText(html);
+        hintLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         hintLabel_->setFixedWidth(PopupWidth);
+        QTextDocument document;
+        document.setDocumentMargin(0);
+        document.setDefaultFont(hintLabel_->font());
+        document.setTextWidth(PopupWidth - 16);
+        document.setHtml(html);
+        hintHeight = qMax(28, int(std::ceil(document.size().height())) + 12 + 4);
+        hintLabel_->setFixedHeight(hintHeight);
     } else {
         hintLabel_->clear();
+        hintLabel_->setFixedHeight(0);
     }
     const int visibleRows = qMin(items_.size(), VisibleRows);
     int listHeight = 0;
@@ -581,15 +598,7 @@ void ExpressionCompletionPopup::setContent(const QList<ExpressionCompletionItem>
         list_->setFixedHeight(0);
         list_->setVisible(false);
     }
-    int totalHeight = listHeight;
-    if (hasHint) {
-        layout()->invalidate();
-        layout()->activate();
-        const int hintHeight = qMax(30, hintLabel_->heightForWidth(PopupWidth) + 2);
-        hintLabel_->setFixedHeight(hintHeight);
-        totalHeight += hintHeight;
-    }
-    setFixedSize(PopupWidth, totalHeight);
+    setFixedSize(PopupWidth, hintHeight + listHeight);
 }
 
 void ExpressionCompletionPopup::clearContent()
