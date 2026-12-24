@@ -3,6 +3,8 @@
 #include <QTextCursor>
 #include <QTextFormat>
 
+class QTextBlock;
+class QTextDocument;
 class QTextTable;
 
 enum class TableOperation {
@@ -21,7 +23,10 @@ enum class TableOperation {
 namespace TableEdit {
 
 constexpr int ColumnAlignmentsProperty = QTextFormat::UserProperty + 44;
+constexpr int LayoutSpacerProperty = QTextFormat::UserProperty + 45;
 
+bool isLayoutSpacer(const QTextBlock& block);
+void hideLayoutSpacers(QTextDocument& document);
 bool canApply(const QTextCursor& cursor, TableOperation operation);
 QTextCursor apply(QTextCursor cursor, TableOperation operation);
 QList<int> columnAlignments(const QTextTable& table);

@@ -561,6 +561,7 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
     InlineFormat::clearProperties(charFormat);
     QTextBlockFormat format = block.blockFormat();
     format.clearProperty(DocumentImage::LegacyLayout);
+    format.clearProperty(TableEdit::LayoutSpacerProperty);
     format.setProperty(ParagraphStyle, static_cast<int>(style));
     format.setProperty(StyleId, id < 0 ? int(style) : id);
     format.setAlignment(settings ? settings->alignment : spec.alignment);
@@ -724,6 +725,7 @@ void populateItems(QTextDocument& document, const QList<BodyItem>& items, const 
             style == styles.cend() ? nullptr : &style.value());
     }
     cursor.endEditBlock();
+    TableEdit::hideLayoutSpacers(document);
     if (!keepHistory) {
         document.clearUndoRedoStacks();
     }

@@ -69,6 +69,9 @@ private:
     void paintTableGuides(QPainter& painter) const;
     QTextBlock firstBlockNear(int documentY) const;
     QPointF mousePositionOnPage(const QPointF& position) const;
+    QTextCursor fixLayoutSpacerCursor(const QTextCursor& cursor, const QTextCursor& previous,
+        const QPoint* mousePos = nullptr) const;
+    void redirectLayoutSpacerCursor(const QTextCursor& previous, const QPoint* mousePos = nullptr);
     QList<BreakMarker> visibleBreakMarkers(int scrollOffset) const;
     int paperWidth_;
     int paperHeight_;
@@ -78,6 +81,7 @@ private:
     int page_ = 0;
     bool showBreakMarkers_ = false;
     bool showTableGuides_ = true;
+    bool normalizingSpacer_ = false;
     const ProjectFiles& imageResources_;
     TableToolBar* tableToolBar_ = nullptr;
     ImageSelection imageSelection_;

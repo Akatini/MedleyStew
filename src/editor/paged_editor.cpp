@@ -106,6 +106,37 @@ protected:
     }
 };
 
+struct SpacerTableInfo {
+    QTextTable* table = nullptr;
+    bool beforeTable = false;
+    QTextBlock block;
+};
+
+SpacerTableInfo spacerTableInfo(const QTextBlock& block)
+{
+    SpacerTableInfo info;
+    if (!block.isValid() || !TableEdit::isLayoutSpacer(block)) return info;
+    auto* document = block.document();
+    if (!document) return info;
+    for (auto* frame : document->rootFrame()->childFrames()) {
+        auto* table = qobject_cast<QTextTable*>(frame);
+        if (!table) continue;
+        if (table->firstPosition() == block.position() + block.length()) {
+            info.table = table;
+            info.beforeTable = true;
+            info.block = block;
+            return info;
+        }
+        if (table->lastPosition() + 1 == block.position()) {
+            info.table = table;
+            info.beforeTable = false;
+            info.block = block;
+            return info;
+        }
+    }
+    return info;
+}
+
 }
 
 PagedEditor::PagedEditor(const ProjectFiles& imageResources)
@@ -352,24 +383,117 @@ QPointF PagedEditor::mousePositionOnPage(const QPointF& position) const
     return position;
 }
 
+QTextCursor PagedEditor::fixLayoutSpacerCursor(const QTextCursor& cursor, const QTextCursor& previous,
+    const QPoint* mousePos) const
+{
+    if (!cursor.document() || cursor.document() != document() || cursor.hasSelection()) return cursor;
+    const auto info = spacerTableInfo(cursor.block());
+    if (!info.table) return cursor;
+    const auto cellCursor = [](QTextTable* table, int row, int column, bool end) {
+        row = qBound(0, row, table->rows() - 1);
+        column = qBound(0, column, table->columns() - 1);
+        auto cell = table->cellAt(row, column);
+        if (!cell.isValid()) {
+            cell = table->cellAt(row, 0);
+        }
+        if (!cell.isValid()) return QTextCursor();
+        return end ? cell.lastCursorPosition() : cell.firstCursorPosition();
+    };
+    const auto columnForX = [&](int viewportX) {
+        const QRectF frame = document()->documentLayout()->frameBoundingRect(info.table);
+        const qreal fraction = qBound(0.0, (qreal(viewportX) - frame.left()) / qMax(1.0, frame.width()), 0.9999);
+        const auto constraints = info.table->format().columnWidthConstraints();
+        QList<qreal> weights;
+        qreal total = 0.0;
+        for (int column = 0; column < info.table->columns(); ++column) {
+            qreal weight = 1.0;
+            if (constraints.size() == info.table->columns()) {
+                const auto& constraint = constraints.at(column);
+                weight = constraint.type() == QTextLength::VariableLength ? 1.0 : qMax(0.01, constraint.rawValue());
+            }
+            weights.append(weight);
+            total += weight;
+        }
+        qreal cumulative = 0.0;
+        for (int column = 0; column < weights.size(); ++column) {
+            cumulative += weights.at(column) / qMax(0.01, total);
+            if (fraction < cumulative) return column;
+        }
+        return info.table->columns() - 1;
+    };
+    if (mousePos) {
+        const int row = info.beforeTable ? 0 : info.table->rows() - 1;
+        return cellCursor(info.table, row, columnForX(mousePos->x()), false);
+    }
+    const bool previousValid = previous.document() && previous.document() == document()
+        && previous.block().isValid() && !TableEdit::isLayoutSpacer(previous.block());
+    if (previousValid) {
+        auto* previousTable = previous.currentTable();
+        if (info.beforeTable) {
+            if (previousTable == info.table) {
+                for (auto block = info.block.previous(); block.isValid(); block = block.previous()) {
+                    if (TableEdit::isLayoutSpacer(block)) continue;
+                    QTextCursor target(block);
+                    target.movePosition(QTextCursor::EndOfBlock);
+                    return target;
+                }
+                return previous;
+            }
+            return cellCursor(info.table, 0, 0, false);
+        }
+        if (previousTable == info.table) {
+            for (auto block = info.block.next(); block.isValid(); block = block.next()) {
+                if (TableEdit::isLayoutSpacer(block)) continue;
+                return QTextCursor(block);
+            }
+            return previous;
+        }
+        return cellCursor(info.table, info.table->rows() - 1, info.table->columns() - 1, true);
+    }
+    if (info.beforeTable) {
+        return cellCursor(info.table, 0, 0, false);
+    }
+    return cellCursor(info.table, info.table->rows() - 1, info.table->columns() - 1, true);
+}
+
+void PagedEditor::redirectLayoutSpacerCursor(const QTextCursor& previous, const QPoint* mousePos)
+{
+    if (normalizingSpacer_) return;
+    const auto current = textCursor();
+    if (!TableEdit::isLayoutSpacer(current.block())) return;
+    const auto target = fixLayoutSpacerCursor(current, previous, mousePos);
+    if (!target.document() || target.document() != document()) return;
+    if (target.position() == current.position() && target.anchor() == current.anchor()) return;
+    normalizingSpacer_ = true;
+    setTextCursor(target);
+    normalizingSpacer_ = false;
+}
+
 bool PagedEditor::viewportEvent(QEvent* event)
 {
     const auto type = event->type();
     QTextCursor rightPressTarget;
     bool restoreRightPress = false;
+    QPoint mousePos;
+    bool normalizeMouseCursor = false;
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
         || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove) {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        mousePos = mouse->position().toPoint();
+        normalizeMouseCursor = !isReadOnly() && mouse->button() == Qt::LeftButton
+            && (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+                || type == QEvent::MouseButtonDblClick);
         if (type == QEvent::MouseMove) {
-            updateParagraphHover(mouse->buttons() == Qt::NoButton ? mouse->position().toPoint() : QPoint(-1, -1));
+            updateParagraphHover(mouse->buttons() == Qt::NoButton ? mousePos : QPoint(-1, -1));
         } else if (type == QEvent::MouseButtonRelease && mouse->buttons() == Qt::NoButton) {
-            updateParagraphHover(mouse->position().toPoint());
+            updateParagraphHover(mousePos);
         }
         if (!isReadOnly() && imageSelection_.mouseEvent(*mouse)) {
             return true;
         }
         if (type == QEvent::MouseButtonPress && mouse->button() == Qt::RightButton) {
-            const auto clicked = cursorForPosition(mouse->position().toPoint());
+            auto clicked = cursorForPosition(mousePos);
+            clicked = fixLayoutSpacerCursor(clicked, QTextCursor(), &mousePos);
             const auto current = textCursor();
             const bool insideSelection = current.hasSelection()
                 && clicked.position() >= current.selectionStart()
@@ -392,6 +516,9 @@ bool PagedEditor::viewportEvent(QEvent* event)
                 adjusted.setAccepted(mouse->isAccepted());
                 const bool handled = QTextEdit::viewportEvent(&adjusted);
                 mouse->setAccepted(adjusted.isAccepted());
+                if (normalizeMouseCursor) {
+                    redirectLayoutSpacerCursor(QTextCursor(), &mousePos);
+                }
                 return handled;
             }
         }
@@ -400,6 +527,9 @@ bool PagedEditor::viewportEvent(QEvent* event)
     const bool handled = QTextEdit::viewportEvent(event);
     if (restoreRightPress && rightPressTarget.document()) {
         setTextCursor(rightPressTarget);
+    }
+    if (normalizeMouseCursor) {
+        redirectLayoutSpacerCursor(QTextCursor(), &mousePos);
     }
     return handled;
 }
@@ -661,6 +791,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         return;
     }
     auto cursor = textCursor();
+    const QTextCursor beforeKey = cursor;
     if (event->key() == Qt::Key_Tab && cursor.currentTable()) {
         auto* table = cursor.currentTable();
         const bool backwards = event->modifiers().testFlag(Qt::ShiftModifier);
@@ -748,6 +879,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         && (DocumentImage::paragraphAlignment(first) || (first != last && DocumentImage::paragraphAlignment(last)));
     if (!updateAlignment && (!enter || (!beginsPage && nextStyleId < 0))) {
         QTextEdit::keyPressEvent(event);
+        redirectLayoutSpacerCursor(beforeKey);
         return;
     }
 
@@ -779,6 +911,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         verticalScrollBar()->setValue(scrollPosition);
         setTextCursor(next);
     }
+    redirectLayoutSpacerCursor(beforeKey);
 }
 
 namespace {
@@ -800,6 +933,7 @@ void PagedEditor::insertFromMimeData(const QMimeData* source)
 {
     if (const auto table = TableClipboard::read(*source)) {
         auto cursor = TableStyles::insertData(*document(), textCursor(), *table, TableStyles::defaultStyleId(*document()));
+        TableEdit::hideLayoutSpacers(*document());
         setTextCursor(cursor);
         return;
     }

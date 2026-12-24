@@ -695,6 +695,7 @@ QTextCursor TableStyles::insertData(QTextDocument& document, QTextCursor cursor,
     }
     applyStyle(*table, style, resolvedStyleId);
     cursor.endEditBlock();
+    TableEdit::hideLayoutSpacers(document);
     if (tableOut) *tableOut = table;
     return table->cellAt(0, 0).firstCursorPosition();
 }

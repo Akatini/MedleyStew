@@ -52,6 +52,56 @@ void adjustRemovedColumn(QTextTable* table, int at)
     table->setFormat(format);
 }
 
+void markLayoutSpacer(QTextBlock block)
+{
+    if (!block.isValid() || !block.text().isEmpty()) return;
+    auto blockFormat = block.blockFormat();
+    blockFormat.setTopMargin(0);
+    blockFormat.setBottomMargin(0);
+    blockFormat.setLeftMargin(0);
+    blockFormat.setRightMargin(0);
+    blockFormat.setTextIndent(0);
+    blockFormat.setLineHeight(0, QTextBlockFormat::FixedHeight);
+    blockFormat.setProperty(TableEdit::LayoutSpacerProperty, true);
+    QTextCursor cursor(block);
+    cursor.setBlockFormat(blockFormat);
+    QTextCharFormat charFormat;
+    charFormat.setFontPointSize(0.5);
+    cursor.setBlockCharFormat(charFormat);
+}
+
+}
+
+bool TableEdit::isLayoutSpacer(const QTextBlock& block)
+{
+    return block.isValid() && block.text().isEmpty()
+        && block.blockFormat().boolProperty(LayoutSpacerProperty);
+}
+
+void TableEdit::hideLayoutSpacers(QTextDocument& document)
+{
+    auto* root = document.rootFrame();
+    if (!root) return;
+    QTextBlock previousBlock;
+    bool followsTable = false;
+    for (auto it = root->begin(); !it.atEnd(); ++it) {
+        if (auto* frame = it.currentFrame()) {
+            const bool table = qobject_cast<QTextTable*>(frame) != nullptr;
+            if (table && previousBlock.isValid() && previousBlock.text().isEmpty()) {
+                markLayoutSpacer(previousBlock);
+            }
+            followsTable = table;
+            previousBlock = QTextBlock();
+            continue;
+        }
+        const auto block = it.currentBlock();
+        if (!block.isValid()) continue;
+        if (followsTable && block.text().isEmpty()) {
+            markLayoutSpacer(block);
+        }
+        followsTable = false;
+        previousBlock = block;
+    }
 }
 
 bool TableEdit::canApply(const QTextCursor& cursor, TableOperation operation)
@@ -133,6 +183,7 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
         NoteStyles::applyStyle(target, settings.base, {}, paragraphStyleId);
         target.setPosition(target.block().position());
         cursor.endEditBlock();
+        hideLayoutSpacers(*document);
         return target;
     }
     cursor.beginEditBlock();

@@ -1434,6 +1434,7 @@ void NotesWindow::insertTable()
     const auto inserted = TableStyles::insert(document, editor_->textCursor(), rows->value(), columns->value(),
         header->isChecked(), TableStyles::defaultStyleId(document));
     transaction.endEditBlock();
+    TableEdit::hideLayoutSpacers(document);
     editor_->setTextCursor(inserted);
     editor_->setFocus();
     updateStyleGallery();
