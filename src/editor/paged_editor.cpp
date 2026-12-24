@@ -879,6 +879,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         && (DocumentImage::paragraphAlignment(first) || (first != last && DocumentImage::paragraphAlignment(last)));
     if (!updateAlignment && (!enter || (!beginsPage && nextStyleId < 0))) {
         QTextEdit::keyPressEvent(event);
+        if (changesText) TableEdit::hideLayoutSpacers(*document());
         redirectLayoutSpacerCursor(beforeKey);
         return;
     }
@@ -911,6 +912,7 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         verticalScrollBar()->setValue(scrollPosition);
         setTextCursor(next);
     }
+    if (changesText) TableEdit::hideLayoutSpacers(*document());
     redirectLayoutSpacerCursor(beforeKey);
 }
 

@@ -52,9 +52,9 @@ void adjustRemovedColumn(QTextTable* table, int at)
     table->setFormat(format);
 }
 
-void markLayoutSpacer(QTextBlock block)
+void applyLayoutSpacerFormat(QTextCursor& cursor, QTextBlock block)
 {
-    if (!block.isValid() || !block.text().isEmpty()) return;
+    cursor.setPosition(block.position());
     auto blockFormat = block.blockFormat();
     blockFormat.setTopMargin(0);
     blockFormat.setBottomMargin(0);
@@ -63,7 +63,6 @@ void markLayoutSpacer(QTextBlock block)
     blockFormat.setTextIndent(0);
     blockFormat.setLineHeight(0, QTextBlockFormat::FixedHeight);
     blockFormat.setProperty(TableEdit::LayoutSpacerProperty, true);
-    QTextCursor cursor(block);
     cursor.setBlockFormat(blockFormat);
     QTextCharFormat charFormat;
     charFormat.setFontPointSize(0.5);
@@ -82,26 +81,49 @@ void TableEdit::hideLayoutSpacers(QTextDocument& document)
 {
     auto* root = document.rootFrame();
     if (!root) return;
-    QTextBlock previousBlock;
-    bool followsTable = false;
+    struct Item {
+        QTextBlock block;
+        bool table = false;
+    };
+    QList<Item> items;
     for (auto it = root->begin(); !it.atEnd(); ++it) {
         if (auto* frame = it.currentFrame()) {
-            const bool table = qobject_cast<QTextTable*>(frame) != nullptr;
-            if (table && previousBlock.isValid() && previousBlock.text().isEmpty()) {
-                markLayoutSpacer(previousBlock);
-            }
-            followsTable = table;
-            previousBlock = QTextBlock();
-            continue;
+            items.append({QTextBlock(), qobject_cast<QTextTable*>(frame) != nullptr});
+        } else if (auto block = it.currentBlock(); block.isValid()) {
+            items.append({block, false});
         }
-        const auto block = it.currentBlock();
-        if (!block.isValid()) continue;
-        if (followsTable && block.text().isEmpty()) {
-            markLayoutSpacer(block);
-        }
-        followsTable = false;
-        previousBlock = block;
     }
+    struct Change {
+        QTextBlock block;
+        bool makeSpacer = false;
+    };
+    QList<Change> changes;
+    for (int index = 0; index < items.size(); ++index) {
+        const auto& item = items.at(index);
+        if (item.table || !item.block.isValid()) continue;
+        const bool adjacent = (index > 0 && items.at(index - 1).table)
+            || (index + 1 < items.size() && items.at(index + 1).table);
+        if (adjacent && item.block.text().isEmpty()) {
+            if (!isLayoutSpacer(item.block)) changes.append({item.block, true});
+        } else if (isLayoutSpacer(item.block)) {
+            changes.append({item.block, false});
+        }
+    }
+    if (changes.isEmpty()) return;
+    QTextCursor transaction(&document);
+    transaction.joinPreviousEditBlock();
+    for (const auto& change : changes) {
+        if (!change.block.isValid()) continue;
+        if (change.makeSpacer) {
+            applyLayoutSpacerFormat(transaction, change.block);
+        } else {
+            transaction.setPosition(change.block.position());
+            const int styleId = NoteStyles::defaultStyleId(document);
+            const auto settings = NoteStyles::styleSettings(document, styleId);
+            NoteStyles::applyStyle(transaction, settings.base, {}, styleId);
+        }
+    }
+    transaction.endEditBlock();
 }
 
 bool TableEdit::canApply(const QTextCursor& cursor, TableOperation operation)

@@ -2788,6 +2788,9 @@ void NotesWindow::performEditorMenuAction(EditorMenuAction action)
         editor_->selectAll();
         break;
     }
+    if (action == EditorMenuAction::Cut || action == EditorMenuAction::Paste || action == EditorMenuAction::Delete) {
+        TableEdit::hideLayoutSpacers(*editor_->document());
+    }
     QTimer::singleShot(0, editor_, [this] { editor_->setFocus(); });
 }
 
