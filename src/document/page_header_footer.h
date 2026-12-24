@@ -26,7 +26,7 @@ enum class NumberFormat {
 };
 
 struct FooterScript {
-    QString expression = QStringLiteral("{PAGE_TEXT}");
+    QString expression = QStringLiteral("{PAGE}");
 
     bool isEmpty() const;
     bool operator==(const FooterScript&) const = default;

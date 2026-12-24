@@ -576,11 +576,15 @@ QString escapeFString(QString text)
     return text;
 }
 
-QString fieldExpression(const Fragment& fragment)
+QString fieldExpression(const Fragment& fragment, PageHeaderFooter::NumberFormat sectionFormat)
 {
     switch (fragment.kind) {
     case FragmentKind::Page:
-        if (fragment.formatSpec.isEmpty()) return QStringLiteral("{PAGE_TEXT}");
+        if (fragment.formatSpec.isEmpty()) {
+            if (sectionFormat == PageHeaderFooter::NumberFormat::LowerRoman) return QStringLiteral("{PAGE:roman}");
+            if (sectionFormat == PageHeaderFooter::NumberFormat::UpperRoman) return QStringLiteral("{PAGE:ROMAN}");
+            return QStringLiteral("{PAGE}");
+        }
         if (fragment.formatSpec == u"d") return QStringLiteral("{PAGE}");
         return QStringLiteral("{PAGE:%1}").arg(fragment.formatSpec);
     case FragmentKind::TotalPages:
@@ -602,7 +606,7 @@ bool zoneHasFields(const QList<Fragment>& zone)
     return std::ranges::any_of(zone, [](const Fragment& fragment) { return fragment.kind != FragmentKind::Text; });
 }
 
-QString zonePythonString(const QList<Fragment>& zone)
+QString zonePythonString(const QList<Fragment>& zone, PageHeaderFooter::NumberFormat sectionFormat)
 {
     if (!zoneHasFields(zone)) {
         QString text;
@@ -612,13 +616,13 @@ QString zonePythonString(const QList<Fragment>& zone)
     QString result = QStringLiteral("f\"");
     for (const auto& fragment : zone) {
         if (fragment.kind == FragmentKind::Text) result += escapeFString(fragment.text);
-        else result += fieldExpression(fragment);
+        else result += fieldExpression(fragment, sectionFormat);
     }
     result += u'"';
     return result;
 }
 
-QString zoneTemplate(const QList<Fragment>& zone)
+QString zoneTemplate(const QList<Fragment>& zone, PageHeaderFooter::NumberFormat sectionFormat)
 {
     QString result;
     for (const auto& fragment : zone) {
@@ -628,26 +632,26 @@ QString zoneTemplate(const QList<Fragment>& zone)
             text.replace(QChar(u'}'), QStringLiteral("}}"));
             result += text;
         } else {
-            result += fieldExpression(fragment);
+            result += fieldExpression(fragment, sectionFormat);
         }
     }
     return result.isEmpty() ? QStringLiteral("\"\"") : result;
 }
 
-QString layoutExpression(const ZonedContent& content)
+QString layoutExpression(const ZonedContent& content, PageHeaderFooter::NumberFormat sectionFormat)
 {
     QStringList parts;
-    if (zoneHasContent(content.left)) parts.append(QStringLiteral("left(%1)").arg(zonePythonString(content.left)));
-    if (zoneHasContent(content.middle)) parts.append(QStringLiteral("middle(%1)").arg(zonePythonString(content.middle)));
-    if (zoneHasContent(content.right)) parts.append(QStringLiteral("right(%1)").arg(zonePythonString(content.right)));
+    if (zoneHasContent(content.left)) parts.append(QStringLiteral("left(%1)").arg(zonePythonString(content.left, sectionFormat)));
+    if (zoneHasContent(content.middle)) parts.append(QStringLiteral("middle(%1)").arg(zonePythonString(content.middle, sectionFormat)));
+    if (zoneHasContent(content.right)) parts.append(QStringLiteral("right(%1)").arg(zonePythonString(content.right, sectionFormat)));
     return parts.isEmpty() ? QStringLiteral("left(\"\")") : parts.join(QStringLiteral(" + "));
 }
 
-QString contentExpression(const ZonedContent& content, bool layoutMode)
+QString contentExpression(const ZonedContent& content, bool layoutMode, PageHeaderFooter::NumberFormat sectionFormat)
 {
-    if (layoutMode) return layoutExpression(content);
-    if (!zoneHasFields(content.middle)) return zonePythonString(content.middle);
-    return zoneTemplate(content.middle);
+    if (layoutMode) return layoutExpression(content, sectionFormat);
+    if (!zoneHasFields(content.middle)) return zonePythonString(content.middle, sectionFormat);
+    return zoneTemplate(content.middle, sectionFormat);
 }
 
 QString joinConditional(const QString& whenTrue, const QString& condition, const QString& whenFalse)
@@ -812,9 +816,9 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
     for (int index = 0; index < parsed.sections.size(); ++index) {
         const auto& section = parsed.sections.at(index);
         const auto& zones = sectionZones.at(index);
-        const auto def = contentExpression(zones.defaultZone, layoutMode);
-        const auto first = contentExpression(zones.firstZone, layoutMode);
-        const auto even = contentExpression(zones.evenZone, layoutMode);
+        const auto def = contentExpression(zones.defaultZone, layoutMode, section.format);
+        const auto first = contentExpression(zones.firstZone, layoutMode, section.format);
+        const auto even = contentExpression(zones.evenZone, layoutMode, section.format);
         const bool evenDiffers = parsed.evenAndOdd && !sameZones(zones.evenZone, zones.defaultZone);
         const bool firstDiffers = section.titlePage && !sameZones(zones.firstZone, zones.defaultZone);
         QString expr;

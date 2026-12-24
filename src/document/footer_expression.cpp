@@ -12,7 +12,6 @@ const QStringList& variables()
 {
     static const QStringList names{
         QStringLiteral("PAGE"),
-        QStringLiteral("PAGE_TEXT"),
         QStringLiteral("PAGES"),
         QStringLiteral("INDEX"),
         QStringLiteral("SECTION"),
@@ -395,7 +394,7 @@ private:
                 node->boolean = false;
                 return node;
             }
-            if (!variables().contains(name)) {
+            if (!variables().contains(name) && name != u"PAGE_TEXT") {
                 fail(QStringLiteral("未知变量 %1；可用变量：%2")
                     .arg(quoted(name), variables().join(QStringLiteral("、"))), start);
                 return {};

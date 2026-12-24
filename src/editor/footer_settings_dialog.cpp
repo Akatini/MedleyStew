@@ -41,7 +41,7 @@ protected:
     void highlightBlock(const QString& text) override
     {
         static const QRegularExpression variables(
-            QStringLiteral("\\b(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\\b"));
+            QStringLiteral("\\b(?:SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\\b"));
         QTextCharFormat variableFormat;
         variableFormat.setForeground(QColor(QStringLiteral("#1d5b4d")));
         variableFormat.setFontWeight(QFont::Bold);
@@ -82,23 +82,22 @@ th { color: #34443d; text-align: left; }
 td, th { vertical-align: top; }
 </style>
 <b>写法</b><br>
-模板：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code>（默认居中）<br>
+模板：<code>第 {PAGE} 页 / 共 {PAGES} 页</code>（默认居中）<br>
 布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code>，可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
 格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>、<code>{PAGE + 4}</code><br>
-条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+条件：<code>{"封面" if INDEX == 0 else f"第 {PAGE} 页"}</code><br>
 运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
 也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
 <b>常用例子</b><br>
-首页封面：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+首页封面：<code>{"封面" if INDEX == 0 else f"第 {PAGE} 页"}</code><br>
 奇数页靠左、偶数页靠右：<br>
-<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
-左右分布：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
-每节首页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code><br><br>
+<code>left(f"奇 {PAGE}") if PAGE % 2 else right(f"偶 {PAGE}")</code><br>
+左右分布：<code>left(f"第 {PAGE} 页") + right(f"共 {PAGES} 页")</code><br>
+每节首页特殊：<code>{"节首 " if SECTION_PAGE_INDEX == 0 else ""}第 {PAGE} 页</code><br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="2">
 <tr><th>变量</th><th>含义 / 示例</th></tr>
 <tr><td><code>PAGE</code></td><td>当前逻辑页码数值（如 3；即使显示为 iii，数值仍是 3）；<code>{PAGE}</code> → 3</td></tr>
-<tr><td><code>PAGE_TEXT</code></td><td>当前页码按本节格式得到的显示文本：默认与 PAGE 相同（<code>3</code>），从 Word 导入或旧文档带罗马页码等格式时显示为 <code>iii</code>；也可直接用 <code>{PAGE:roman}</code> / <code>{PAGE:ROMAN}</code> 指定格式</td></tr>
 <tr><td><code>PAGES</code></td><td>文档总页数；<code>共 {PAGES} 页</code></td></tr>
 <tr><td><code>INDEX</code></td><td>物理页下标，从 0 开始跨节连续；<code>{INDEX}</code> → 0, 1, 2</td></tr>
 <tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始；<code>第 {SECTION} 节</code></td></tr>
@@ -124,7 +123,7 @@ public:
         setLineWrapMode(QTextEdit::NoWrap);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页\n或：left(\"奇 \" + PAGE_TEXT) if PAGE % 2 else right(\"偶 \" + PAGE_TEXT)"));
+        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页\n或：left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")"));
         new VariableHighlighter(document());
     }
 
@@ -465,18 +464,18 @@ void FooterSettingsDialog::rebuildPresetCombo()
         const char* expression;
     };
     static const Preset builtIns[] = {
-        {"页码", "{PAGE_TEXT}"},
-        {"第 X 页", "第 {PAGE_TEXT} 页"},
-        {"第 X 页 / 共 Y 页", "第 {PAGE_TEXT} 页 / 共 {PAGES} 页"},
-        {"X / Y", "{PAGE_TEXT} / {PAGES}"},
+        {"页码", "{PAGE}"},
+        {"第 X 页", "第 {PAGE} 页"},
+        {"第 X 页 / 共 Y 页", "第 {PAGE} 页 / 共 {PAGES} 页"},
+        {"X / Y", "{PAGE} / {PAGES}"},
         {"大写罗马页码", "{PAGE:ROMAN}"},
         {"小写罗马页码", "{PAGE:roman}"},
-        {"本节页码", "第 {PAGE_TEXT} 页 / 共 {SECTION_PAGES} 页"},
-        {"节与页码", "第 {SECTION} 节 · 第 {PAGE_TEXT} 页"},
-        {"首页封面", "{\"封面\" if INDEX == 0 else \"第 \" + PAGE_TEXT + \" 页\"}"},
-        {"首页空白", "{\"\" if INDEX == 0 else PAGE_TEXT}"},
-        {"奇偶左右", "left(\"奇 \" + PAGE_TEXT) if PAGE % 2 else right(\"偶 \" + PAGE_TEXT)"},
-        {"左右分布", "left(\"第 \" + PAGE_TEXT + \" 页\") + right(f\"共 {PAGES} 页\")"},
+        {"本节页码", "第 {PAGE} 页 / 共 {SECTION_PAGES} 页"},
+        {"节与页码", "第 {SECTION} 节 · 第 {PAGE} 页"},
+        {"首页封面", "{\"封面\" if INDEX == 0 else f\"第 {PAGE} 页\"}"},
+        {"首页空白", "{\"\" if INDEX == 0 else f\"{PAGE}\"}"},
+        {"奇偶左右", "left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")"},
+        {"左右分布", "left(f\"第 {PAGE} 页\") + right(f\"共 {PAGES} 页\")"},
         {"共 N 页", "共 {PAGES} 页"},
     };
     const auto addPreset = [&](const QString& label, const QString& expression) {
