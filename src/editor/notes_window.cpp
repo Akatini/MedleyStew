@@ -965,9 +965,15 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QLabel#footerWordStatus[state="error"] { color: #b03d32; background: #fff2ef; border-color: #e0b0aa; }
         QLabel#footerSummary { color: #506962; font-size: 12px; }
+        QLabel#pageToolbarGroupLabel { color: #506962; font-size: 12px; }
+        QFrame#pageToolbarDivider { background: #dbe4de; }
+        QLabel#pageHeaderPlaceholder {
+            background: #eef3ef; color: #6e7d74; border: 1px solid #dbe4de;
+            border-radius: 6px; padding: 4px 12px; font-size: 13px;
+        }
         QPushButton#footerSettingsButton {
-            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
-            border-radius: 5px; padding: 4px 12px; font-size: 12px;
+            background: #fffefa; color: #253431; border: 1px solid #b8cbc0;
+            border-radius: 6px; padding: 4px 12px; font-size: 13px;
         }
         QPushButton#footerSettingsButton:hover { background: #eaf1ec; }
         QPushButton#footerSettingsButton:focus { border-color: #528475; }

@@ -16,19 +16,40 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     layout->setContentsMargins(18, 7, 18, 8);
     layout->setSpacing(8);
 
-    auto* title = new QLabel(tr("页眉页脚"), this);
-    title->setObjectName(QStringLiteral("pagePanelTitle"));
-    auto* headerHint = new QLabel(tr("页眉：暂未启用（本版预留）"), this);
-    headerHint->setObjectName(QStringLiteral("pagePanelHint"));
+    layout->setSpacing(9);
+
+    auto addGroup = [this, layout](const QString& title) {
+        auto* group = new QWidget(this);
+        auto* groupLayout = new QVBoxLayout(group);
+        groupLayout->setContentsMargins(0, 0, 0, 0);
+        groupLayout->setSpacing(3);
+        auto* label = new QLabel(title, group);
+        label->setObjectName(QStringLiteral("pageToolbarGroupLabel"));
+        groupLayout->addWidget(label);
+        auto* row = new QHBoxLayout;
+        row->setSpacing(4);
+        groupLayout->addLayout(row);
+        layout->addWidget(group);
+        return row;
+    };
+
+    auto* headerRow = addGroup(tr("页眉"));
+    auto* headerState = new QLabel(tr("暂未启用（本版预留）"), this);
+    headerState->setObjectName(QStringLiteral("pageHeaderPlaceholder"));
+    headerRow->addWidget(headerState);
+
+    auto* divider = new QFrame(this);
+    divider->setObjectName(QStringLiteral("pageToolbarDivider"));
+    divider->setFixedWidth(1);
+    layout->addWidget(divider);
+
+    auto* footerRow = addGroup(tr("页脚"));
     auto* settingsButton = new QPushButton(tr("页脚设置…"), this);
     settingsButton->setObjectName(QStringLiteral("footerSettingsButton"));
     settingsButton->setCursor(Qt::PointingHandCursor);
     settingsButton->setToolTip(tr("打开页脚设置窗口"));
-
-    layout->addWidget(title);
+    footerRow->addWidget(settingsButton);
     layout->addStretch();
-    layout->addWidget(headerHint);
-    layout->addWidget(settingsButton);
     connect(settingsButton, &QPushButton::clicked, this, &PageHeaderFooterPanel::openSettings);
 }
 
