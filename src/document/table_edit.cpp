@@ -77,6 +77,35 @@ bool TableEdit::isLayoutSpacer(const QTextBlock& block)
         && block.blockFormat().boolProperty(LayoutSpacerProperty);
 }
 
+namespace {
+
+bool blockNeighborsTable(const QTextBlock& target, bool before)
+{
+    auto* document = target.document();
+    if (!document || !target.isValid()) return false;
+    struct Item {
+        QTextBlock block;
+        bool table = false;
+    };
+    QList<Item> items;
+    for (auto it = document->rootFrame()->begin(); !it.atEnd(); ++it) {
+        if (auto* frame = it.currentFrame()) {
+            items.append({QTextBlock(), qobject_cast<QTextTable*>(frame) != nullptr});
+        } else if (auto block = it.currentBlock(); block.isValid()) {
+            items.append({block, false});
+        }
+    }
+    for (int index = 0; index < items.size(); ++index) {
+        if (items.at(index).table || !items.at(index).block.isValid()) continue;
+        if (items.at(index).block.position() != target.position()) continue;
+        const int other = index + (before ? -1 : 1);
+        return other >= 0 && other < items.size() && items.at(other).table;
+    }
+    return false;
+}
+
+}
+
 void TableEdit::hideLayoutSpacers(QTextDocument& document)
 {
     auto* root = document.rootFrame();
@@ -198,14 +227,30 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
                 content.insertBlock(content.block().blockFormat());
                 target = QTextCursor(content.block().previous());
             }
-            target.movePosition(QTextCursor::EndOfBlock);
         }
+        if (blockNeighborsTable(target.block(), true)) {
+            QTextCursor inserted(document);
+            inserted.setPosition(target.block().position());
+            inserted.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+            target = inserted;
+        }
+        if (blockNeighborsTable(target.block(), false)) {
+            QTextCursor inserted(document);
+            inserted.setPosition(target.block().position());
+            inserted.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+            target = QTextCursor(inserted.block().previous());
+        }
+        target.movePosition(QTextCursor::EndOfBlock);
         const int paragraphStyleId = NoteStyles::defaultStyleId(*document);
         const auto settings = NoteStyles::styleSettings(*document, paragraphStyleId);
         NoteStyles::applyStyle(target, settings.base, {}, paragraphStyleId);
         target.setPosition(target.block().position());
         cursor.endEditBlock();
         hideLayoutSpacers(*document);
+        if (TableEdit::isLayoutSpacer(target.block())) {
+            target.setPosition(target.block().position());
+            NoteStyles::applyStyle(target, settings.base, {}, paragraphStyleId);
+        }
         return target;
     }
     cursor.beginEditBlock();
