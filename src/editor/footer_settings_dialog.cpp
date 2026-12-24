@@ -1,4 +1,5 @@
 #include "footer_settings_dialog.h"
+#include "page_script_guide.h"
 #include "settings/user_settings.h"
 
 #include <QAbstractItemView>
@@ -6,7 +7,6 @@
 #include <QComboBox>
 #include <QCursor>
 #include <QEvent>
-#include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -17,7 +17,6 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -71,46 +70,6 @@ protected:
         }
     }
 };
-
-QString helpHtml()
-{
-    return QStringLiteral(R"html(
-<style>
-body { color: #253431; font-size: 12px; }
-code { background: #eef3ef; color: #1d5b4d; }
-th { color: #34443d; text-align: left; }
-td, th { vertical-align: top; }
-</style>
-<b>写法</b>（页眉、页脚通用）<br>
-模板：<code>第 {PAGE} 页 / 共 {PAGES} 页</code>（默认居中）<br>
-布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code>，可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
-格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>、<code>{PAGE + 4}</code><br>
-线条：<code>line_above(内容[, 粗细, 颜色])</code> / <code>line_below(...)</code>，只能放在整个表达式最外层；粗细单位为 pt，颜色如 <code>"#7a8a82"</code><br>
-条件：<code>{"封面" if INDEX == 0 else f"第 {PAGE} 页"}</code><br>
-运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
-也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
-<b>常用例子</b><br>
-首页封面：<code>{"封面" if INDEX == 0 else f"第 {PAGE} 页"}</code><br>
-奇数页靠左、偶数页靠右：<br>
-<code>left(f"奇 {PAGE}") if PAGE % 2 else right(f"偶 {PAGE}")</code><br>
-左右分布：<code>left(f"第 {PAGE} 页") + right(f"共 {PAGES} 页")</code><br>
-每节首页特殊：<code>{"节首 " if SECTION_PAGE_INDEX == 0 else ""}第 {PAGE} 页</code><br>
-页眉下划线：<code>line_below(left(f"第 {PAGE} 页") + right("文档标题"))</code><br>
-页脚上划线：<code>line_above(f"第 {PAGE} 页 / 共 {PAGES} 页", 0.75, "#7a8a82")</code><br><br>
-<b>可用变量</b><br>
-<table border="1" cellspacing="0" cellpadding="2">
-<tr><th>变量</th><th>含义 / 示例</th></tr>
-<tr><td><code>PAGE</code></td><td>当前逻辑页码数值（如 3；即使显示为 iii，数值仍是 3）；<code>{PAGE}</code> → 3</td></tr>
-<tr><td><code>PAGES</code></td><td>文档总页数；<code>共 {PAGES} 页</code></td></tr>
-<tr><td><code>INDEX</code></td><td>物理页下标，从 0 开始跨节连续；<code>{INDEX}</code> → 0, 1, 2</td></tr>
-<tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始；<code>第 {SECTION} 节</code></td></tr>
-<tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始；<code>{SECTION_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTIONS</code></td><td>文档总节数；<code>共 {SECTIONS} 节</code></td></tr>
-<tr><td><code>SECTION_PAGE_INDEX</code></td><td>当前页在本节内的页下标，从 0 开始；<code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTION_PAGES</code></td><td>当前节总页数；<code>本节共 {SECTION_PAGES} 页</code></td></tr>
-</table>
-)html");
-}
 
 }
 
@@ -331,10 +290,10 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
         .arg(qBound(1, sectionIndex + 1, qMax(1, sectionCount))).arg(qMax(1, sectionCount)));
     helpToggle_ = new QToolButton(this);
     helpToggle_->setObjectName(QStringLiteral("footerHelpToggle"));
-    helpToggle_->setText(tr("变量、语法与示例 ?"));
+    helpToggle_->setText(tr("变量、语法与示例…"));
     helpToggle_->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    helpToggle_->setCheckable(true);
     helpToggle_->setCursor(Qt::PointingHandCursor);
+    helpToggle_->setToolTip(tr("在独立窗口中查看全部函数、变量、用法与效果"));
     headerRow->addWidget(sectionInfo_);
     headerRow->addStretch();
     headerRow->addWidget(helpToggle_);
@@ -380,28 +339,6 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
     preview_ = new FooterPreviewWidget(this);
     layout->addWidget(preview_);
 
-    helpPanel_ = new QFrame(this);
-    helpPanel_->setObjectName(QStringLiteral("footerHelpPanel"));
-    auto* helpOuter = new QVBoxLayout(helpPanel_);
-    helpOuter->setContentsMargins(4, 4, 4, 4);
-    auto* helpScroll = new QScrollArea(helpPanel_);
-    helpScroll->setObjectName(QStringLiteral("footerHelpScroll"));
-    helpScroll->setFrameShape(QFrame::NoFrame);
-    helpScroll->setWidgetResizable(true);
-    helpScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    helpScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    helpScroll->setFixedHeight(250);
-    helpLabel_ = new QLabel(helpHtml(), helpScroll);
-    helpLabel_->setObjectName(QStringLiteral("footerHelpLabel"));
-    helpLabel_->setTextFormat(Qt::RichText);
-    helpLabel_->setWordWrap(false);
-    helpLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    helpLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    helpScroll->setWidget(helpLabel_);
-    helpOuter->addWidget(helpScroll);
-    helpPanel_->hide();
-    layout->addWidget(helpPanel_);
-
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(8);
     buttons->addStretch();
@@ -428,10 +365,7 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
     });
     connect(savePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::saveCurrentPreset);
     connect(deletePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::deletePreset);
-    connect(helpToggle_, &QToolButton::toggled, this, [this](bool checked) {
-        helpPanel_->setVisible(checked);
-        adjustSize();
-    });
+    connect(helpToggle_, &QToolButton::clicked, this, &FooterSettingsDialog::openGuide);
     connect(cancelButton_, &QPushButton::clicked, this, &QDialog::reject);
     connect(okButton_, &QPushButton::clicked, this, &QDialog::accept);
 
@@ -579,6 +513,12 @@ void FooterSettingsDialog::deletePreset()
         UserSettings::instance().removeFooterPreset(name);
     }
     rebuildPresetCombo();
+}
+
+void FooterSettingsDialog::openGuide()
+{
+    PageScriptGuideDialog dialog(this);
+    dialog.exec();
 }
 
 std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent,

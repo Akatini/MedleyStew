@@ -8,7 +8,6 @@
 #include <optional>
 
 class QComboBox;
-class QFrame;
 class QLabel;
 class QPushButton;
 class QToolButton;
@@ -34,6 +33,7 @@ private:
     void applyPresetExpression(const QString& expression);
     void saveCurrentPreset();
     void deletePreset();
+    void openGuide();
 
     FooterExpressionEdit* expression_ = nullptr;
     FooterPreviewWidget* preview_ = nullptr;
@@ -47,8 +47,6 @@ private:
     PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
     int start_ = 0;
     QToolButton* helpToggle_ = nullptr;
-    QFrame* helpPanel_ = nullptr;
-    QLabel* helpLabel_ = nullptr;
     QPushButton* okButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;
     bool hasError_ = false;

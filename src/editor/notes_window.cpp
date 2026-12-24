@@ -1043,10 +1043,26 @@ NotesWindow::NotesWindow(QWidget* parent)
             border-radius: 9px; padding: 2px 9px; font-size: 12px;
         }
         QToolButton#footerHelpToggle:hover, QToolButton#footerHelpToggle:checked { background: #eaf1ec; }
-        QFrame#footerHelpPanel { background: #fffefa; border: 1px solid #dbe4de; border-radius: 6px; }
-        QScrollArea#footerHelpScroll { background: #fffefa; }
-        QScrollArea#footerHelpScroll > QWidget > QWidget { background: #fffefa; }
-        QLabel#footerHelpLabel { background: #fffefa; color: #253431; }
+        QDialog#pageScriptGuideDialog { background: #f8faf8; }
+        QLabel#guideSidebarTitle { color: #253431; font-size: 16px; font-weight: 600; }
+        QLabel#guideSidebarSubtitle { color: #6e7d74; font-size: 12px; }
+        QListWidget#guideNav {
+            background: #f1f6f2; color: #34443d; border: 1px solid #dbe4de;
+            border-radius: 8px; padding: 5px; font-size: 13px; outline: 0;
+        }
+        QListWidget#guideNav::item { border-radius: 5px; padding: 7px 10px; }
+        QListWidget#guideNav::item:hover { background: #e7f0ea; }
+        QListWidget#guideNav::item:selected { background: #dcebe2; color: #1d5b4d; font-weight: 600; }
+        QTextBrowser#guideDocument {
+            background: #fffefa; color: #253431; border: 1px solid #dbe4de;
+            border-radius: 8px; padding: 8px 14px; font-size: 13px;
+            selection-background-color: #d8eae0; selection-color: #17352b;
+        }
+        QPushButton#guideCloseButton {
+            background: #2d6454; color: #ffffff; border: 1px solid #2d6454;
+            border-radius: 6px; padding: 5px 18px; font-size: 13px;
+        }
+        QPushButton#guideCloseButton:hover { background: #336c5d; }
         QWidget#pageHeaderFooter QComboBox, QWidget#pageHeaderFooter QSpinBox,
         QDialog#footerSettingsDialog QComboBox, QDialog#footerSettingsDialog QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
