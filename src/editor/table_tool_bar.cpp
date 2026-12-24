@@ -172,15 +172,15 @@ TableToolBar::TableToolBar(QWidget* parent)
             background: transparent;
             padding: 0;
         }
-        QToolButton#tableToolButton:hover { background: #eaf1ec; }
-        QToolButton#tableToolButton:pressed { background: #dce9e0; }
+        QToolButton#tableToolButton:hover { background: transparent; }
+        QToolButton#tableToolButton:pressed { background: #e6eeea; }
         QToolButton#tableAlignButton {
             border: 1px solid transparent;
             border-radius: 5px;
             background: transparent;
             padding: 0;
         }
-        QToolButton#tableAlignButton:hover { background: #eaf1ec; }
+        QToolButton#tableAlignButton:hover { background: transparent; }
         QToolButton#tableAlignButton:checked {
             background: #e6eeea; border-color: #d5e3db;
         }
