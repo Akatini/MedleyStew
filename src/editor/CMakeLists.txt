@@ -1,0 +1,64 @@
+set(MEDLEY_EDITOR_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/latex_source_editor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/latex_source_editor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/editor_menu_actions.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/editor_menu_actions.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_context_menu.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_context_menu.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_selection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_selection.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_size_controls.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_size_controls.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_tool_window.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_tool_window.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/inline_color_palette.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/inline_color_palette.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/inline_context_menu.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/inline_context_menu.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/picture_style_dialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/picture_style_dialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notes_window.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notes_window.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/page_navigation.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/style_dialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/style_dialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_style_dialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_style_dialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_tool_bar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_tool_bar.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_highlight.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_highlight.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_palette.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_palette.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tool_pane_dock.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tool_pane_dock.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tool_pane.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tool_pane.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/style_card_list.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/style_card_list.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/paged_editor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/paged_editor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/view_zoom.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/view_zoom.h
+)
+
+# Editor sources needed by the headless round-trip UI test.
+set(MEDLEY_EDITOR_TEST_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_clipboard.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_selection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/image_selection.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/paged_editor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/paged_editor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_highlight.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/paragraph_hover_highlight.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_tool_bar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/table_tool_bar.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/view_zoom.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/view_zoom.h
+)
+
+set(MEDLEY_EDITOR_SOURCES "${MEDLEY_EDITOR_SOURCES}" PARENT_SCOPE)
+set(MEDLEY_EDITOR_TEST_SOURCES "${MEDLEY_EDITOR_TEST_SOURCES}" PARENT_SCOPE)

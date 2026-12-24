@@ -6,97 +6,9 @@ find_package(libzip CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
 
-set(medley_document_sources
-    src/document/document_break.cpp
-    src/document/document_break.h
-    src/document/document_image.cpp
-    src/document/document_image.h
-    src/document/image_size.cpp
-    src/document/image_size.h
-    src/document/image_styles.cpp
-    src/document/image_styles.h
-    src/document/inline_format.cpp
-    src/document/inline_format.h
-    src/document/note_styles.cpp
-    src/document/note_styles.h
-    src/document/paragraph_layout.cpp
-    src/document/paragraph_layout.h
-    src/document/project_files.h
-    src/document/style_order.h
-    src/document/table_clipboard.cpp
-    src/document/table_clipboard.h
-    src/document/table_content.h
-    src/document/table_edit.cpp
-    src/document/table_edit.h
-    src/document/table_styles.cpp
-    src/document/table_styles.h
-    src/formats/latex_project.cpp
-    src/formats/latex_project.h
-    src/formats/medley_file.cpp
-    src/formats/medley_file.h
-    src/formats/project_storage.cpp
-    src/formats/project_storage.h
-    src/formats/word_note.cpp
-    src/formats/word_note.h
-    src/formats/word_images.cpp
-    src/formats/word_images.h
-)
+add_subdirectory(src)
 
-qt_add_executable(MedleyStew WIN32
-    src/app/main.cpp
-    ${medley_document_sources}
-    src/editor/latex_source_editor.cpp
-    src/editor/latex_source_editor.h
-    src/editor/editor_menu_actions.cpp
-    src/editor/editor_menu_actions.h
-    src/editor/image_clipboard.cpp
-    src/editor/image_clipboard.h
-    src/editor/image_context_menu.cpp
-    src/editor/image_context_menu.h
-    src/editor/image_selection.cpp
-    src/editor/image_selection.h
-    src/editor/image_size_controls.cpp
-    src/editor/image_size_controls.h
-    src/editor/image_tool_window.cpp
-    src/editor/image_tool_window.h
-    src/editor/inline_color_palette.cpp
-    src/editor/inline_color_palette.h
-    src/editor/inline_context_menu.cpp
-    src/editor/inline_context_menu.h
-    src/editor/picture_style_dialog.cpp
-    src/editor/picture_style_dialog.h
-    src/editor/notes_window.cpp
-    src/editor/notes_window.h
-    src/editor/page_navigation.h
-    src/editor/style_dialog.cpp
-    src/editor/style_dialog.h
-    src/editor/table_style_dialog.cpp
-    src/editor/table_style_dialog.h
-    src/editor/table_tool_bar.cpp
-    src/editor/table_tool_bar.h
-    src/editor/paragraph_hover_highlight.cpp
-    src/editor/paragraph_hover_highlight.h
-    src/editor/paragraph_hover_palette.cpp
-    src/editor/paragraph_hover_palette.h
-    src/editor/tool_pane_dock.cpp
-    src/editor/tool_pane_dock.h
-    src/editor/tool_pane.cpp
-    src/editor/tool_pane.h
-    src/editor/style_card_list.cpp
-    src/editor/style_card_list.h
-    src/editor/paged_editor.cpp
-    src/editor/paged_editor.h
-    src/editor/view_zoom.cpp
-    src/editor/view_zoom.h
-    src/latex/latex_compiler.cpp
-    src/latex/latex_compiler.h
-    src/review/review_pane.cpp
-    src/review/review_pane.h
-    src/settings/settings_dialog.cpp
-    src/settings/settings_dialog.h
-    src/settings/user_settings.cpp
-    src/settings/user_settings.h
-)
+qt_add_executable(MedleyStew WIN32 ${MEDLEY_SOURCES})
 qt_add_resources(MedleyStew example
     PREFIX "/"
     BASE assets
@@ -123,11 +35,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp ${medley_document_sources}
-        src/editor/image_selection.cpp src/editor/image_clipboard.cpp
-        src/editor/paged_editor.cpp src/editor/paged_editor.h src/editor/paragraph_hover_highlight.cpp
-        src/editor/paragraph_hover_highlight.h src/editor/table_tool_bar.cpp src/editor/table_tool_bar.h src/editor/view_zoom.cpp
-        src/settings/user_settings.cpp)
+    qt_add_executable(MedleyStewWordRoundTrip tests/word_image_round_trip.cpp
+        ${MEDLEY_DOCUMENT_SOURCES}
+        ${MEDLEY_FORMATS_SOURCES}
+        ${MEDLEY_EDITOR_TEST_SOURCES}
+        ${MEDLEY_USER_SETTINGS_SOURCES})
     target_compile_features(MedleyStewWordRoundTrip PRIVATE cxx_std_20)
     target_include_directories(MedleyStewWordRoundTrip PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(MedleyStewWordRoundTrip PRIVATE Qt6::Widgets libzip::zip ZLIB::ZLIB)
