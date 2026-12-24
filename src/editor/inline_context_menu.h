@@ -12,7 +12,6 @@
 class InlineColorPalette;
 class QPushButton;
 class QLabel;
-class QHBoxLayout;
 class QTimer;
 enum class TableOperation;
 
@@ -49,20 +48,23 @@ private:
     void openTablePanel();
     void closeTablePanel();
     void closeHoverPanelsIfOutside();
-    void placeSideColumn(QWidget* column, const QPoint& menuTopLeft);
-    void adjustPopupGeometry(const QPoint& menuTopLeft);
+    void updatePopupLayout(const QPoint& menuTopLeft);
+    enum class SidePreference { Auto, Left, Right };
     QIcon chipIcon(bool background, const QColor& color) const;
     void updateButtonStyle(QWidget* widget);
 
     InlineFormatState state_;
-    QHBoxLayout* rootLayout_ = nullptr;
     QWidget* menuPanel_ = nullptr;
+    QWidget* activeSide_ = nullptr;
+    SidePreference sidePreference_ = SidePreference::Auto;
     InlineColorPalette* palette_ = nullptr;
     QWidget* paletteColumn_ = nullptr;
     QWidget* tableColumn_ = nullptr;
     QPushButton* tableButton_ = nullptr;
     QWidget* tablePanel_ = nullptr;
     QTimer* hoverTimer_ = nullptr;
+    QTimer* paletteSwitchTimer_ = nullptr;
+    bool pendingPaletteTextColor_ = true;
     QPushButton* textColorButton_ = nullptr;
     QPushButton* backgroundButton_ = nullptr;
     QPushButton* clearButton_ = nullptr;

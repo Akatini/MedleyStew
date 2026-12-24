@@ -90,6 +90,18 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
     hoverTimer_->setSingleShot(true);
     hoverTimer_->setInterval(140);
     connect(hoverTimer_, &QTimer::timeout, this, &InlineContextMenu::closeHoverPanelsIfOutside);
+    paletteSwitchTimer_ = new QTimer(this);
+    paletteSwitchTimer_->setSingleShot(true);
+    paletteSwitchTimer_->setInterval(300);
+    connect(paletteSwitchTimer_, &QTimer::timeout, this, [this] {
+        QWidget* trigger = pendingPaletteTextColor_ ? textColorButton_ : backgroundButton_;
+        const QPoint cursor = QCursor::pos();
+        const bool onTrigger = trigger && trigger->isVisible()
+            && trigger->rect().contains(trigger->mapFromGlobal(cursor));
+        if (onTrigger && state_.hasSelection) {
+            openPalette(pendingPaletteTextColor_);
+        }
+    });
     for (QWidget* widget : {static_cast<QWidget*>(textColorButton_), static_cast<QWidget*>(backgroundButton_),
                             static_cast<QWidget*>(palette_), static_cast<QWidget*>(tableButton_), tablePanel_}) {
         if (widget) widget->installEventFilter(this);
@@ -99,12 +111,6 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
 
 void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable)
 {
-    auto* root = new QHBoxLayout(this);
-    rootLayout_ = root;
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(8);
-    root->setAlignment(Qt::AlignTop);
-
     paletteColumn_ = new QWidget(this);
     auto* paletteLayout = new QVBoxLayout(paletteColumn_);
     paletteLayout->setContentsMargins(0, 0, 0, 0);
@@ -114,7 +120,6 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
     paletteLayout->addWidget(palette_);
     paletteLayout->addStretch();
     paletteColumn_->hide();
-    root->addWidget(paletteColumn_, 0, Qt::AlignTop);
     if (inTable) {
         tableColumn_ = new QWidget(this);
         auto* tableColumnLayout = new QVBoxLayout(tableColumn_);
@@ -160,7 +165,6 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
         tableColumnLayout->addWidget(tablePanel);
         tableColumnLayout->addStretch();
         tableColumn_->hide();
-        root->addWidget(tableColumn_, 0, Qt::AlignTop);
     }
     connect(palette_, &InlineColorPalette::colorSelected, this, [this](const QColor& color) {
         if (paletteTextColor_) emit textColorRequested(color);
@@ -179,7 +183,6 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
     menuPanel->setObjectName(QStringLiteral("inlineMenuPanel"));
     menuPanel->setAttribute(Qt::WA_StyledBackground, true);
     menuPanel->setFixedWidth(278);
-    root->addWidget(menuPanel, 0, Qt::AlignTop);
 
     auto* layout = new QVBoxLayout(menuPanel);
     layout->setContentsMargins(6, 6, 6, 6);
@@ -419,8 +422,14 @@ void InlineContextMenu::setHistoryState(bool canUndo, bool canRedo)
 void InlineContextMenu::showAt(const QPoint& globalPos)
 {
     anchor_ = globalPos;
-    layout()->activate();
-    const QSize size = layout()->totalSizeHint();
+    activeSide_ = nullptr;
+    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
+    if (paletteColumn_) paletteColumn_->hide();
+    if (tableColumn_) tableColumn_->hide();
+    menuPanel_->layout()->activate();
+    menuPanel_->resize(menuPanel_->sizeHint());
+    const QSize size = menuPanel_->size();
+    menuPanel_->move(0, 0);
     resize(size);
     QRect target(globalPos, size);
     const QScreen* screen = QGuiApplication::screenAt(globalPos);
@@ -448,21 +457,22 @@ void InlineContextMenu::openPalette(bool textColor)
         return;
     }
     const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
+    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
     if (tableColumn_ && tableColumn_->isVisible()) {
         tableColumn_->hide();
         tableButton_->setProperty("open", false);
         updateButtonStyle(tableButton_);
     }
     paletteTextColor_ = textColor;
+    sidePreference_ = textColor ? SidePreference::Left : SidePreference::Right;
     palette_->setTarget(textColor ? InlineColorPalette::Target::TextColor : InlineColorPalette::Target::Background);
     palette_->setCurrentColor(textColor ? state_.color : state_.background);
-    paletteColumn_->show();
-    placeSideColumn(paletteColumn_, menuTopLeft);
+    activeSide_ = paletteColumn_;
     textColorButton_->setProperty("open", textColor);
     backgroundButton_->setProperty("open", !textColor);
     updateButtonStyle(textColorButton_);
     updateButtonStyle(backgroundButton_);
-    adjustPopupGeometry(menuTopLeft);
+    updatePopupLayout(menuTopLeft);
 }
 
 void InlineContextMenu::closePalette()
@@ -471,12 +481,15 @@ void InlineContextMenu::closePalette()
         return;
     }
     const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
+    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
     paletteColumn_->hide();
+    if (activeSide_ == paletteColumn_) activeSide_ = nullptr;
+    sidePreference_ = SidePreference::Auto;
     textColorButton_->setProperty("open", false);
     backgroundButton_->setProperty("open", false);
     updateButtonStyle(textColorButton_);
     updateButtonStyle(backgroundButton_);
-    adjustPopupGeometry(menuTopLeft);
+    updatePopupLayout(menuTopLeft);
 }
 
 void InlineContextMenu::openTablePanel()
@@ -486,6 +499,7 @@ void InlineContextMenu::openTablePanel()
         return;
     }
     const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
+    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
     if (paletteColumn_->isVisible()) {
         paletteColumn_->hide();
         textColorButton_->setProperty("open", false);
@@ -493,11 +507,11 @@ void InlineContextMenu::openTablePanel()
         updateButtonStyle(textColorButton_);
         updateButtonStyle(backgroundButton_);
     }
-    tableColumn_->show();
-    placeSideColumn(tableColumn_, menuTopLeft);
+    activeSide_ = tableColumn_;
+    sidePreference_ = SidePreference::Auto;
     tableButton_->setProperty("open", true);
     updateButtonStyle(tableButton_);
-    adjustPopupGeometry(menuTopLeft);
+    updatePopupLayout(menuTopLeft);
 }
 
 void InlineContextMenu::closeTablePanel()
@@ -505,9 +519,10 @@ void InlineContextMenu::closeTablePanel()
     if (!tableColumn_ || !tableColumn_->isVisible()) return;
     const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
     tableColumn_->hide();
+    if (activeSide_ == tableColumn_) activeSide_ = nullptr;
     tableButton_->setProperty("open", false);
     updateButtonStyle(tableButton_);
-    adjustPopupGeometry(menuTopLeft);
+    updatePopupLayout(menuTopLeft);
 }
 
 void InlineContextMenu::closeHoverPanelsIfOutside()
@@ -518,6 +533,7 @@ void InlineContextMenu::closeHoverPanelsIfOutside()
     };
     if (paletteColumn_ && paletteColumn_->isVisible()) {
         if (!inside(palette_) && !inside(textColorButton_) && !inside(backgroundButton_)) {
+            if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
             closePalette();
         }
     }
@@ -528,37 +544,74 @@ void InlineContextMenu::closeHoverPanelsIfOutside()
     }
 }
 
-void InlineContextMenu::placeSideColumn(QWidget* column, const QPoint& menuTopLeft)
+void InlineContextMenu::updatePopupLayout(const QPoint& menuTopLeft)
 {
-    if (!column || !rootLayout_ || !menuPanel_) return;
+    if (!menuPanel_) return;
+    setUpdatesEnabled(false);
+    if (paletteColumn_ && paletteColumn_->isVisible() && activeSide_ != paletteColumn_) {
+        paletteColumn_->hide();
+    }
+    if (tableColumn_ && tableColumn_->isVisible() && activeSide_ != tableColumn_) {
+        tableColumn_->hide();
+    }
+    menuPanel_->layout()->activate();
+    menuPanel_->resize(menuPanel_->sizeHint());
+    const QSize menuSize = menuPanel_->size();
+    QWidget* side = activeSide_;
+    QSize sideSize;
+    if (side) {
+        if (side->layout()) side->layout()->activate();
+        side->resize(side->sizeHint());
+        sideSize = side->size();
+    }
     const QScreen* screen = QGuiApplication::screenAt(menuTopLeft);
     if (!screen) screen = QGuiApplication::primaryScreen();
     const QRect available = screen ? screen->availableGeometry()
                                    : QRect(menuTopLeft - QPoint(2000, 2000), QSize(4000, 4000));
-    const int leftSpace = menuTopLeft.x() - available.left();
-    const int rightSpace = available.right() + 1 - (menuTopLeft.x() + menuPanel_->width());
-    const int needed = column->sizeHint().width() + rootLayout_->spacing();
-    const bool placeLeft = leftSpace >= needed || leftSpace >= rightSpace;
-    rootLayout_->removeWidget(column);
-    const int menuIndex = rootLayout_->indexOf(menuPanel_);
-    rootLayout_->insertWidget(placeLeft ? menuIndex : menuIndex + 1, column, 0, Qt::AlignTop);
-}
-
-void InlineContextMenu::adjustPopupGeometry(const QPoint& menuTopLeft)
-{
-    layout()->activate();
-    const QSize size = layout()->totalSizeHint();
-    QRect target(menuTopLeft - menuPanel_->pos(), size);
-    const QScreen* screen = QGuiApplication::screenAt(menuTopLeft);
-    if (!screen) screen = QGuiApplication::primaryScreen();
+    constexpr int gap = 8;
+    bool placeLeft = true;
+    if (side) {
+        const int leftSpace = menuTopLeft.x() - available.left();
+        const int rightSpace = available.right() + 1 - (menuTopLeft.x() + menuSize.width());
+        const int needed = sideSize.width() + gap;
+        const bool leftFits = leftSpace >= needed;
+        const bool rightFits = rightSpace >= needed;
+        if (sidePreference_ == SidePreference::Left && leftFits) {
+            placeLeft = true;
+        } else if (sidePreference_ == SidePreference::Right && rightFits) {
+            placeLeft = false;
+        } else {
+            placeLeft = leftFits || (!rightFits && leftSpace >= rightSpace);
+        }
+    }
+    QSize total = menuSize;
+    int menuX = 0;
+    if (side) {
+        menuX = placeLeft ? sideSize.width() + gap : 0;
+        const int sideX = placeLeft ? 0 : menuSize.width() + gap;
+        menuPanel_->move(menuX, 0);
+        side->move(sideX, 0);
+        total.setWidth(menuSize.width() + gap + sideSize.width());
+        total.setHeight(qMax(menuSize.height(), sideSize.height()));
+    } else {
+        menuPanel_->move(0, 0);
+    }
+    QRect target(menuTopLeft - QPoint(menuX, 0), total);
     if (screen) {
-        const QRect available = screen->availableGeometry();
-        target.moveLeft(qBound(available.left(), target.left(),
-            qMax(available.left(), available.right() + 1 - target.width())));
-        target.moveTop(qBound(available.top(), target.top(),
-            qMax(available.top(), available.bottom() + 1 - target.height())));
+        const QRect bounds = available;
+        target.moveLeft(qBound(bounds.left(), target.left(),
+            qMax(bounds.left(), bounds.right() + 1 - target.width())));
+        target.moveTop(qBound(bounds.top(), target.top(),
+            qMax(bounds.top(), bounds.bottom() + 1 - target.height())));
     }
     setGeometry(target);
+    if (side) {
+        side->show();
+        side->raise();
+    }
+    menuPanel_->raise();
+    setUpdatesEnabled(true);
+    update();
 }
 
 void InlineContextMenu::updateButtonStyle(QWidget* widget)
@@ -572,14 +625,34 @@ bool InlineContextMenu::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::Enter) {
         if (watched == textColorButton_) {
-            if (state_.hasSelection) openPalette(true);
+            if (state_.hasSelection) {
+                if (paletteColumn_->isVisible() && !paletteTextColor_) {
+                    pendingPaletteTextColor_ = true;
+                    if (paletteSwitchTimer_) paletteSwitchTimer_->start();
+                } else {
+                    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
+                    openPalette(true);
+                }
+            }
         } else if (watched == backgroundButton_) {
-            if (state_.hasSelection) openPalette(false);
+            if (state_.hasSelection) {
+                if (paletteColumn_->isVisible() && paletteTextColor_) {
+                    pendingPaletteTextColor_ = false;
+                    if (paletteSwitchTimer_) paletteSwitchTimer_->start();
+                } else {
+                    if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
+                    openPalette(false);
+                }
+            }
         } else if (watched == tableButton_) {
+            if (paletteSwitchTimer_) paletteSwitchTimer_->stop();
             openTablePanel();
         }
         if (hoverTimer_) hoverTimer_->stop();
     } else if (event->type() == QEvent::Leave) {
+        if ((watched == textColorButton_ || watched == backgroundButton_) && paletteSwitchTimer_) {
+            paletteSwitchTimer_->stop();
+        }
         if (hoverTimer_) hoverTimer_->start();
     }
     return QWidget::eventFilter(watched, event);
