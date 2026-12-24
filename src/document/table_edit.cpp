@@ -99,12 +99,15 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
             before.setPosition(previousPosition);
             before.movePosition(QTextCursor::EndOfBlock);
             const auto previousBlock = before.block();
-            if (previousBlock.text().isEmpty()) {
-                target = QTextCursor(previousBlock);
-            } else {
+            int paragraphPosition = previousBlock.position();
+            if (!previousBlock.text().isEmpty()) {
                 before.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
-                target = before;
+                paragraphPosition = before.block().position();
             }
+            QTextCursor spacer(document);
+            spacer.setPosition(paragraphPosition);
+            spacer.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+            target = QTextCursor(spacer.block().previous());
         } else {
             QTextCursor after = TableStyles::cursorAfterTable(*document, table);
             if (after.currentTable() == table) {
