@@ -22,6 +22,7 @@ public:
     const ProjectFiles& imageResources() const;
     QList<int> paragraphLinks(const QTextDocument& document) const;
     void restoreParagraphLinks(QTextDocument& document, const QList<int>& links) const;
+    bool canPreservePageSetup(const QTextDocument& document) const;
     static void clearParagraphLink(QTextCursor cursor);
     bool applyLatex(QTextDocument& document, const QString& source, const ProjectFiles& resources = {}) const;
     QByteArray save(const QTextDocument& document, QString& error, const ProjectFiles& resources = {}) const;

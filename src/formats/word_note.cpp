@@ -1,4 +1,5 @@
 #include "word_note.h"
+#include "word_footer.h"
 #include "word_images.h"
 #include "document/document_break.h"
 
@@ -565,6 +566,7 @@ struct SourceBlock {
     bool hasParagraphProperties = false;
     QString styleTag;
     bool knownStyle = true;
+    bool endsSection = false;
 };
 
 struct ManualPageBreak {
@@ -731,6 +733,7 @@ SourceBlock readParagraph(QXmlStreamReader& xml, const QString& source, const QL
                     }
                     continue;
                 } else if (element(xml, u"sectPr")) {
+                    block.endsSection = true;
                     xml.skipCurrentElement();
                     continue;
                 } else {
@@ -788,6 +791,7 @@ void appendParagraph(QList<SourceBlock>& blocks, SourceBlock block, const QList<
         segment.paragraph.pageBreak = std::exchange(pendingBreak, false);
         segment.paragraph.runs = block.paragraph.runs.sliced(start.runOffset, end.runOffset - start.runOffset);
         segment.textNodes = block.textNodes.sliced(start.textNodeOffset, end.textNodeOffset - start.textNodeOffset);
+        segment.endsSection = block.endsSection && end.runOffset >= block.paragraph.runs.size();
         if (segment.paragraph.runs.isEmpty()) {
             segment.paragraph.style = Style::Body;
             segment.paragraph.styleId = 0;
@@ -1676,6 +1680,8 @@ struct WordNote::Package {
     QSet<int> galleryStyles;
     ProjectFiles images;
     bool unmapped = false;
+    PageHeaderFooter::FooterScript originalFooterScript;
+    QList<PageHeaderFooter::Section> originalSections;
 };
 
 WordNote::WordNote(std::unique_ptr<Package> package) : package_(std::move(package)) {}
@@ -1730,7 +1736,9 @@ std::unique_ptr<WordNote> WordNote::open(const QByteArray& bytes, QTextDocument&
         }
     }
     package->xml = QString::fromUtf8(documentXml);
-    WordImageReader images(readPart(archive.get(), "word/_rels/document.xml.rels"), [&](const QString& part) {
+    const auto relationships = readPart(archive.get(), "word/_rels/document.xml.rels");
+    const auto settingsXml = readPart(archive.get(), "word/settings.xml");
+    WordImageReader images(relationships, [&](const QString& part) {
         return readPart(archive.get(), part.toUtf8().constData());
     });
     if (package->xml.toUtf8() != documentXml ||
@@ -1747,12 +1755,74 @@ std::unique_ptr<WordNote> WordNote::open(const QByteArray& bytes, QTextDocument&
         package->galleryStyles.insert(paragraph.paragraph.styleId);
     }
     NoteStyles::loadParagraphs(document, paragraphs, package->styleLibrary, images.previews());
-    PageHeaderFooter::setSection(document, 0, PageHeaderFooter::blankSection());
+    QString footerError;
+    const auto parsedFooters = WordFooter::parse(documentXml, settingsXml, relationships,
+        [&](const QString& part) { return readPart(archive.get(), part.toUtf8().constData()); }, footerError);
+    bool sectionsRestored = false;
+    if (parsedFooters && !parsedFooters->sections.isEmpty()) {
+        QList<int> boundaries;
+        for (qsizetype index = 0; index < package->paragraphs.size(); ++index) {
+            if (package->paragraphs.at(index).endsSection) boundaries.append(int(index));
+        }
+        bool valid = boundaries.size() == parsedFooters->sections.size() - 1
+            && document.blockCount() == package->paragraphs.size();
+        for (const int boundary : boundaries) {
+            if (boundary + 1 >= document.blockCount()) valid = false;
+        }
+        for (const auto& sectionInfo : parsedFooters->sections) {
+            if (!sectionInfo.supported) valid = false;
+        }
+        if (valid) {
+            auto root = PageHeaderFooter::Section{};
+            root.footer.expression.clear();
+            root.numbering.format = parsedFooters->sections.first().format;
+            root.numbering.start = parsedFooters->sections.first().start;
+            PageHeaderFooter::setSection(document, 0, root);
+            int sectionIndex = 0;
+            for (const int boundary : boundaries) {
+                const auto block = document.findBlockByNumber(boundary + 1);
+                SectionBreak::instance().setBefore(QTextCursor(block), true);
+                ++sectionIndex;
+                auto sectionSetup = PageHeaderFooter::Section{};
+                sectionSetup.footer.expression.clear();
+                sectionSetup.numbering.format = parsedFooters->sections.at(sectionIndex).format;
+                sectionSetup.numbering.start = parsedFooters->sections.at(sectionIndex).start;
+                PageHeaderFooter::setSection(document, sectionIndex, sectionSetup);
+            }
+            sectionsRestored = true;
+        }
+    }
+    if (!sectionsRestored) {
+        PageHeaderFooter::setSection(document, 0, PageHeaderFooter::blankSection());
+        package->unmapped = true;
+    } else if (parsedFooters) {
+        bool haveScript = false;
+        QString script;
+        const auto metadata = WordFooter::readMetadata(settingsXml);
+        if (metadata && !metadata->fingerprint.isEmpty()
+            && metadata->fingerprint == parsedFooters->fingerprint()
+            && PageHeaderFooter::validateFooterScript(PageHeaderFooter::FooterScript{metadata->expression}).isEmpty()) {
+            script = metadata->expression;
+            haveScript = true;
+        } else if (const auto converted = WordFooter::expression(*parsedFooters)) {
+            script = *converted;
+            haveScript = true;
+        } else {
+            package->unmapped = true;
+        }
+        auto root = PageHeaderFooter::section(document, 0);
+        root.footer.expression = haveScript ? script : QString{};
+        PageHeaderFooter::setSection(document, 0, root);
+    } else {
+        package->unmapped = true;
+    }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         auto format = block.blockFormat();
         format.setProperty(SourceParagraph, block.blockNumber() + 1);
         QTextCursor(block).setBlockFormat(format);
     }
+    package->originalSections = PageHeaderFooter::sections(document);
+    package->originalFooterScript = PageHeaderFooter::footerScript(document);
     document.clearUndoRedoStacks();
     return std::unique_ptr<WordNote>(new WordNote(std::move(package)));
 }
@@ -1798,6 +1868,13 @@ void WordNote::restoreParagraphLinks(QTextDocument& document, const QList<int>& 
     }
 }
 
+bool WordNote::canPreservePageSetup(const QTextDocument& document) const
+{
+    if (PageHeaderFooter::sectionCount(document) != package_->originalSections.size()) return false;
+    if (PageHeaderFooter::footerScript(document) != package_->originalFooterScript) return false;
+    return PageHeaderFooter::sections(document) == package_->originalSections;
+}
+
 void WordNote::clearParagraphLink(QTextCursor cursor)
 {
     auto format = cursor.blockFormat();
@@ -1820,8 +1897,7 @@ bool WordNote::applyLatex(QTextDocument& document, const QString& source, const 
 
 QByteArray WordNote::save(const QTextDocument& document, QString& error, const ProjectFiles& resources) const
 {
-    if (PageHeaderFooter::sectionCount(document) > 1
-        || !PageHeaderFooter::isBlankSectionSetup(PageHeaderFooter::section(document, 0))) {
+    if (!canPreservePageSetup(document)) {
         error = message("页眉页脚或分节的改动请保存为 .medley，或使用“按模板导出 DOCX”。");
         return {};
     }
@@ -2288,6 +2364,24 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
             parts.insert(QStringLiteral("word/settings.xml"), settings);
         }
     }
+    auto settingsBytes = parts.value(QStringLiteral("word/settings.xml"), originalSettings);
+    const auto outputDocument = parts.value(QString(DocumentPart));
+    const auto outputRelationships = parts.value(QStringLiteral("word/_rels/document.xml.rels"), originalRelationships);
+    QString footerParseError;
+    const auto parsedOutput = WordFooter::parse(outputDocument, settingsBytes, outputRelationships,
+        [&](const QString& path) {
+            if (parts.contains(path)) return parts.value(path);
+            return readPart(archive.get(), path.toUtf8().constData());
+        }, footerParseError);
+    const auto fingerprint = parsedOutput ? parsedOutput->fingerprint() : QString{};
+    const auto script = PageHeaderFooter::footerScript(document);
+    const auto settingsWithMetadata = WordFooter::writeMetadata(settingsBytes,
+        WordFooter::Metadata{script.expression, fingerprint});
+    if (!settingsWithMetadata) {
+        error = message("无法写入 Word 页脚代码元数据。");
+        return {};
+    }
+    parts.insert(QStringLiteral("word/settings.xml"), *settingsWithMetadata);
     auto bytes = writeZip(original, parts);
     if (bytes.isEmpty()) {
         error = message("无法写入 DOCX 文件。");

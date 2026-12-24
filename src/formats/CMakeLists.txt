@@ -7,6 +7,8 @@ set(MEDLEY_FORMATS_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/project_storage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/word_note.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/word_note.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/word_footer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/word_footer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/word_images.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/word_images.h
 )

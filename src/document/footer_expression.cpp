@@ -933,6 +933,10 @@ CompileResult compile(const QString& source)
     const auto expression = parser.parse();
     if (expression.ok) return expression;
 
+    if (source.contains(u'{') || source.contains(u'}')) {
+        Parser templateParser(source);
+        return templateParser.parseTemplate();
+    }
     static const QRegularExpression expressionStart(QStringLiteral(
         R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE|left|middle|right)\b|True\b|False\b|not\b))"));
     const bool looksLikeExpression = expressionStart.match(trimmed).hasMatch()
@@ -945,7 +949,6 @@ CompileResult compile(const QString& source)
     Parser templateParser(source);
     const auto templated = templateParser.parseTemplate();
     if (templated.ok) return templated;
-    if (source.contains(u'{') || source.contains(u'}')) return templated;
     return expression;
 }
 

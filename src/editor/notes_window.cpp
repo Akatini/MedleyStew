@@ -1180,7 +1180,7 @@ void NotesWindow::openNote()
         finishLoad(path, info.completeBaseName());
         if (wordNote_->hasUnmappedContent()) {
             QMessageBox::information(this, tr("已打开 Word 原稿"),
-                tr("有些样式或对象目前只能保留在 Word 原稿中，编辑区只显示可识别的正文。"));
+                tr("有些样式、页脚或对象目前只能保留在 Word 原稿中，编辑区只显示可识别的正文。"));
         }
         return;
     }
@@ -1290,7 +1290,7 @@ bool NotesWindow::saveNote(bool choosePath)
     const bool canSaveWord = wordNote_ && !hasPictureStyles && !hasParagraphHoverColors
         && !NoteStyles::hasCustomStyleOrder(*editor_->document())
         && !NoteStyles::hasTables(*editor_->document())
-        && !PageHeaderFooter::hasSectionsOrPageSetup(*editor_->document())
+        && wordNote_->canPreservePageSetup(*editor_->document())
         && entry_ == QStringLiteral("main.tex");
     const bool canSaveInPlace = extension == QStringLiteral("medley")
         || (!hasResources && !hasPictureStyles && extension == QStringLiteral("tex"))
