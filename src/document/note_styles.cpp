@@ -462,6 +462,31 @@ QList<TableSpan> tableSpans(QTextTable* table)
     return spans;
 }
 
+void copyTableCellProperties(QTextTableCellFormat& target, const QTextTableCellFormat& source)
+{
+    target.setTopPadding(source.topPadding());
+    target.setBottomPadding(source.bottomPadding());
+    target.setLeftPadding(source.leftPadding());
+    target.setRightPadding(source.rightPadding());
+    target.setTopBorder(source.topBorder());
+    target.setTopBorderStyle(source.topBorderStyle());
+    target.setTopBorderBrush(source.topBorderBrush());
+    target.setBottomBorder(source.bottomBorder());
+    target.setBottomBorderStyle(source.bottomBorderStyle());
+    target.setBottomBorderBrush(source.bottomBorderBrush());
+    target.setLeftBorder(source.leftBorder());
+    target.setLeftBorderStyle(source.leftBorderStyle());
+    target.setLeftBorderBrush(source.leftBorderBrush());
+    target.setRightBorder(source.rightBorder());
+    target.setRightBorderStyle(source.rightBorderStyle());
+    target.setRightBorderBrush(source.rightBorderBrush());
+    if (source.hasProperty(QTextFormat::BackgroundBrush)) {
+        target.setProperty(QTextFormat::BackgroundBrush, source.property(QTextFormat::BackgroundBrush));
+    } else {
+        target.clearProperty(QTextFormat::BackgroundBrush);
+    }
+}
+
 void restoreTableSpans(QTextTable* table, const QList<TableSpan>& spans)
 {
     if (!table) return;
@@ -489,6 +514,15 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
         }
     }
     const auto spans = tableSpans(table);
+    QTextTableCellFormat savedCellFormat;
+    bool hasTableCellFormat = false;
+    if (table) {
+        const auto tableCell = table->cellAt(block.position());
+        if (tableCell.isValid()) {
+            savedCellFormat = tableCell.format().toTableCellFormat();
+            hasTableCellFormat = true;
+        }
+    }
     struct RunFormat { int position; int length; InlineOverride overrides; };
     struct ImageFormat { int position; int length; QTextImageFormat format; };
     QList<RunFormat> runs;
@@ -579,6 +613,14 @@ void setStyle(QTextBlock block, Style style, const HeadingStyle& heading,
         cursor.setPosition(run.position);
         cursor.setPosition(run.position + run.length, QTextCursor::KeepAnchor);
         cursor.setCharFormat(runFormat);
+    }
+    if (hasTableCellFormat) {
+        auto tableCell = table->cellAt(block.position());
+        if (tableCell.isValid()) {
+            auto current = tableCell.format().toTableCellFormat();
+            copyTableCellProperties(current, savedCellFormat);
+            tableCell.setFormat(current);
+        }
     }
     restoreTableSpans(table, spans);
 }
@@ -1497,7 +1539,20 @@ StyleSettings styleSettings(const QTextDocument& document, int id)
     result.paragraph.before.value = spec.spaceBefore;
     result.paragraph.after.value = spec.spaceAfter;
     result.alignment = spec.alignment;
+    if (style == Style::TableBody) result.name = QStringLiteral("表格文字");
+    else if (style == Style::TableHeader) result.name = QStringLiteral("表头");
     return result;
+}
+
+void ensureStyle(QTextDocument& document, int id)
+{
+    auto styles = documentStyles(document);
+    if (styles.contains(id)) return;
+    styles.insert(id, styleSettings(document, id));
+    QTextCursor transaction(&document);
+    transaction.beginEditBlock();
+    setStyleLibrary(document, styles);
+    transaction.endEditBlock();
 }
 
 int followingStyleId(int id, const StyleSettings& settings, const QMap<int, StyleSettings>& styles, int firstStyleId)

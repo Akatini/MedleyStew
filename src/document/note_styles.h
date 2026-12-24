@@ -97,6 +97,7 @@ int followingStyleId(int id, const StyleSettings& settings, const QMap<int, Styl
 int styleAfterPicture(const QTextBlock& picture);
 QTextCharFormat characterFormat(const StyleSettings& settings);
 bool isParagraphLayoutValid(const StyleSettings& settings);
+void ensureStyle(QTextDocument& document, int id);
 bool isStyleFontName(const QString& name);
 QString styleLatex(int id, const StyleSettings& settings);
 void saveStyle(QTextDocument& document, int id, const StyleSettings& settings);

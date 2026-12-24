@@ -524,8 +524,9 @@ void PagedEditor::paintTableGuides(QPainter& painter) const
                 const bool bottomDrawn = (row + cell.rowSpan() >= rows && style.outerBorder > 0)
                     || (headerRows > 0 && row < headerRows && row + cell.rowSpan() >= headerRows && style.headerBorder > 0)
                     || style.innerHorizontal > 0;
-                const bool leftDrawn = column == 0 && style.outerBorder > 0;
-                const bool rightDrawn = (column + cell.columnSpan() >= columns && style.outerBorder > 0)
+                const bool hasVerticalOuter = style.innerVertical > 0 && style.outerBorder > 0;
+                const bool leftDrawn = column == 0 && hasVerticalOuter;
+                const bool rightDrawn = (column + cell.columnSpan() >= columns && hasVerticalOuter)
                     || style.innerVertical > 0;
                 if (row == 0 && !topDrawn) painter.drawLine(rect.topLeft(), rect.topRight());
                 if (!bottomDrawn) painter.drawLine(rect.bottomLeft(), rect.bottomRight());
@@ -593,6 +594,26 @@ void PagedEditor::keyPressEvent(QKeyEvent* event)
         return;
     }
     auto cursor = textCursor();
+    if (event->key() == Qt::Key_Tab && cursor.currentTable()) {
+        auto* table = cursor.currentTable();
+        const bool backwards = event->modifiers().testFlag(Qt::ShiftModifier);
+        QTextCursor target = cursor;
+        target.clearSelection();
+        const auto operation = backwards ? QTextCursor::PreviousCell : QTextCursor::NextCell;
+        if (!target.movePosition(operation)) {
+            if (backwards) {
+                return;
+            }
+            const int styleId = TableStyles::styleIdOf(*table);
+            const int row = table->rows();
+            table->appendRows(1);
+            TableStyles::applyStyle(*table, styleId);
+            target = table->cellAt(row, 0).firstCursorPosition();
+        }
+        setTextCursor(target);
+        ensureCursorVisible();
+        return;
+    }
     const auto& pageBreak = PageBreak::instance();
     const bool beginsPage = pageBreak.isBefore(cursor.block());
     if (event->modifiers() == Qt::NoModifier && !cursor.hasSelection()) {

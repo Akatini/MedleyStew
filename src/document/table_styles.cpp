@@ -162,10 +162,7 @@ void ensureParagraphStyle(QTextDocument& document, int styleId)
     if (styleId != int(NoteStyles::Style::TableBody) && styleId != int(NoteStyles::Style::TableHeader)) {
         return;
     }
-    const auto styles = NoteStyles::documentStyles(document);
-    if (!styles.contains(styleId)) {
-        NoteStyles::saveStyle(document, styleId, NoteStyles::styleSettings(document, styleId));
-    }
+    NoteStyles::ensureStyle(document, styleId);
 }
 
 QList<QTextLength> percentageLengths(const QList<qreal>& weights, int columns)
@@ -211,9 +208,9 @@ QList<qreal> widthWeights(const QTextTableFormat& format, int columns)
 }
 
 QTextTableCellFormat cellFormatFor(const TableStyle& style, int row, int column, int rowSpan, int columnSpan,
-                              int rows, int columns, int headerRows)
+                              int rows, int columns, int headerRows, const QTextTableCell& cell)
 {
-    QTextTableCellFormat format;
+    QTextTableCellFormat format = cell.format().toTableCellFormat();
     const qreal padding = style.padding * PixelsPerPoint;
     format.setPadding(padding);
     format.clearBackground();
@@ -237,13 +234,16 @@ QTextTableCellFormat cellFormatFor(const TableStyle& style, int row, int column,
         bottom = innerH;
         bottomColor = style.innerHorizontalColor;
     }
-    const qreal left = column == 0 ? outer : 0;
+    const bool hasVerticalOuter = style.innerVertical > 0;
+    const qreal left = column == 0 && hasVerticalOuter ? outer : 0;
     const QColor leftColor = style.outerColor;
     qreal right = 0;
     QColor rightColor = style.innerVerticalColor;
-    if (column + columnSpan >= columns && outer > 0) {
-        right = outer;
-        rightColor = style.outerColor;
+    if (column + columnSpan >= columns) {
+        if (hasVerticalOuter && outer > 0) {
+            right = outer;
+            rightColor = style.outerColor;
+        }
     } else if (innerV > 0) {
         right = innerV;
         rightColor = style.innerVerticalColor;
@@ -282,7 +282,7 @@ TableStyle styleFor(const QTextDocument& document, int styleId)
     if (styles.contains(styleId)) {
         return styles.value(styleId);
     }
-    return TableStyles::factoryLibrary().value(TableStyles::ThreeLinePreset);
+    return TableStyles::factoryLibrary().value(TableStyles::GridPreset);
 }
 
 }
@@ -333,7 +333,7 @@ QList<int> TableStyles::order(const QTextDocument& document)
         }
     }
     if (result.isEmpty()) {
-        for (int id : {ThreeLinePreset, NoBorderPreset, GridPreset}) {
+        for (int id : {GridPreset, ThreeLinePreset, NoBorderPreset}) {
             if (styles.contains(id)) result.append(id);
         }
     }
@@ -382,7 +382,7 @@ QJsonObject TableStyles::snapshot(const QTextDocument& document)
 
 bool TableStyles::hasCustomStyles(const QTextDocument& document)
 {
-    return library(document) != factoryLibrary() || order(document) != QList<int>{ThreeLinePreset, NoBorderPreset, GridPreset};
+    return library(document) != factoryLibrary() || order(document) != QList<int>{GridPreset, ThreeLinePreset, NoBorderPreset};
 }
 
 void TableStyles::restore(QTextDocument& document, const QJsonObject& data)
@@ -484,8 +484,6 @@ void TableStyles::applyStyle(QTextTable& table, const TableStyle& style, int sty
     const int columns = table.columns();
     const int headerRows = qBound(0, format.headerRowCount(), rows);
     format.setHeaderRowCount(headerRows);
-    table.setFormat(format);
-
     struct SpanInfo { int row; int column; int rowSpan; int columnSpan; };
     struct CellInfo { int row; int column; int first; int last; int paragraphStyle; };
     QList<SpanInfo> spans;
@@ -503,13 +501,21 @@ void TableStyles::applyStyle(QTextTable& table, const TableStyle& style, int sty
             if (rowSpan > 1 || columnSpan > 1) {
                 spans.append({row, column, rowSpan, columnSpan});
             }
-            const auto cellFormat = cellFormatFor(style, row, column, rowSpan, columnSpan,
-                rows, columns, headerRows);
-            cell.setFormat(cellFormat);
             cells.append({row, column, cell.firstPosition(), cell.lastPosition(),
                 row < headerRows ? headerParagraph : bodyParagraph});
         }
     }
+    const auto restoreSpans = [&] {
+        for (const auto& span : spans) {
+            const auto cell = table.cellAt(span.row, span.column);
+            if (!cell.isValid() || cell.row() != span.row || cell.column() != span.column) continue;
+            if (cell.rowSpan() != span.rowSpan || cell.columnSpan() != span.columnSpan) {
+                table.mergeCells(span.row, span.column, span.rowSpan, span.columnSpan);
+            }
+        }
+    };
+    table.setFormat(format);
+    restoreSpans();
     for (const auto& info : cells) {
         const auto settings = NoteStyles::styleSettings(*document, info.paragraphStyle);
         QTextBlock first = document->findBlock(info.first);
@@ -517,11 +523,14 @@ void TableStyles::applyStyle(QTextTable& table, const TableStyle& style, int sty
             NoteStyles::applyStyle(QTextCursor(block), settings.base, {}, info.paragraphStyle);
         }
     }
-    for (const auto& span : spans) {
-        const auto cell = table.cellAt(span.row, span.column);
-        if (!cell.isValid() || cell.row() != span.row || cell.column() != span.column) continue;
-        if (cell.rowSpan() != span.rowSpan || cell.columnSpan() != span.columnSpan) {
-            table.mergeCells(span.row, span.column, span.rowSpan, span.columnSpan);
+    restoreSpans();
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            auto cell = table.cellAt(row, column);
+            if (!cell.isValid() || cell.row() != row || cell.column() != column) continue;
+            const auto cellFormat = cellFormatFor(style, row, column, cell.rowSpan(), cell.columnSpan(),
+                rows, columns, headerRows, cell);
+            cell.setFormat(cellFormat);
         }
     }
     transaction.endEditBlock();
@@ -669,6 +678,7 @@ QTextCursor TableStyles::insertData(QTextDocument& document, QTextCursor cursor,
             table->mergeCells(cellData.row, cellData.column, rowSpan, columnSpan);
         }
     }
+    applyStyle(*table, style, resolvedStyleId);
     cursor.endEditBlock();
     if (tableOut) *tableOut = table;
     return table->cellAt(0, 0).firstCursorPosition();
