@@ -144,7 +144,7 @@ TableToolBar::TableToolBar(QWidget* parent)
     setAttribute(Qt::WA_ShowWithoutActivating, true);
     setFocusPolicy(Qt::NoFocus);
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(4, 2, 4, 2);
     layout->setSpacing(2);
     adjustButton_ = new QToolButton(this);
     adjustButton_->setObjectName(QStringLiteral("tableToolButton"));
@@ -163,8 +163,9 @@ TableToolBar::TableToolBar(QWidget* parent)
     addAlignmentButton(Qt::AlignJustify, tr("两端对齐"));
     setStyleSheet(QStringLiteral(R"css(
         QWidget#tableToolBar {
-            background: transparent;
-            border: 0;
+            background: #fffefa;
+            border: 1px solid #b8c9c0;
+            border-radius: 8px;
         }
         QToolButton#tableToolButton {
             border: 1px solid transparent;
@@ -185,7 +186,7 @@ TableToolBar::TableToolBar(QWidget* parent)
             background: #e6eeea; border-color: #d5e3db;
         }
     )css"));
-    setFixedHeight(26);
+    setFixedHeight(32);
     hide();
 }
 
