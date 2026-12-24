@@ -1,5 +1,7 @@
 #pragma once
 
+#include "page_header_footer.h"
+
 #include <QList>
 #include <QString>
 #include <Qt>
@@ -44,13 +46,13 @@ struct SectionPlan {
 
 struct Plan {
     QList<SectionPlan> sections;
-    bool hasFooter = false;
+    bool hasContent = false;
     bool usesEvenPages = false;
     QString error;
 
     bool ok() const { return error.isEmpty(); }
 };
 
-Plan compile(const QTextDocument& document);
+Plan compile(const QTextDocument& document, PageHeaderFooter::Slot slot = PageHeaderFooter::Slot::Footer);
 
 }

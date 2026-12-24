@@ -19,7 +19,7 @@ signals:
     void documentModified();
 
 private:
-    void openSettings();
+    void openSettings(bool header);
 
     QTextDocument* document_ = nullptr;
     int cursorPosition_ = 0;

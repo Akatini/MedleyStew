@@ -312,6 +312,7 @@ QByteArray PagedEditor::renderPdf() const
             painter.translate(-paper.topLeft());
             painter.setClipRect(paper);
             layout->draw(&painter, context);
+            PageHeaderFooter::paintHeader(painter, *document(), page, paper, margin_, PixelsPerPoint);
             PageHeaderFooter::paintFooter(painter, *document(), page, paper, margin_, PixelsPerPoint);
             painter.restore();
         }
@@ -674,6 +675,7 @@ void PagedEditor::paintEvent(QPaintEvent* event)
     }
     for (int page = first; page <= last; ++page) {
         const QRectF paper(0, page * stride - offset + HalfGap, paperWidth_, paperHeight_);
+        PageHeaderFooter::paintHeader(painter, *document(), page, paper, margin_, PixelsPerPoint);
         PageHeaderFooter::paintFooter(painter, *document(), page, paper, margin_, PixelsPerPoint);
     }
     paintTableGuides(painter);

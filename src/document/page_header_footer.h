@@ -19,6 +19,11 @@ namespace PageHeaderFooter {
 constexpr int SectionBreakProperty = QTextFormat::UserProperty + 46;
 constexpr int SectionSettingsProperty = QTextFormat::UserProperty + 47;
 
+enum class Slot {
+    Header,
+    Footer,
+};
+
 enum class NumberFormat {
     Arabic,
     LowerRoman,
@@ -26,7 +31,7 @@ enum class NumberFormat {
 };
 
 struct FooterScript {
-    QString expression = QStringLiteral("{PAGE}");
+    QString expression;
 
     bool isEmpty() const;
     bool operator==(const FooterScript&) const = default;
@@ -41,6 +46,7 @@ struct PageNumbering {
 
 struct Section {
     PageNumbering numbering;
+    FooterScript header;
     FooterScript footer;
     bool operator==(const Section&) const = default;
 };
@@ -82,6 +88,8 @@ Section section(const QTextDocument& document, int index);
 QList<Section> sections(const QTextDocument& document);
 void setSection(QTextDocument& document, int index, const Section& section);
 void setInitialSection(QTextDocument& document, const Section& section);
+FooterScript headerScript(const QTextDocument& document);
+void setHeaderScript(QTextDocument& document, const FooterScript& script);
 FooterScript footerScript(const QTextDocument& document);
 void setFooterScript(QTextDocument& document, const FooterScript& script);
 bool isSectionBreak(const QTextBlock& block);
@@ -89,14 +97,18 @@ bool isBlankSectionSetup(const Section& section);
 bool hasSectionsOrPageSetup(const QTextDocument& document);
 
 QString validateFooterScript(const FooterScript& script, int* zone = nullptr);
+QString validateScript(const FooterScript& script);
 QList<PageInfo> pageInfos(const QTextDocument& document);
+FooterText headerText(const QTextDocument& document, int pageIndex);
 FooterText footerText(const QTextDocument& document, int pageIndex);
+void paintHeader(QPainter& painter, const QTextDocument& document, int pageIndex,
+    const QRectF& paperRect, qreal margin, qreal pixelsPerPoint);
 void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex,
     const QRectF& paperRect, qreal margin, qreal pixelsPerPoint);
 WordCompatibility wordCompatibility(const QTextDocument& document);
 
 QString formatPageNumber(int number, NumberFormat format);
-QString footerLatex(const QTextDocument& document);
+QString pageHeaderFooterLatex(const QTextDocument& document);
 QString sectionLatexCommand(int sectionIndex);
 QString sectionLatexSuffix(int sectionIndex);
 bool needsLastPageLabel(const QTextDocument& document);

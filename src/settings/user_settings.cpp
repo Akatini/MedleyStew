@@ -8,12 +8,69 @@ const auto ScrollAccelerationKey = QStringLiteral("userInteraction/scrollAcceler
 const auto ParagraphHoverEnabledKey = QStringLiteral("review/paragraphHoverEnabled");
 const auto ModuleDockPlacementPrefix = QStringLiteral("moduleDock/placement/");
 const auto FooterPresetsKey = QStringLiteral("footer/customPresets");
+const auto HeaderPresetsKey = QStringLiteral("header/customPresets");
 constexpr bool DefaultParagraphHoverEnabled = false;
 
 bool validAcceleration(double multiplier)
 {
     return multiplier >= UserSettings::MinimumScrollAcceleration
         && multiplier <= UserSettings::MaximumScrollAcceleration;
+}
+
+QList<UserSettings::Preset> readPresets(QSettings& storage, const QString& key)
+{
+    QList<UserSettings::Preset> presets;
+    const int count = storage.beginReadArray(key);
+    for (int index = 0; index < count; ++index) {
+        storage.setArrayIndex(index);
+        UserSettings::Preset preset;
+        preset.name = storage.value(QStringLiteral("name")).toString().trimmed();
+        preset.expression = storage.value(QStringLiteral("expression")).toString();
+        if (!preset.name.isEmpty() && !preset.expression.trimmed().isEmpty()) {
+            presets.append(preset);
+        }
+    }
+    storage.endArray();
+    return presets;
+}
+
+void writePresets(QSettings& storage, const QString& key, const QList<UserSettings::Preset>& presets)
+{
+    storage.beginWriteArray(key, presets.size());
+    for (int index = 0; index < presets.size(); ++index) {
+        storage.setArrayIndex(index);
+        storage.setValue(QStringLiteral("name"), presets.at(index).name);
+        storage.setValue(QStringLiteral("expression"), presets.at(index).expression);
+    }
+    storage.endArray();
+    storage.sync();
+}
+
+void savePreset(QSettings& storage, const QString& key, const QString& name, const QString& expression)
+{
+    const auto trimmedName = name.trimmed();
+    if (trimmedName.isEmpty() || expression.trimmed().isEmpty()) return;
+    auto presets = readPresets(storage, key);
+    const auto found = std::find_if(presets.begin(), presets.end(), [&](const UserSettings::Preset& preset) {
+        return preset.name == trimmedName;
+    });
+    if (found != presets.end()) {
+        found->expression = expression;
+    } else {
+        presets.append(UserSettings::Preset{trimmedName, expression});
+    }
+    writePresets(storage, key, presets);
+}
+
+void removePreset(QSettings& storage, const QString& key, const QString& name)
+{
+    auto presets = readPresets(storage, key);
+    const auto removed = std::remove_if(presets.begin(), presets.end(), [&](const UserSettings::Preset& preset) {
+        return preset.name == name;
+    });
+    if (removed == presets.end()) return;
+    presets.erase(removed, presets.end());
+    writePresets(storage, key, presets);
 }
 
 }
@@ -79,58 +136,30 @@ void UserSettings::setModuleDockSide(const QString& moduleId, int side)
 
 QList<UserSettings::FooterPreset> UserSettings::footerPresets() const
 {
-    QList<FooterPreset> presets;
-    const int count = storage_.beginReadArray(FooterPresetsKey);
-    for (int index = 0; index < count; ++index) {
-        storage_.setArrayIndex(index);
-        FooterPreset preset;
-        preset.name = storage_.value(QStringLiteral("name")).toString().trimmed();
-        preset.expression = storage_.value(QStringLiteral("expression")).toString();
-        if (!preset.name.isEmpty() && !preset.expression.trimmed().isEmpty()) {
-            presets.append(preset);
-        }
-    }
-    storage_.endArray();
-    return presets;
+    return readPresets(storage_, FooterPresetsKey);
 }
 
 void UserSettings::saveFooterPreset(const QString& name, const QString& expression)
 {
-    const auto trimmedName = name.trimmed();
-    if (trimmedName.isEmpty() || expression.trimmed().isEmpty()) return;
-    auto presets = footerPresets();
-    const auto found = std::find_if(presets.begin(), presets.end(), [&](const FooterPreset& preset) {
-        return preset.name == trimmedName;
-    });
-    if (found != presets.end()) {
-        found->expression = expression;
-    } else {
-        presets.append(FooterPreset{trimmedName, expression});
-    }
-    storage_.beginWriteArray(FooterPresetsKey, presets.size());
-    for (int index = 0; index < presets.size(); ++index) {
-        storage_.setArrayIndex(index);
-        storage_.setValue(QStringLiteral("name"), presets.at(index).name);
-        storage_.setValue(QStringLiteral("expression"), presets.at(index).expression);
-    }
-    storage_.endArray();
-    storage_.sync();
+    savePreset(storage_, FooterPresetsKey, name, expression);
 }
 
 void UserSettings::removeFooterPreset(const QString& name)
 {
-    auto presets = footerPresets();
-    const auto removed = std::remove_if(presets.begin(), presets.end(), [&](const FooterPreset& preset) {
-        return preset.name == name;
-    });
-    if (removed == presets.end()) return;
-    presets.erase(removed, presets.end());
-    storage_.beginWriteArray(FooterPresetsKey, presets.size());
-    for (int index = 0; index < presets.size(); ++index) {
-        storage_.setArrayIndex(index);
-        storage_.setValue(QStringLiteral("name"), presets.at(index).name);
-        storage_.setValue(QStringLiteral("expression"), presets.at(index).expression);
-    }
-    storage_.endArray();
-    storage_.sync();
+    removePreset(storage_, FooterPresetsKey, name);
+}
+
+QList<UserSettings::Preset> UserSettings::headerPresets() const
+{
+    return readPresets(storage_, HeaderPresetsKey);
+}
+
+void UserSettings::saveHeaderPreset(const QString& name, const QString& expression)
+{
+    savePreset(storage_, HeaderPresetsKey, name, expression);
+}
+
+void UserSettings::removeHeaderPreset(const QString& name)
+{
+    removePreset(storage_, HeaderPresetsKey, name);
 }

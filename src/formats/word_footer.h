@@ -62,7 +62,7 @@ struct SectionRefs {
 struct Parsed {
     bool evenAndOdd = false;
     QList<SectionRefs> sections;
-    QMap<QString, Content> footerById;
+    QMap<QString, Content> partById;
 
     Content effectiveContent(int sectionIndex, int variant) const; // 0 default, 1 first, 2 even
     QString canonical() const;
@@ -74,11 +74,13 @@ struct Metadata {
     QString fingerprint;
 };
 
-std::optional<Parsed> parse(const QByteArray& documentXml, const QByteArray& settingsXml,
+std::optional<Parsed> parse(PageHeaderFooter::Slot slot,
+    const QByteArray& documentXml, const QByteArray& settingsXml,
     const QByteArray& relationships, const std::function<QByteArray(const QString&)>& readPart,
     QString& error);
 std::optional<QString> expression(const Parsed& parsed, QString* reason = nullptr);
-std::optional<Metadata> readMetadata(const QByteArray& settingsXml);
-std::optional<QByteArray> writeMetadata(const QByteArray& settingsXml, const Metadata& metadata);
+std::optional<Metadata> readMetadata(PageHeaderFooter::Slot slot, const QByteArray& settingsXml);
+std::optional<QByteArray> writeMetadata(PageHeaderFooter::Slot slot, const QByteArray& settingsXml,
+    const Metadata& metadata);
 
 }

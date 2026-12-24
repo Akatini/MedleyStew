@@ -2262,7 +2262,7 @@ QString toLatex(const QTextDocument& document, QList<int>* paragraphLines)
     if (!(rootSection == PageHeaderFooter::defaultSection())) {
         result += PageSetupMarker + PageHeaderFooter::encodeSectionBase64(rootSection) + u'\n';
     }
-    const auto footerBlock = PageHeaderFooter::footerLatex(document);
+    const auto footerBlock = PageHeaderFooter::pageHeaderFooterLatex(document);
     if (!footerBlock.isEmpty()) {
         result += footerBlock;
     }

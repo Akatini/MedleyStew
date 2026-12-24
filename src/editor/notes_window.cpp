@@ -971,12 +971,12 @@ NotesWindow::NotesWindow(QWidget* parent)
             background: #eef3ef; color: #6e7d74; border: 1px solid #dbe4de;
             border-radius: 6px; padding: 4px 12px; font-size: 13px;
         }
-        QPushButton#footerSettingsButton {
+        QPushButton#footerSettingsButton, QPushButton#headerSettingsButton {
             background: #fffefa; color: #253431; border: 1px solid #b8cbc0;
             border-radius: 6px; padding: 4px 12px; font-size: 13px;
         }
-        QPushButton#footerSettingsButton:hover { background: #eaf1ec; }
-        QPushButton#footerSettingsButton:focus { border-color: #528475; }
+        QPushButton#footerSettingsButton:hover, QPushButton#headerSettingsButton:hover { background: #eaf1ec; }
+        QPushButton#footerSettingsButton:focus, QPushButton#headerSettingsButton:focus { border-color: #528475; }
         QDialog#footerSettingsDialog QComboBox, QDialog#footerSettingsDialog QSpinBox {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
             border-radius: 4px; padding: 3px 5px; font-size: 12px;

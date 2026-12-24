@@ -427,8 +427,8 @@ public:
     Plan compileScript(const PageHeaderFooter::FooterScript& script)
     {
         Plan plan;
-        plan.hasFooter = !script.isEmpty();
-        if (!plan.hasFooter) return plan;
+        plan.hasContent = !script.isEmpty();
+        if (!plan.hasContent) return plan;
         const auto compiled = FooterExpression::compile(script.expression);
         if (!compiled.ok) {
             plan.error = compiled.error;
@@ -958,10 +958,13 @@ bool VariantPlan::isEmpty() const
     return left.isEmpty() && middle.isEmpty() && right.isEmpty();
 }
 
-Plan compile(const QTextDocument& document)
+Plan compile(const QTextDocument& document, PageHeaderFooter::Slot slot)
 {
     Compiler compiler(document);
-    return compiler.compileScript(PageHeaderFooter::footerScript(document));
+    const auto script = slot == PageHeaderFooter::Slot::Header
+        ? PageHeaderFooter::headerScript(document)
+        : PageHeaderFooter::footerScript(document);
+    return compiler.compileScript(script);
 }
 
 }

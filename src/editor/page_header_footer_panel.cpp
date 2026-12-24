@@ -34,9 +34,11 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     };
 
     auto* headerRow = addGroup(tr("页眉"));
-    auto* headerState = new QLabel(tr("暂未启用（本版预留）"), this);
-    headerState->setObjectName(QStringLiteral("pageHeaderPlaceholder"));
-    headerRow->addWidget(headerState);
+    auto* headerSettingsButton = new QPushButton(tr("页眉设置…"), this);
+    headerSettingsButton->setObjectName(QStringLiteral("headerSettingsButton"));
+    headerSettingsButton->setCursor(Qt::PointingHandCursor);
+    headerSettingsButton->setToolTip(tr("打开页眉设置窗口"));
+    headerRow->addWidget(headerSettingsButton);
 
     auto* divider = new QFrame(this);
     divider->setObjectName(QStringLiteral("pageToolbarDivider"));
@@ -50,7 +52,8 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     settingsButton->setToolTip(tr("打开页脚设置窗口"));
     footerRow->addWidget(settingsButton);
     layout->addStretch();
-    connect(settingsButton, &QPushButton::clicked, this, &PageHeaderFooterPanel::openSettings);
+    connect(headerSettingsButton, &QPushButton::clicked, this, [this] { openSettings(true); });
+    connect(settingsButton, &QPushButton::clicked, this, [this] { openSettings(false); });
 }
 
 void PageHeaderFooterPanel::setDocument(QTextDocument* document)
@@ -68,24 +71,32 @@ void PageHeaderFooterPanel::refresh()
 {
 }
 
-void PageHeaderFooterPanel::openSettings()
+void PageHeaderFooterPanel::openSettings(bool header)
 {
     if (!document_ || dialogOpen_) return;
     const int sectionIndex = PageHeaderFooter::sectionIndexAt(*document_, cursorPosition_);
     const auto currentSection = PageHeaderFooter::section(*document_, sectionIndex);
-    const auto currentScript = PageHeaderFooter::footerScript(*document_);
+    const auto currentScript = header
+        ? PageHeaderFooter::headerScript(*document_)
+        : PageHeaderFooter::footerScript(*document_);
     dialogOpen_ = true;
-    const auto result = editFooterSettings(this, currentScript, currentSection.numbering,
-        sectionIndex, PageHeaderFooter::sectionCount(*document_));
+    const auto result = header
+        ? editHeaderSettings(this, currentScript, currentSection.numbering,
+            sectionIndex, PageHeaderFooter::sectionCount(*document_))
+        : editFooterSettings(this, currentScript, currentSection.numbering,
+            sectionIndex, PageHeaderFooter::sectionCount(*document_));
     dialogOpen_ = false;
     if (!result) return;
 
-    const auto latestScript = PageHeaderFooter::footerScript(*document_);
+    const auto latestScript = header
+        ? PageHeaderFooter::headerScript(*document_)
+        : PageHeaderFooter::footerScript(*document_);
     if (*result == latestScript) return;
 
     QTextCursor transaction(document_);
     transaction.beginEditBlock();
-    PageHeaderFooter::setFooterScript(*document_, *result);
+    if (header) PageHeaderFooter::setHeaderScript(*document_, *result);
+    else PageHeaderFooter::setFooterScript(*document_, *result);
     transaction.endEditBlock();
     document_->setModified(true);
     emit documentModified();

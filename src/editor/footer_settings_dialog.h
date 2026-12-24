@@ -20,7 +20,8 @@ class FooterSettingsDialog final : public QDialog
     Q_OBJECT
 
 public:
-    FooterSettingsDialog(const PageHeaderFooter::FooterScript& script,
+    FooterSettingsDialog(PageHeaderFooter::Slot slot,
+        const PageHeaderFooter::FooterScript& script,
         const PageHeaderFooter::PageNumbering& numbering,
         int sectionIndex, int sectionCount, QWidget* parent = nullptr);
 
@@ -41,6 +42,8 @@ private:
     QPushButton* deletePresetButton_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* sectionInfo_ = nullptr;
+    PageHeaderFooter::Slot slot_ = PageHeaderFooter::Slot::Footer;
+    QString partName_;
     PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
     int start_ = 0;
     QToolButton* helpToggle_ = nullptr;
@@ -52,6 +55,10 @@ private:
 };
 
 std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent,
+    const PageHeaderFooter::FooterScript& script,
+    const PageHeaderFooter::PageNumbering& numbering,
+    int sectionIndex, int sectionCount);
+std::optional<PageHeaderFooter::FooterScript> editHeaderSettings(QWidget* parent,
     const PageHeaderFooter::FooterScript& script,
     const PageHeaderFooter::PageNumbering& numbering,
     int sectionIndex, int sectionCount);

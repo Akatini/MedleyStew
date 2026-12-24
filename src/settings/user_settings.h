@@ -7,10 +7,11 @@
 class UserSettings final
 {
 public:
-    struct FooterPreset {
+    struct Preset {
         QString name;
         QString expression;
     };
+    using FooterPreset = Preset;
 
     static constexpr double DefaultScrollAcceleration = 1.5;
     static constexpr double MinimumScrollAcceleration = 1.0;
@@ -27,6 +28,9 @@ public:
     QList<FooterPreset> footerPresets() const;
     void saveFooterPreset(const QString& name, const QString& expression);
     void removeFooterPreset(const QString& name);
+    QList<Preset> headerPresets() const;
+    void saveHeaderPreset(const QString& name, const QString& expression);
+    void removeHeaderPreset(const QString& name);
 
 private:
     UserSettings();

@@ -17,7 +17,17 @@ namespace {
 constexpr auto WordNs = u"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 constexpr auto RelationshipNs = u"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 constexpr auto PackageRelationshipNs = u"http://schemas.openxmlformats.org/package/2006/relationships";
-constexpr auto MetadataVarName = "MedleyStewFooterScript";
+QString metadataVarName(PageHeaderFooter::Slot slot)
+{
+    return slot == PageHeaderFooter::Slot::Header
+        ? QStringLiteral("MedleyStewHeaderScript")
+        : QStringLiteral("MedleyStewFooterScript");
+}
+
+QString slotLabel(PageHeaderFooter::Slot slot)
+{
+    return slot == PageHeaderFooter::Slot::Header ? QStringLiteral("页眉") : QStringLiteral("页脚");
+}
 
 bool isWord(const QXmlStreamReader& xml, QStringView name)
 {
@@ -191,8 +201,8 @@ Fragment parseField(const QString& rawInstruction)
     return fragment;
 }
 
-void parseRun(QXmlStreamReader& xml, QList<Fragment>& fragments, QList<QString>& fieldStack,
-    QList<bool>& fieldResult, bool& supported, QString& reason)
+void parseRun(PageHeaderFooter::Slot slot, QXmlStreamReader& xml, QList<Fragment>& fragments,
+    QList<QString>& fieldStack, QList<bool>& fieldResult, bool& supported, QString& reason)
 {
     while (xml.readNextStartElement()) {
         if (isWord(xml, u"rPr")) {
@@ -248,7 +258,7 @@ void parseRun(QXmlStreamReader& xml, QList<Fragment>& fragments, QList<QString>&
         } else if (isWord(xml, u"br") || isWord(xml, u"cr")) {
             if (fieldStack.isEmpty()) {
                 supported = false;
-                if (reason.isEmpty()) reason = QStringLiteral("包含多行/换行页脚");
+                if (reason.isEmpty()) reason = slotLabel(slot) + QStringLiteral("包含多行/换行内容");
                 appendText(fragments, QStringLiteral("\n"));
             }
             xml.skipCurrentElement();
@@ -259,11 +269,11 @@ void parseRun(QXmlStreamReader& xml, QList<Fragment>& fragments, QList<QString>&
             xml.skipCurrentElement();
         } else if (isWord(xml, u"drawing") || isWord(xml, u"pict") || isWord(xml, u"object")) {
             supported = false;
-            if (reason.isEmpty()) reason = QStringLiteral("页脚包含图片或图形");
+            if (reason.isEmpty()) reason = slotLabel(slot) + QStringLiteral("包含图片或图形");
             xml.skipCurrentElement();
         } else {
             supported = false;
-            if (reason.isEmpty()) reason = QStringLiteral("页脚包含未支持的元素");
+            if (reason.isEmpty()) reason = slotLabel(slot) + QStringLiteral("包含未支持的元素");
             xml.skipCurrentElement();
         }
     }
@@ -299,7 +309,7 @@ void parseParagraphProperties(QXmlStreamReader& xml, Paragraph& paragraph)
     }
 }
 
-void parseParagraph(QXmlStreamReader& xml, Content& content)
+void parseParagraph(PageHeaderFooter::Slot slot, QXmlStreamReader& xml, Content& content)
 {
     Paragraph paragraph;
     bool supported = true;
@@ -310,7 +320,7 @@ void parseParagraph(QXmlStreamReader& xml, Content& content)
         if (isWord(xml, u"pPr")) {
             parseParagraphProperties(xml, paragraph);
         } else if (isWord(xml, u"r")) {
-            parseRun(xml, paragraph.fragments, fieldStack, fieldResult, supported, reason);
+            parseRun(slot, xml, paragraph.fragments, fieldStack, fieldResult, supported, reason);
         } else if (isWord(xml, u"fldSimple")) {
             const auto instruction = xml.attributes().value(WordNs, u"instr").toString();
             if (!fieldStack.isEmpty()) {
@@ -331,11 +341,11 @@ void parseParagraph(QXmlStreamReader& xml, Content& content)
         } else if (isWord(xml, u"hyperlink") || isWord(xml, u"sdt") || isWord(xml, u"smartTag")
             || isWord(xml, u"ins") || isWord(xml, u"del")) {
             supported = false;
-            if (reason.isEmpty()) reason = QStringLiteral("页脚包含超链接或复杂内容");
+            if (reason.isEmpty()) reason = slotLabel(slot) + QStringLiteral("包含超链接或复杂内容");
             xml.skipCurrentElement();
         } else {
             supported = false;
-            if (reason.isEmpty()) reason = QStringLiteral("页脚包含未支持的元素");
+            if (reason.isEmpty()) reason = slotLabel(slot) + QStringLiteral("包含未支持的元素");
             xml.skipCurrentElement();
         }
     }
@@ -350,40 +360,41 @@ void parseParagraph(QXmlStreamReader& xml, Content& content)
     }
 }
 
-Content parseFooterXml(const QByteArray& bytes)
+Content parsePartXml(PageHeaderFooter::Slot slot, const QByteArray& bytes)
 {
     Content content;
     QXmlStreamReader xml(bytes);
     while (!xml.atEnd() && !xml.isStartElement()) xml.readNext();
-    if (!isWord(xml, u"ftr")) {
+    if (!isWord(xml, slot == PageHeaderFooter::Slot::Header ? u"hdr" : u"ftr")) {
         content.supported = false;
-        content.reason = QStringLiteral("无法读取 Word 页脚内容");
+        content.reason = QStringLiteral("无法读取 Word %1内容").arg(slotLabel(slot));
         return content;
     }
     while (xml.readNextStartElement()) {
         if (isWord(xml, u"p")) {
-            parseParagraph(xml, content);
+            parseParagraph(slot, xml, content);
         } else {
             content.supported = false;
-            if (content.reason.isEmpty()) content.reason = QStringLiteral("页脚包含非段落内容");
+            if (content.reason.isEmpty()) content.reason = QStringLiteral("%1包含非段落内容").arg(slotLabel(slot));
             xml.skipCurrentElement();
         }
     }
     if (content.paragraphs.size() > 1) {
         content.supported = false;
-        if (content.reason.isEmpty()) content.reason = QStringLiteral("多段落页脚");
+        if (content.reason.isEmpty()) content.reason = QStringLiteral("多段落%1").arg(slotLabel(slot));
     }
     if (xml.hasError()) {
         content.supported = false;
-        content.reason = QStringLiteral("Word 页脚 XML 无法解析");
+        content.reason = QStringLiteral("Word %1 XML 无法解析").arg(slotLabel(slot));
     }
     return content;
 }
 
-void parseSectPr(QXmlStreamReader& xml, SectionRefs& section)
+void parseSectPr(PageHeaderFooter::Slot slot, QXmlStreamReader& xml, SectionRefs& section)
 {
+    const auto referenceName = slot == PageHeaderFooter::Slot::Header ? u"headerReference" : u"footerReference";
     while (xml.readNextStartElement()) {
-        if (isWord(xml, u"footerReference")) {
+        if (isWord(xml, referenceName)) {
             const auto type = xml.attributes().value(WordNs, u"type").toString();
             const auto id = xml.attributes().value(RelationshipNs, u"id").toString();
             if (type == u"default") section.defaultRel = id;
@@ -433,7 +444,7 @@ QString resolvePartPath(const QString& target)
     return path;
 }
 
-bool parseRelationships(const QByteArray& bytes, QMap<QString, QString>& footerTargets)
+bool parseRelationships(PageHeaderFooter::Slot slot, const QByteArray& bytes, QMap<QString, QString>& partTargets)
 {
     QXmlStreamReader xml(bytes);
     if (!xml.readNextStartElement() || xml.namespaceUri() != PackageRelationshipNs || xml.name() != u"Relationships") {
@@ -442,11 +453,13 @@ bool parseRelationships(const QByteArray& bytes, QMap<QString, QString>& footerT
     while (xml.readNextStartElement()) {
         if (xml.namespaceUri() == PackageRelationshipNs && xml.name() == u"Relationship") {
             const auto type = xml.attributes().value(u"Type").toString();
-            if (type.endsWith(QStringLiteral("/footer"))
+            const auto suffix = slot == PageHeaderFooter::Slot::Header
+                ? QStringLiteral("/header") : QStringLiteral("/footer");
+            if (type.endsWith(suffix)
                 && xml.attributes().value(u"TargetMode") != QStringLiteral("External")) {
                 const auto target = resolvePartPath(xml.attributes().value(u"Target").toString());
                 if (!target.isEmpty()) {
-                    footerTargets.insert(xml.attributes().value(u"Id").toString(), target);
+                    partTargets.insert(xml.attributes().value(u"Id").toString(), target);
                 }
             }
         }
@@ -501,12 +514,12 @@ struct ZonedContent {
 bool toZonedContent(const Content& content, ZonedContent& zoned, QString& reason)
 {
     if (!content.supported) {
-        reason = content.reason.isEmpty() ? QStringLiteral("Word 页脚包含暂不支持转换的内容") : content.reason;
+        reason = content.reason.isEmpty() ? QStringLiteral("Word 页眉或页脚包含暂不支持转换的内容") : content.reason;
         return false;
     }
     if (content.paragraphs.isEmpty() || content.isEmpty()) return true;
     if (content.paragraphs.size() > 1) {
-        reason = QStringLiteral("多段落页脚");
+        reason = QStringLiteral("多段落页眉或页脚");
         return false;
     }
     const auto& paragraph = content.paragraphs.first();
@@ -528,7 +541,7 @@ bool toZonedContent(const Content& content, ZonedContent& zoned, QString& reason
     }
     segments.append(std::move(current));
     if (segments.size() > 3) {
-        reason = QStringLiteral("页脚包含过多制表位");
+        reason = QStringLiteral("页眉或页脚包含过多制表位");
         return false;
     }
     const auto addTo = [&](Qt::Alignment alignment, const QList<Fragment>& source) {
@@ -691,11 +704,11 @@ Content Parsed::effectiveContent(int sectionIndex, int variant) const
         const auto& section = sections.at(index);
         const auto& rel = variant == 0 ? section.defaultRel : variant == 1 ? section.firstRel : section.evenRel;
         if (rel.isEmpty()) continue;
-        const auto found = footerById.constFind(rel);
-        if (found != footerById.cend()) return found.value();
+        const auto found = partById.constFind(rel);
+        if (found != partById.cend()) return found.value();
         Content missing;
         missing.supported = false;
-        missing.reason = QStringLiteral("无法读取 Word 页脚部件");
+        missing.reason = QStringLiteral("无法读取 Word 页眉或页脚部件");
         return missing;
     }
     return {};
@@ -724,9 +737,9 @@ QString Parsed::fingerprint() const
     return QString::fromLatin1(QCryptographicHash::hash(canonical().toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
-std::optional<Parsed> parse(const QByteArray& documentXml, const QByteArray& settingsXml,
-    const QByteArray& relationships, const std::function<QByteArray(const QString&)>& readPart,
-    QString& error)
+std::optional<Parsed> parse(PageHeaderFooter::Slot slot, const QByteArray& documentXml,
+    const QByteArray& settingsXml, const QByteArray& relationships,
+    const std::function<QByteArray(const QString&)>& readPart, QString& error)
 {
     Parsed parsed;
     parsed.evenAndOdd = parseEvenAndOddHeaders(settingsXml);
@@ -734,7 +747,7 @@ std::optional<Parsed> parse(const QByteArray& documentXml, const QByteArray& set
     while (!document.atEnd()) {
         if (document.readNext() == QXmlStreamReader::StartElement && isWord(document, u"sectPr")) {
             SectionRefs section;
-            parseSectPr(document, section);
+            parseSectPr(slot, document, section);
             parsed.sections.append(std::move(section));
         }
     }
@@ -743,8 +756,8 @@ std::optional<Parsed> parse(const QByteArray& documentXml, const QByteArray& set
         return std::nullopt;
     }
     QMap<QString, QString> targets;
-    if (!parseRelationships(relationships, targets)) {
-        error = QStringLiteral("无法读取 Word 页脚关系");
+    if (!parseRelationships(slot, relationships, targets)) {
+        error = QStringLiteral("无法读取 Word %1关系").arg(slotLabel(slot));
         return std::nullopt;
     }
     QSet<QString> needed;
@@ -759,15 +772,15 @@ std::optional<Parsed> parse(const QByteArray& documentXml, const QByteArray& set
         Content content;
         if (target.isEmpty()) {
             content.supported = false;
-            content.reason = QStringLiteral("缺少 Word 页脚关系");
+            content.reason = QStringLiteral("缺少 Word %1关系").arg(slotLabel(slot));
         } else if (parsedByPath.contains(target)) {
             content = parsedByPath.value(target);
         } else {
             const auto bytes = readPart(target);
-            content = parseFooterXml(bytes);
+            content = parsePartXml(slot, bytes);
             parsedByPath.insert(target, content);
         }
-        parsed.footerById.insert(rel, std::move(content));
+        parsed.partById.insert(rel, std::move(content));
     }
     return parsed;
 }
@@ -850,12 +863,12 @@ std::optional<QString> expression(const Parsed& parsed, QString* reason)
     return result;
 }
 
-std::optional<Metadata> readMetadata(const QByteArray& settingsXml)
+std::optional<Metadata> readMetadata(PageHeaderFooter::Slot slot, const QByteArray& settingsXml)
 {
     QXmlStreamReader xml(settingsXml);
     while (!xml.atEnd()) {
         if (xml.readNext() == QXmlStreamReader::StartElement && isWord(xml, u"docVar")
-            && xml.attributes().value(WordNs, u"name") == QLatin1StringView(MetadataVarName)) {
+            && xml.attributes().value(WordNs, u"name") == metadataVarName(slot)) {
             const auto encoded = xml.attributes().value(WordNs, u"val").toString();
             const auto json = QJsonDocument::fromJson(QByteArray::fromBase64(encoded.toLatin1()));
             if (!json.isObject()) return std::nullopt;
@@ -870,7 +883,8 @@ std::optional<Metadata> readMetadata(const QByteArray& settingsXml)
     return std::nullopt;
 }
 
-std::optional<QByteArray> writeMetadata(const QByteArray& settingsXml, const Metadata& metadata)
+std::optional<QByteArray> writeMetadata(PageHeaderFooter::Slot slot, const QByteArray& settingsXml,
+    const Metadata& metadata)
 {
     const QJsonObject object{
         {"expression", metadata.expression},
@@ -878,11 +892,12 @@ std::optional<QByteArray> writeMetadata(const QByteArray& settingsXml, const Met
         {"version", 1},
     };
     const auto encoded = QString::fromLatin1(QJsonDocument(object).toJson(QJsonDocument::Compact).toBase64());
+    const auto varName = metadataVarName(slot);
     const auto tag = QStringLiteral("<w:docVar w:name=\"%1\" w:val=\"%2\"/>")
-        .arg(QLatin1StringView(MetadataVarName), encoded);
+        .arg(varName, encoded);
     QString xml = QString::fromUtf8(settingsXml);
-    static const QRegularExpression existingDocVar(QStringLiteral(
-        R"(<w:docVar\b[^>]*w:name="MedleyStewFooterScript"[^>]*/>)"));
+    const QRegularExpression existingDocVar(QStringLiteral(
+        R"(<w:docVar\b[^>]*w:name="%1"[^>]*/>)").arg(QRegularExpression::escape(varName)));
     xml.remove(existingDocVar);
     static const QRegularExpression docVars(QStringLiteral(
         R"(<w:docVars\b[^>]*>([\s\S]*?)</w:docVars>)"));

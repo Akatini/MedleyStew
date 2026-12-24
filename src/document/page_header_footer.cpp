@@ -149,6 +149,7 @@ FooterScript migrateOldFooter(const QJsonObject& object, bool enabled)
 QByteArray sectionPropertyData(const Section& section)
 {
     return QJsonDocument(QJsonObject{
+        {"headerScript", scriptToJson(section.header)},
         {"footerScript", scriptToJson(section.footer)},
         {"numbering", QJsonObject{
             {"format", numberFormatName(section.numbering.format)},
@@ -769,13 +770,14 @@ bool FooterText::isEmpty() const
 Section defaultSection()
 {
     Section section;
-    section.footer = FooterScript{};
+    section.footer.expression = QStringLiteral("{PAGE}");
     return section;
 }
 
 Section blankSection()
 {
     Section section;
+    section.header.expression.clear();
     section.footer.expression.clear();
     return section;
 }
@@ -783,6 +785,8 @@ Section blankSection()
 Section newSectionAfter(const Section& previous)
 {
     Section section;
+    section.header.expression.clear();
+    section.footer.expression.clear();
     section.numbering.format = previous.numbering.format;
     section.numbering.start = 0;
     return section;
@@ -825,6 +829,7 @@ Section section(const QTextDocument& document, int index)
             if (!data.isEmpty()) {
                 result = decodeSection(data).value_or(result);
             }
+            result.header.expression.clear();
             result.footer.expression.clear();
             return result;
         }
@@ -878,6 +883,18 @@ void setInitialSection(QTextDocument& document, const Section& value)
     root->setFrameFormat(format);
 }
 
+FooterScript headerScript(const QTextDocument& document)
+{
+    return section(document, 0).header;
+}
+
+void setHeaderScript(QTextDocument& document, const FooterScript& script)
+{
+    auto root = section(document, 0);
+    root.header = script;
+    setSection(document, 0, root);
+}
+
 FooterScript footerScript(const QTextDocument& document)
 {
     return section(document, 0).footer;
@@ -911,6 +928,11 @@ QString validateFooterScript(const FooterScript& script, int* zone)
     if (script.expression.trimmed().isEmpty()) return {};
     const auto compiled = FooterExpression::compile(script.expression);
     return compiled.ok ? QString{} : compiled.error;
+}
+
+QString validateScript(const FooterScript& script)
+{
+    return validateFooterScript(script);
 }
 
 QList<PageInfo> pageInfos(const QTextDocument& document)
@@ -971,10 +993,9 @@ QList<PageInfo> pageInfos(const QTextDocument& document)
     return infos;
 }
 
-FooterText footerText(const QTextDocument& document, int pageIndex)
+FooterText evaluatePart(const QTextDocument& document, const FooterScript& script, int pageIndex)
 {
     FooterText result;
-    const auto script = footerScript(document);
     if (script.isEmpty()) return result;
     const auto infos = pageInfos(document);
     if (pageIndex < 0 || pageIndex >= infos.size()) return result;
@@ -994,40 +1015,66 @@ FooterText footerText(const QTextDocument& document, int pageIndex)
     return result;
 }
 
-void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex,
-    const QRectF& paperRect, qreal margin, qreal pixelsPerPoint)
+FooterText headerText(const QTextDocument& document, int pageIndex)
 {
-    const auto footer = footerText(document, pageIndex);
-    if (footer.isEmpty()) return;
+    return evaluatePart(document, headerScript(document), pageIndex);
+}
+
+FooterText footerText(const QTextDocument& document, int pageIndex)
+{
+    return evaluatePart(document, footerScript(document), pageIndex);
+}
+
+void paintPart(QPainter& painter, const FooterText& text, int pageIndex,
+    const QRectF& paperRect, qreal margin, qreal pixelsPerPoint, bool header)
+{
+    Q_UNUSED(pageIndex);
+    if (text.isEmpty()) return;
     QFont font;
     font.setFamilies({QStringLiteral("Times New Roman"), QStringLiteral("SimSun")});
     font.setPointSizeF(10.5);
     const QFontMetricsF metrics(font, painter.device());
     const qreal available = qMax(0.0, paperRect.width() - 2.0 * margin);
     const qreal left = paperRect.left() + margin;
-    const qreal baseline = paperRect.bottom() - 42.0 * pixelsPerPoint;
+    const qreal baseline = header
+        ? paperRect.top() + 42.0 * pixelsPerPoint + metrics.ascent()
+        : paperRect.bottom() - 42.0 * pixelsPerPoint;
     painter.save();
     painter.setClipRect(paperRect);
     painter.setFont(font);
     painter.setPen(QColor(QStringLiteral("#202a27")));
-    if (!footer.left.isEmpty()) {
-        painter.drawText(QPointF(left, baseline), footer.left);
+    if (!text.left.isEmpty()) {
+        painter.drawText(QPointF(left, baseline), text.left);
     }
-    if (!footer.middle.isEmpty()) {
-        const qreal x = left + (available - metrics.horizontalAdvance(footer.middle)) / 2.0;
-        painter.drawText(QPointF(x, baseline), footer.middle);
+    if (!text.middle.isEmpty()) {
+        const qreal x = left + (available - metrics.horizontalAdvance(text.middle)) / 2.0;
+        painter.drawText(QPointF(x, baseline), text.middle);
     }
-    if (!footer.right.isEmpty()) {
-        const qreal x = left + available - metrics.horizontalAdvance(footer.right);
-        painter.drawText(QPointF(x, baseline), footer.right);
+    if (!text.right.isEmpty()) {
+        const qreal x = left + available - metrics.horizontalAdvance(text.right);
+        painter.drawText(QPointF(x, baseline), text.right);
     }
     painter.restore();
 }
 
+void paintHeader(QPainter& painter, const QTextDocument& document, int pageIndex,
+    const QRectF& paperRect, qreal margin, qreal pixelsPerPoint)
+{
+    paintPart(painter, headerText(document, pageIndex), pageIndex, paperRect, margin, pixelsPerPoint, true);
+}
+
+void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex,
+    const QRectF& paperRect, qreal margin, qreal pixelsPerPoint)
+{
+    paintPart(painter, footerText(document, pageIndex), pageIndex, paperRect, margin, pixelsPerPoint, false);
+}
+
 WordCompatibility wordCompatibility(const QTextDocument& document)
 {
-    const auto plan = FooterWord::compile(document);
-    if (!plan.error.isEmpty()) {
+    if (const auto plan = FooterWord::compile(document, Slot::Footer); !plan.error.isEmpty()) {
+        return WordCompatibility{false, plan.error};
+    }
+    if (const auto plan = FooterWord::compile(document, Slot::Header); !plan.error.isEmpty()) {
         return WordCompatibility{false, plan.error};
     }
     return WordCompatibility{true, {}};
@@ -1046,21 +1093,34 @@ QString formatPageNumber(int number, NumberFormat format)
     return QString::number(number);
 }
 
-QString footerLatex(const QTextDocument& document)
+QString pageHeaderFooterLatex(const QTextDocument& document)
 {
-    const auto script = footerScript(document);
-    if (script.isEmpty()) return {};
+    const auto header = headerScript(document);
+    const auto footer = footerScript(document);
+    if (header.isEmpty() && footer.isEmpty()) return {};
     const auto allSections = sections(document);
     const int sectionCountValue = int(allSections.size());
-    const auto compiled = FooterExpression::compile(script.expression);
-    if (!compiled.ok) return {};
-    QString error;
-    QString leftCode, middleCode, rightCode;
-    LatexGenerator generator(sectionCountValue, error);
-    if (!generator.generate(*compiled.node, leftCode, middleCode, rightCode)) return {};
-    bool usesPages = generator.usesPages;
-    bool usesSectionPages = generator.usesSectionPages;
-    collectVariables(*compiled.node, usesPages, usesSectionPages);
+    bool usesPages = false;
+    bool usesSectionPages = false;
+    const auto generatePart = [&](const FooterScript& script, QString& leftCode,
+                                  QString& middleCode, QString& rightCode) {
+        if (script.isEmpty()) return true;
+        const auto compiled = FooterExpression::compile(script.expression);
+        if (!compiled.ok) return false;
+        QString error;
+        LatexGenerator generator(sectionCountValue, error);
+        if (!generator.generate(*compiled.node, leftCode, middleCode, rightCode)) return false;
+        usesPages = usesPages || generator.usesPages;
+        usesSectionPages = usesSectionPages || generator.usesSectionPages;
+        collectVariables(*compiled.node, usesPages, usesSectionPages);
+        return true;
+    };
+    QString headLeft, headMiddle, headRight;
+    QString footLeft, footMiddle, footRight;
+    if (!generatePart(header, headLeft, headMiddle, headRight)
+        || !generatePart(footer, footLeft, footMiddle, footRight)) {
+        return {};
+    }
     const bool usesAux = usesPages || usesSectionPages;
 
     QString result;
@@ -1083,13 +1143,15 @@ QString footerLatex(const QTextDocument& document)
         result += QStringLiteral("\\def\\MedleyFinishSection#1{}\n");
         result += QStringLiteral("\\def\\MedleyFinishSectionAtEnd#1{}\n");
     }
-    result += QStringLiteral("\\newcommand\\MedleyFootLeft{%1}\n").arg(leftCode);
-    result += QStringLiteral("\\newcommand\\MedleyFootMiddle{%1}\n").arg(middleCode);
-    result += QStringLiteral("\\newcommand\\MedleyFootRight{%1}\n").arg(rightCode);
-    result += QStringLiteral("\\def\\ps@Medley{\\let\\@mkboth\\@gobbletwo\\def\\@oddhead{}\\let\\@evenhead\\@oddhead"
-        "\\def\\@oddfoot{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont"
-        "\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootMiddle\\hfil\\llap{\\MedleyFootRight}}}"
-        "\\let\\@evenfoot\\@oddfoot}\n");
+    result += QStringLiteral("\\newcommand\\MedleyHeadLeft{%1}\n").arg(headLeft);
+    result += QStringLiteral("\\newcommand\\MedleyHeadMiddle{%1}\n").arg(headMiddle);
+    result += QStringLiteral("\\newcommand\\MedleyHeadRight{%1}\n").arg(headRight);
+    result += QStringLiteral("\\newcommand\\MedleyFootLeft{%1}\n").arg(footLeft);
+    result += QStringLiteral("\\newcommand\\MedleyFootMiddle{%1}\n").arg(footMiddle);
+    result += QStringLiteral("\\newcommand\\MedleyFootRight{%1}\n").arg(footRight);
+    result += QStringLiteral("\\newcommand\\MedleyHeadLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\rlap{\\MedleyHeadLeft}\\hfil\\MedleyHeadMiddle\\hfil\\llap{\\MedleyHeadRight}}}\n");
+    result += QStringLiteral("\\newcommand\\MedleyFootLine{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootMiddle\\hfil\\llap{\\MedleyFootRight}}}\n");
+    result += QStringLiteral("\\def\\ps@Medley{\\let\\@mkboth\\@gobbletwo\\def\\@oddhead{\\MedleyHeadLine}\\let\\@evenhead\\@oddhead\\def\\@oddfoot{\\MedleyFootLine}\\let\\@evenfoot\\@oddfoot}\n");
     result += QStringLiteral("\\makeatother\n");
     result += QStringLiteral("\\pagestyle{Medley}\n");
     for (int index = 0; index < sectionCountValue; ++index) {
@@ -1148,12 +1210,19 @@ std::optional<Section> decodeSection(const QByteArray& data)
     if (!numberingValue.isObject()) return std::nullopt;
     const auto numbering = numberingValue.toObject();
     Section result;
+    result.header.expression.clear();
+    result.footer.expression.clear();
     const auto format = numberFormatFromName(numbering.value("format").toString("arabic"));
     if (!format) return std::nullopt;
     result.numbering.format = *format;
     const int start = numbering.value("start").toInt(0);
     if (start < 0 || start > 99999) return std::nullopt;
     result.numbering.start = start;
+    if (object.contains("headerScript")) {
+        const auto script = object.value("headerScript");
+        if (!script.isObject()) return std::nullopt;
+        result.header = scriptFromJson(script.toObject());
+    }
     if (object.contains("footerScript")) {
         const auto script = object.value("footerScript");
         if (!script.isObject()) return std::nullopt;

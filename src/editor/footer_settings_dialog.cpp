@@ -81,7 +81,7 @@ code { background: #eef3ef; color: #1d5b4d; }
 th { color: #34443d; text-align: left; }
 td, th { vertical-align: top; }
 </style>
-<b>写法</b><br>
+<b>写法</b>（页眉、页脚通用）<br>
 模板：<code>第 {PAGE} 页 / 共 {PAGES} 页</code>（默认居中）<br>
 布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code>，可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
 格式/偏移：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>、<code>{PAGE + 4}</code><br>
@@ -178,11 +178,13 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
-    void setPreview(const QString& expression, PageHeaderFooter::NumberFormat format, int start)
+    void setPreview(const QString& expression, PageHeaderFooter::NumberFormat format, int start,
+                    PageHeaderFooter::Slot slot)
     {
         expression_ = expression;
         format_ = format;
         start_ = start;
+        slot_ = slot;
         update();
     }
 
@@ -197,7 +199,8 @@ protected:
         painter.drawRoundedRect(canvas, 7.0, 7.0);
         if (expression_.trimmed().isEmpty()) {
             painter.setPen(QColor(QStringLiteral("#6e7d74")));
-            painter.drawText(rect(), Qt::AlignCenter, tr("页脚为空，不显示页脚"));
+            painter.drawText(rect(), Qt::AlignCenter,
+                slot_ == PageHeaderFooter::Slot::Header ? tr("页眉为空，不显示页眉") : tr("页脚为空，不显示页脚"));
             return;
         }
         const auto compiled = FooterExpression::compile(expression_);
@@ -264,7 +267,9 @@ protected:
             const QFontMetricsF metrics(footerFont, painter.device());
             const qreal available = paper.width() - 24.0;
             const qreal leftX = paper.left() + 12.0;
-            const qreal baseline = paper.center().y() + metrics.ascent() / 2.0 - 1.0;
+            const qreal baseline = slot_ == PageHeaderFooter::Slot::Header
+                ? paper.top() + metrics.ascent() + 4.0
+                : paper.bottom() - 5.0;
             painter.setClipRect(paper);
             if (!left.isEmpty()) painter.drawText(QPointF(leftX, baseline), left);
             if (!middle.isEmpty()) {
@@ -281,16 +286,19 @@ protected:
 
 private:
     QString expression_;
+    PageHeaderFooter::Slot slot_ = PageHeaderFooter::Slot::Footer;
     PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
     int start_ = 0;
 };
 
-FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript& script,
+FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
+    const PageHeaderFooter::FooterScript& script,
     const PageHeaderFooter::PageNumbering& numbering, int sectionIndex, int sectionCount, QWidget* parent)
-    : QDialog(parent)
+    : QDialog(parent), slot_(slot),
+      partName_(slot == PageHeaderFooter::Slot::Header ? tr("页眉") : tr("页脚"))
 {
     setObjectName(QStringLiteral("footerSettingsDialog"));
-    setWindowTitle(tr("页脚设置"));
+    setWindowTitle(tr("%1设置").arg(partName_));
     setModal(true);
     setMinimumWidth(780);
     resize(780, 560);
@@ -324,21 +332,21 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     presetCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     savePresetButton_ = new QPushButton(tr("保存…"), this);
     savePresetButton_->setObjectName(QStringLiteral("footerPresetSave"));
-    savePresetButton_->setToolTip(tr("把当前页脚代码保存为自定义预设"));
+    savePresetButton_->setToolTip(tr("把当前%1代码保存为自定义预设").arg(partName_));
     deletePresetButton_ = new QPushButton(tr("删除…"), this);
     deletePresetButton_->setObjectName(QStringLiteral("footerPresetDelete"));
-    deletePresetButton_->setToolTip(tr("删除自定义预设"));
+    deletePresetButton_->setToolTip(tr("删除自定义%1预设").arg(partName_));
     presetRow->addWidget(presetLabel);
     presetRow->addWidget(presetCombo_, 1);
     presetRow->addWidget(savePresetButton_);
     presetRow->addWidget(deletePresetButton_);
     layout->addLayout(presetRow);
 
-    auto* codeLabel = new QLabel(tr("页脚代码"), this);
+    auto* codeLabel = new QLabel(tr("%1代码").arg(partName_), this);
     codeLabel->setObjectName(QStringLiteral("pagePanelLabel"));
     layout->addWidget(codeLabel);
     expression_ = new FooterExpressionEdit(this);
-    expression_->setAccessibleName(tr("页脚表达式"));
+    expression_->setAccessibleName(tr("%1表达式").arg(partName_));
     layout->addWidget(expression_);
 
     auto* statusRow = new QHBoxLayout;
@@ -438,7 +446,7 @@ void FooterSettingsDialog::validate()
         status_->setText(tr("语法错误：%1").arg(error));
         status_->setProperty("state", QStringLiteral("error"));
     } else if (expression.trimmed().isEmpty()) {
-        status_->setText(tr("页脚为空（留空则不显示页脚）"));
+        status_->setText(tr("%1为空（留空则不显示%1）").arg(partName_));
         status_->setProperty("state", QStringLiteral("ok"));
     } else {
         status_->setText(tr("语法正确"));
@@ -452,7 +460,7 @@ void FooterSettingsDialog::validate()
 void FooterSettingsDialog::updatePreview()
 {
     if (!preview_) return;
-    preview_->setPreview(expression_->toPlainText(), format_, start_);
+    preview_->setPreview(expression_->toPlainText(), format_, start_, slot_);
 }
 
 void FooterSettingsDialog::rebuildPresetCombo()
@@ -486,7 +494,9 @@ void FooterSettingsDialog::rebuildPresetCombo()
     for (const auto& preset : builtIns) {
         addPreset(QString::fromUtf8(preset.name), QString::fromUtf8(preset.expression));
     }
-    const auto custom = UserSettings::instance().footerPresets();
+    const auto custom = slot_ == PageHeaderFooter::Slot::Header
+        ? UserSettings::instance().headerPresets()
+        : UserSettings::instance().footerPresets();
     if (!custom.isEmpty()) {
         presetCombo_->insertSeparator(presetCombo_->count());
         for (const auto& preset : custom) {
@@ -510,14 +520,19 @@ void FooterSettingsDialog::saveCurrentPreset()
 {
     const auto expression = expression_->toPlainText();
     if (expression.trimmed().isEmpty()) {
-        QMessageBox::information(this, tr("保存自定义预设"), tr("当前页脚为空，请先填写页脚代码。"));
+        QMessageBox::information(this, tr("保存自定义预设"),
+            tr("当前%1为空，请先填写%1代码。").arg(partName_));
         return;
     }
     bool accepted = false;
     const auto name = QInputDialog::getText(this, tr("保存自定义预设"), tr("预设名称"),
         QLineEdit::Normal, QString{}, &accepted).trimmed();
     if (!accepted || name.isEmpty()) return;
-    UserSettings::instance().saveFooterPreset(name, expression);
+    if (slot_ == PageHeaderFooter::Slot::Header) {
+        UserSettings::instance().saveHeaderPreset(name, expression);
+    } else {
+        UserSettings::instance().saveFooterPreset(name, expression);
+    }
     rebuildPresetCombo();
     status_->setText(tr("已保存自定义预设「%1」").arg(name));
     status_->setProperty("state", QStringLiteral("ok"));
@@ -527,7 +542,9 @@ void FooterSettingsDialog::saveCurrentPreset()
 
 void FooterSettingsDialog::deletePreset()
 {
-    const auto custom = UserSettings::instance().footerPresets();
+    const auto custom = slot_ == PageHeaderFooter::Slot::Header
+        ? UserSettings::instance().headerPresets()
+        : UserSettings::instance().footerPresets();
     if (custom.isEmpty()) return;
     QStringList names;
     for (const auto& preset : custom) names.append(preset.name);
@@ -538,7 +555,11 @@ void FooterSettingsDialog::deletePreset()
     const auto answer = QMessageBox::question(this, tr("删除自定义预设"),
         tr("确定删除自定义预设「%1」？").arg(name), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) return;
-    UserSettings::instance().removeFooterPreset(name);
+    if (slot_ == PageHeaderFooter::Slot::Header) {
+        UserSettings::instance().removeHeaderPreset(name);
+    } else {
+        UserSettings::instance().removeFooterPreset(name);
+    }
     rebuildPresetCombo();
 }
 
@@ -547,7 +568,17 @@ std::optional<PageHeaderFooter::FooterScript> editFooterSettings(QWidget* parent
     const PageHeaderFooter::PageNumbering& numbering,
     int sectionIndex, int sectionCount)
 {
-    FooterSettingsDialog dialog(script, numbering, sectionIndex, sectionCount, parent);
+    FooterSettingsDialog dialog(PageHeaderFooter::Slot::Footer, script, numbering, sectionIndex, sectionCount, parent);
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return dialog.script();
+}
+
+std::optional<PageHeaderFooter::FooterScript> editHeaderSettings(QWidget* parent,
+    const PageHeaderFooter::FooterScript& script,
+    const PageHeaderFooter::PageNumbering& numbering,
+    int sectionIndex, int sectionCount)
+{
+    FooterSettingsDialog dialog(PageHeaderFooter::Slot::Header, script, numbering, sectionIndex, sectionCount, parent);
     if (dialog.exec() != QDialog::Accepted) return std::nullopt;
     return dialog.script();
 }
