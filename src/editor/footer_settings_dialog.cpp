@@ -17,7 +17,6 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -76,42 +75,50 @@ QString helpHtml()
 {
     return QStringLiteral(R"html(
 <style>
-body { color: #253431; font-size: 13px; }
+body { color: #253431; font-size: 12px; }
 code { background: #eef3ef; color: #1d5b4d; }
 th { color: #34443d; text-align: left; }
-td { vertical-align: top; }
+td, th { vertical-align: top; }
 </style>
-<b>页脚写法</b><br>
-直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code><br>
-用布局函数指定左 / 中 / 右，可多行书写：<br>
-<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
-多栏组合：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
-<code>left()</code>、<code>middle()</code>、<code>right()</code> <b>不能互相嵌套</b>；格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code>。<br>
+<table cellspacing="0" cellpadding="2">
+<tr>
+<td valign="top" style="padding-right: 16px;">
+<b>写法</b><br>
+模板：<code>第 {PAGE_TEXT} 页 / 共 {PAGES} 页</code>（默认居中）<br>
+布局：<code>left(...)</code> / <code>middle(...)</code> / <code>right(...)</code><br>
+多个布局可用 <code>+</code> 组合，<b>不能互相嵌套</b>。<br>
+格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-<code>PAGE</code> 是数字，用于运算和奇偶判断；<code>PAGE_TEXT</code> 按本节页码格式显示。<br>
-也兼容 Python 风格完整表达式。预设可悬停查看代码，也可保存当前代码为自定义预设。<br><br>
-<b>可用变量</b><br>
-<table border="1" cellspacing="0" cellpadding="4">
-<tr><th>变量</th><th>含义</th><th>示例</th></tr>
-<tr><td><code>PAGE</code></td><td>当前页真正显示的逻辑页码数值，受本节起始页码影响</td><td><code>{PAGE}</code> → 3</td></tr>
-<tr><td><code>PAGE_TEXT</code></td><td>按本节页码格式得到的显示文本</td><td><code>{PAGE_TEXT}</code> → iii</td></tr>
-<tr><td><code>PAGES</code></td><td>文档总页数</td><td><code>共 {PAGES} 页</code></td></tr>
-<tr><td><code>INDEX</code></td><td>文档物理页下标，从 0 开始，跨分节连续</td><td><code>{INDEX}</code> → 0, 1, 2</td></tr>
-<tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始</td><td><code>第 {SECTION} 节</code></td></tr>
-<tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始</td><td><code>{SECTION_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTIONS</code></td><td>文档总节数</td><td><code>共 {SECTIONS} 节</code></td></tr>
-<tr><td><code>SECTION_PAGE_INDEX</code></td><td>当前页在本节内的页下标，从 0 开始</td><td><code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
-<tr><td><code>SECTION_PAGES</code></td><td>当前节总页数</td><td><code>本节共 {SECTION_PAGES} 页</code></td></tr>
-</table>
-<br>
+运算：<code>+ - * // %</code>；比较 <code>== != &lt; &lt;= &gt; &gt;=</code>；<code>and / or / not</code><br>
+也兼容完整 Python 风格表达式。预设可悬停查看代码。<br><br>
 <b>常用例子</b><br>
-首页显示封面：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-奇数页靠左、偶数页靠右：<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
-每节第一页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code>
+首页封面：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
+奇数页靠左、偶数页靠右：<br>
+<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
+左右分布：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
+每节首页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code>
+</td>
+<td valign="top">
+<b>可用变量</b><br>
+<table border="1" cellspacing="0" cellpadding="2">
+<tr><th>变量</th><th>含义 / 示例</th></tr>
+<tr><td><code>PAGE</code></td><td>当前显示逻辑页码数值；<code>{PAGE}</code> → 3</td></tr>
+<tr><td><code>PAGE_TEXT</code></td><td>按本节页码格式的显示文本；<code>{PAGE_TEXT}</code> → iii</td></tr>
+<tr><td><code>PAGES</code></td><td>文档总页数；<code>共 {PAGES} 页</code></td></tr>
+<tr><td><code>INDEX</code></td><td>物理页下标，从 0 跨节连续；<code>{INDEX}</code> → 0,1,2</td></tr>
+<tr><td><code>SECTION</code></td><td>当前节序号，从 1 开始；<code>第 {SECTION} 节</code></td></tr>
+<tr><td><code>SECTION_INDEX</code></td><td>当前节序号，从 0 开始；<code>{SECTION_INDEX}</code> → 0</td></tr>
+<tr><td><code>SECTIONS</code></td><td>文档总节数；<code>共 {SECTIONS} 节</code></td></tr>
+<tr><td><code>SECTION_PAGE_INDEX</code></td><td>本节内页下标，从 0 开始；<code>{SECTION_PAGE_INDEX}</code> → 0</td></tr>
+<tr><td><code>SECTION_PAGES</code></td><td>本节总页数；<code>本节共 {SECTION_PAGES} 页</code></td></tr>
+</table>
+</td>
+</tr>
+</table>
 )html");
 }
-
 }
+
 
 class FooterExpressionEdit final : public QTextEdit
 {
@@ -359,21 +366,11 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     startNumber_->setRange(1, 9999);
     startNumber_->setValue(1);
     startNumber_->setKeyboardTracking(false);
-    auto* formatLabel = new QLabel(tr("格式"), this);
-    formatLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    format_ = new QComboBox(this);
-    format_->setObjectName(QStringLiteral("pageNumberFormat"));
-    format_->setToolTip(tr("PAGE_TEXT 按此格式显示；PAGE 始终为数字，用于运算与奇偶判断"));
-    format_->addItem(tr("1, 2, 3"), int(PageHeaderFooter::NumberFormat::Arabic));
-    format_->addItem(tr("i, ii, iii"), int(PageHeaderFooter::NumberFormat::LowerRoman));
-    format_->addItem(tr("I, II, III"), int(PageHeaderFooter::NumberFormat::UpperRoman));
     statusRow->addWidget(status_, 1);
     statusRow->addSpacing(8);
     statusRow->addWidget(numberingLabel);
     statusRow->addWidget(restart_);
     statusRow->addWidget(startNumber_);
-    statusRow->addWidget(formatLabel);
-    statusRow->addWidget(format_);
     layout->addLayout(statusRow);
 
     auto* previewLabel = new QLabel(tr("预览示例（代码修改后自动更新）"), this);
@@ -385,20 +382,14 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     helpPanel_ = new QFrame(this);
     helpPanel_->setObjectName(QStringLiteral("footerHelpPanel"));
     auto* helpOuter = new QVBoxLayout(helpPanel_);
-    helpOuter->setContentsMargins(4, 4, 4, 4);
-    auto* helpScroll = new QScrollArea(helpPanel_);
-    helpScroll->setObjectName(QStringLiteral("footerHelpScroll"));
-    helpScroll->setFrameShape(QFrame::NoFrame);
-    helpScroll->setWidgetResizable(true);
-    helpScroll->setFixedHeight(250);
-    helpLabel_ = new QLabel(helpHtml(), helpScroll);
+    helpOuter->setContentsMargins(6, 5, 6, 5);
+    helpLabel_ = new QLabel(helpHtml(), helpPanel_);
     helpLabel_->setObjectName(QStringLiteral("footerHelpLabel"));
     helpLabel_->setTextFormat(Qt::RichText);
     helpLabel_->setWordWrap(false);
     helpLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     helpLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    helpScroll->setWidget(helpLabel_);
-    helpOuter->addWidget(helpScroll);
+    helpOuter->addWidget(helpLabel_);
     helpPanel_->hide();
     layout->addWidget(helpPanel_);
 
@@ -419,8 +410,7 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     restart_->setChecked(restart);
     startNumber_->setValue(restart ? numbering.start : 1);
     startNumber_->setEnabled(restart);
-    const int formatIndex = format_->findData(int(numbering.format));
-    if (formatIndex >= 0) format_->setCurrentIndex(formatIndex);
+    format_ = numbering.format;
 
     connect(expression_, &QTextEdit::textChanged, this, [this] {
         validate();
@@ -434,6 +424,8 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
     connect(deletePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::deletePreset);
     connect(helpToggle_, &QToolButton::toggled, this, [this](bool checked) {
         helpPanel_->setVisible(checked);
+        setMinimumWidth(checked ? 1020 : 780);
+        resize(checked ? 1020 : 780, height());
         adjustSize();
     });
     connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
@@ -441,7 +433,6 @@ FooterSettingsDialog::FooterSettingsDialog(const PageHeaderFooter::FooterScript&
         validate();
     });
     connect(startNumber_, &QSpinBox::valueChanged, this, [this] { validate(); });
-    connect(format_, &QComboBox::currentIndexChanged, this, [this] { validate(); });
     connect(cancelButton_, &QPushButton::clicked, this, &QDialog::reject);
     connect(okButton_, &QPushButton::clicked, this, &QDialog::accept);
 
@@ -460,7 +451,7 @@ PageHeaderFooter::PageNumbering FooterSettingsDialog::numbering() const
 {
     PageHeaderFooter::PageNumbering result;
     result.start = restart_->isChecked() ? startNumber_->value() : 0;
-    result.format = static_cast<PageHeaderFooter::NumberFormat>(format_->currentData().toInt());
+    result.format = format_;
     return result;
 }
 
@@ -494,8 +485,7 @@ void FooterSettingsDialog::validate()
 void FooterSettingsDialog::updatePreview()
 {
     if (!preview_) return;
-    preview_->setPreview(expression_->toPlainText(),
-        static_cast<PageHeaderFooter::NumberFormat>(format_->currentData().toInt()),
+    preview_->setPreview(expression_->toPlainText(), format_,
         restart_->isChecked() ? startNumber_->value() : 0);
 }
 

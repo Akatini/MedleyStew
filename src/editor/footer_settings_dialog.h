@@ -46,7 +46,7 @@ private:
     QLabel* sectionInfo_ = nullptr;
     QCheckBox* restart_ = nullptr;
     QSpinBox* startNumber_ = nullptr;
-    QComboBox* format_ = nullptr;
+    PageHeaderFooter::NumberFormat format_ = PageHeaderFooter::NumberFormat::Arabic;
     QToolButton* helpToggle_ = nullptr;
     QFrame* helpPanel_ = nullptr;
     QLabel* helpLabel_ = nullptr;
