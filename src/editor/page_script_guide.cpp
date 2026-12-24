@@ -96,12 +96,13 @@ QString guideHtml()
     html += QStringLiteral(R"HTML(
 <p style="color:#506962; font-size:12px; margin-top:4px;">左栏为「文档标题」，右栏为当前页码，中栏留空。</p>
 <h3 style="color:#253431; font-size:15px; margin-top:16px; margin-bottom:6px;">输入辅助</h3>
-<ul>
-<li><b>前缀补全</b>：输入 <code>l</code> 会列出 <code>left / line_above / line_below</code>，输入 <code>P</code> 会列出 <code>PAGE / PAGES</code> 等变量。按 <b>Tab / Shift+Tab</b> 或方向键切换候选，按 <b>Enter</b> 确认，<b>Esc</b> 关闭。</li>
-<li><b>函数补全</b>：确认布局/线条函数会自动补上括号，并把光标放到括号内。</li>
-<li><b>参数位置提示</b>：光标位于多参数函数（如 <code>line_above</code> / <code>line_below</code>）的某个参数位置时，会以暗色显示该位置的含义与取值范围。</li>
-<li><b>颜色参数</b>：在颜色位置会列出带颜色格子的候选；点击色块或按 Enter 会把带引号的颜色填入当前位置，「自定义颜色…」会打开取色器。</li>
-</ul>
+<table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
+<tr bgcolor="#eef3ef"><td width="22%"><b>功能</b></td><td><b>说明</b></td></tr>
+<tr><td><b>前缀补全</b></td><td>输入 <code>l</code> 会列出 <code>left()</code>、<code>line_above()</code>、<code>line_below()</code>，输入 <code>P</code> 会列出 <code>PAGE</code>、<code>PAGES</code> 等变量。按 Tab / Shift+Tab 或方向键切换，Enter 确认，Esc 关闭。</td></tr>
+<tr><td><b>函数补全</b></td><td>确认布局或线条函数后自动补上括号，并把光标放到括号内。</td></tr>
+<tr><td><b>参数位置提示</b></td><td>光标位于多参数函数的某个参数位置时，以暗色显示该位置的含义与取值范围。</td></tr>
+<tr><td><b>颜色参数</b></td><td>在颜色位置列出带颜色格子的候选；点击色块或按 Enter 会把带引号的颜色填入当前位置；「自定义颜色…」会打开取色器。</td></tr>
+</table>
 )HTML");
 
     html += sectionHeading(QStringLiteral("syntax"), QStringLiteral("基本语法"));
@@ -216,21 +217,24 @@ QString guideHtml()
 
     html += sectionHeading(QStringLiteral("limits"), QStringLiteral("多端效果与边界"));
     html += QStringLiteral(R"HTML(
-<ul>
-<li><b>编辑区 / PDF</b>：逐页计算变量，按 <code>left / middle / right</code> 绘制三栏，并按字体度量绘制上下横线。</li>
-<li><b>LaTeX</b>：表达式转换为 TeX 计数器、条件和 <code>\ReadonlyShipoutCounter</code>；总页数、本节总页数通过 <code>.aux</code> 辅助信息在重跑后得到；横线转换为带颜色的 <code>\rule</code>。</li>
-<li><b>DOCX</b>：<code>PAGE / PAGES / SECTION / SECTIONPAGES</code> 等映射为 Word 原生域；首页、奇偶页条件拆分为 first / even / default 部件；横线写入段落边框 <code>w:pBdr</code> 的 <code>w:top / w:bottom</code>。</li>
-<li><b>Word 往返</b>：导出的 DOCX 中保存隐藏表达式代码和语义指纹；未改动时重新打开可恢复原代码，在 Word 中改过页眉/页脚时则按当前 Word 内容重新转换。</li>
-</ul>
-<h3 style="color:#253431; font-size:15px; margin-top:14px; margin-bottom:6px;">边界</h3>
-<ul>
-<li>页眉和页脚各自只支持单行左 / 中 / 右三栏布局。</li>
-<li>横线目前只支持内容上方 / 下方的单条实线，可调粗细和颜色；暂不支持虚线、双线、四周边框或整页边框。</li>
-<li>线条样式在一个页眉/页脚中保持一致；文字内容可以用条件表达式按页变化。Word 中若不同页眉/页脚变体或不同节的边框样式不一致，会按复杂原稿保留，不强行近似转换。</li>
-<li>Word 中复杂多段落、表格、图片、形状、未知域或第三方插件字段无法转换为表达式时会保留原稿并提示；依赖无法映射条件的表达式在 DOCX 动态导出时会明确报错。</li>
-<li>Word 没有「物理页下标」这类原生域，分节重启页码时 <code>INDEX</code> 无法稳定映射为动态 Word 域。从 Word 导入的页码格式目前支持阿拉伯数字、大小写罗马数字。</li>
-<li>编辑区使用 Qt 分页，Word 和 LaTeX 使用各自排版引擎，分页位置可能有细微差异；Word 打开后由 Word 自身域重新计算页码。</li>
-</ul>
+<table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
+<tr bgcolor="#eef3ef"><td width="20%"><b>场景</b></td><td><b>效果</b></td></tr>
+<tr><td><b>编辑区 / PDF</b></td><td>逐页计算变量，按 <code>left</code>、<code>middle</code>、<code>right</code> 绘制三栏，并按字体度量绘制上下横线。</td></tr>
+<tr><td><b>LaTeX</b></td><td>表达式转换为 TeX 计数器、条件和 <code>\ReadonlyShipoutCounter</code>；总页数、本节总页数通过 <code>.aux</code> 辅助信息在重跑后得到；横线转换为带颜色的 <code>\rule</code>。</td></tr>
+<tr><td><b>DOCX</b></td><td><code>PAGE</code>、<code>PAGES</code>、<code>SECTION</code>、<code>SECTIONPAGES</code> 等映射为 Word 原生域；首页、奇偶页条件拆分为 first / even / default 部件；横线写入段落边框 <code>w:pBdr</code> 的 <code>w:top</code> / <code>w:bottom</code>。</td></tr>
+<tr><td><b>Word 往返</b></td><td>导出的 DOCX 中保存隐藏表达式代码和语义指纹；未改动时重新打开可恢复原代码，在 Word 中改过页眉或页脚时则按当前 Word 内容重新转换。</td></tr>
+</table>
+<h3 style="color:#253431; font-size:15px; margin-top:16px; margin-bottom:6px;">边界</h3>
+<table width="100%" cellspacing="0" cellpadding="6" border="1" bordercolor="#dbe4de">
+<tr bgcolor="#eef3ef"><td width="20%"><b>项目</b></td><td><b>说明</b></td></tr>
+<tr><td><b>布局</b></td><td>页眉和页脚各自只支持单行左 / 中 / 右三栏布局。</td></tr>
+<tr><td><b>横线样式</b></td><td>目前只支持内容上方或下方的单条实线，可调粗细和颜色；暂不支持虚线、双线、四周边框或整页边框。</td></tr>
+<tr><td><b>样式一致性</b></td><td>线条样式在一个页眉或页脚中保持一致；文字内容可以用条件表达式按页变化。Word 中若不同变体或不同节的边框样式不一致，会按复杂原稿保留。</td></tr>
+<tr><td><b>Word 原稿</b></td><td>复杂多段落、表格、图片、形状、未知域或第三方插件字段无法转换为表达式时，会保留原稿并提示。</td></tr>
+<tr><td><b>Word 动态导出</b></td><td>依赖无法映射条件的表达式会在导出时明确报错；Word 没有「物理页下标」这类原生域，分节重启页码时 <code>INDEX</code> 无法稳定映射为动态 Word 域。</td></tr>
+<tr><td><b>Word 导入</b></td><td>页码格式目前支持阿拉伯数字、大小写罗马数字；其他格式暂不支持转换。</td></tr>
+<tr><td><b>分页差异</b></td><td>编辑区使用 Qt 分页，Word 和 LaTeX 使用各自排版引擎，分页位置可能有细微差异；Word 打开后由自身域重新计算页码。</td></tr>
+</table>
 </body></html>
 )HTML");
     return html;
@@ -242,6 +246,62 @@ PageScriptGuideDialog::PageScriptGuideDialog(QWidget* parent) : QDialog(parent)
 {
     setObjectName(QStringLiteral("pageScriptGuideDialog"));
     setWindowTitle(tr("页眉页脚表达式指南"));
+    setStyleSheet(QStringLiteral(R"QSS(
+QDialog {
+    background: #f8faf8;
+}
+QLabel#guideSidebarTitle {
+    color: #253431;
+    font-size: 16px;
+    font-weight: 600;
+}
+QLabel#guideSidebarSubtitle {
+    color: #6e7d74;
+    font-size: 12px;
+}
+QListWidget#guideNav {
+    background: #f1f6f2;
+    color: #34443d;
+    border: 1px solid #dbe4de;
+    border-radius: 8px;
+    padding: 5px;
+    font-size: 13px;
+    outline: 0;
+}
+QListWidget#guideNav::item {
+    border-radius: 5px;
+    padding: 7px 10px;
+}
+QListWidget#guideNav::item:hover {
+    background: #e7f0ea;
+}
+QListWidget#guideNav::item:selected {
+    background: #dcebe2;
+    color: #1d5b4d;
+    font-weight: 600;
+}
+QTextBrowser#guideDocument {
+    background: #fffefa;
+    color: #253431;
+    border: 1px solid #dbe4de;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    selection-background-color: #d8eae0;
+    selection-color: #17352b;
+}
+QPushButton#guideCloseButton {
+    background: #2d6454;
+    color: #ffffff;
+    border: 1px solid #2d6454;
+    border-radius: 6px;
+    padding: 5px 18px;
+    font-size: 13px;
+}
+QPushButton#guideCloseButton:hover {
+    background: #336c5d;
+}
+)QSS"));
     setModal(false);
     setWindowModality(Qt::NonModal);
     resize(980, 720);
