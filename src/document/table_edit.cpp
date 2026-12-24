@@ -111,16 +111,19 @@ QTextCursor TableEdit::apply(QTextCursor cursor, TableOperation operation)
                 after.movePosition(QTextCursor::End);
             }
             const auto trailingBlock = after.block();
-            if (trailingBlock.text().isEmpty()) {
-                target = QTextCursor(trailingBlock);
-                target.movePosition(QTextCursor::EndOfBlock);
+            const bool trailingEmpty = trailingBlock.text().isEmpty();
+            QTextCursor split(document);
+            split.setPosition(trailingBlock.position());
+            split.insertBlock(trailingBlock.blockFormat());
+            if (trailingEmpty) {
+                target = split;
             } else {
-                QTextCursor split(document);
-                split.setPosition(trailingBlock.position());
-                split.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
-                target = QTextCursor(split.block().previous());
-                target.movePosition(QTextCursor::EndOfBlock);
+                QTextCursor content(document);
+                content.setPosition(split.position());
+                content.insertBlock(content.block().blockFormat());
+                target = QTextCursor(content.block().previous());
             }
+            target.movePosition(QTextCursor::EndOfBlock);
         }
         const int paragraphStyleId = NoteStyles::defaultStyleId(*document);
         const auto settings = NoteStyles::styleSettings(*document, paragraphStyleId);
