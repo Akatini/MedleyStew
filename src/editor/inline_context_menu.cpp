@@ -100,6 +100,7 @@ InlineContextMenu::InlineContextMenu(const InlineFormatState& state, bool canUnd
 void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, bool inTable)
 {
     auto* root = new QHBoxLayout(this);
+    rootLayout_ = root;
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(8);
     root->setAlignment(Qt::AlignTop);
@@ -174,6 +175,7 @@ void InlineContextMenu::buildUi(bool canUndo, bool canRedo, bool canSelectAll, b
     connect(palette_, &InlineColorPalette::dismissRequested, this, &InlineContextMenu::closePalette);
 
     auto* menuPanel = new QWidget(this);
+    menuPanel_ = menuPanel;
     menuPanel->setObjectName(QStringLiteral("inlineMenuPanel"));
     menuPanel->setAttribute(Qt::WA_StyledBackground, true);
     menuPanel->setFixedWidth(278);
@@ -445,6 +447,7 @@ void InlineContextMenu::openPalette(bool textColor)
     if (paletteColumn_->isVisible() && paletteTextColor_ == textColor) {
         return;
     }
+    const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
     if (tableColumn_ && tableColumn_->isVisible()) {
         tableColumn_->hide();
         tableButton_->setProperty("open", false);
@@ -454,11 +457,12 @@ void InlineContextMenu::openPalette(bool textColor)
     palette_->setTarget(textColor ? InlineColorPalette::Target::TextColor : InlineColorPalette::Target::Background);
     palette_->setCurrentColor(textColor ? state_.color : state_.background);
     paletteColumn_->show();
+    placeSideColumn(paletteColumn_, menuTopLeft);
     textColorButton_->setProperty("open", textColor);
     backgroundButton_->setProperty("open", !textColor);
     updateButtonStyle(textColorButton_);
     updateButtonStyle(backgroundButton_);
-    adjustPopupGeometry(true);
+    adjustPopupGeometry(menuTopLeft);
 }
 
 void InlineContextMenu::closePalette()
@@ -466,12 +470,13 @@ void InlineContextMenu::closePalette()
     if (!paletteColumn_->isVisible()) {
         return;
     }
+    const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
     paletteColumn_->hide();
     textColorButton_->setProperty("open", false);
     backgroundButton_->setProperty("open", false);
     updateButtonStyle(textColorButton_);
     updateButtonStyle(backgroundButton_);
-    adjustPopupGeometry(true);
+    adjustPopupGeometry(menuTopLeft);
 }
 
 void InlineContextMenu::openTablePanel()
@@ -480,6 +485,7 @@ void InlineContextMenu::openTablePanel()
     if (tableColumn_->isVisible()) {
         return;
     }
+    const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
     if (paletteColumn_->isVisible()) {
         paletteColumn_->hide();
         textColorButton_->setProperty("open", false);
@@ -488,18 +494,20 @@ void InlineContextMenu::openTablePanel()
         updateButtonStyle(backgroundButton_);
     }
     tableColumn_->show();
+    placeSideColumn(tableColumn_, menuTopLeft);
     tableButton_->setProperty("open", true);
     updateButtonStyle(tableButton_);
-    adjustPopupGeometry(true);
+    adjustPopupGeometry(menuTopLeft);
 }
 
 void InlineContextMenu::closeTablePanel()
 {
     if (!tableColumn_ || !tableColumn_->isVisible()) return;
+    const QPoint menuTopLeft = menuPanel_->mapToGlobal(QPoint(0, 0));
     tableColumn_->hide();
     tableButton_->setProperty("open", false);
     updateButtonStyle(tableButton_);
-    adjustPopupGeometry(true);
+    adjustPopupGeometry(menuTopLeft);
 }
 
 void InlineContextMenu::closeHoverPanelsIfOutside()
@@ -520,19 +528,28 @@ void InlineContextMenu::closeHoverPanelsIfOutside()
     }
 }
 
-void InlineContextMenu::adjustPopupGeometry(bool keepRight)
+void InlineContextMenu::placeSideColumn(QWidget* column, const QPoint& menuTopLeft)
 {
-    const QRect old = geometry();
+    if (!column || !rootLayout_ || !menuPanel_) return;
+    const QScreen* screen = QGuiApplication::screenAt(menuTopLeft);
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry()
+                                   : QRect(menuTopLeft - QPoint(2000, 2000), QSize(4000, 4000));
+    const int leftSpace = menuTopLeft.x() - available.left();
+    const int rightSpace = available.right() + 1 - (menuTopLeft.x() + menuPanel_->width());
+    const int needed = column->sizeHint().width() + rootLayout_->spacing();
+    const bool placeLeft = leftSpace >= needed || leftSpace >= rightSpace;
+    rootLayout_->removeWidget(column);
+    const int menuIndex = rootLayout_->indexOf(menuPanel_);
+    rootLayout_->insertWidget(placeLeft ? menuIndex : menuIndex + 1, column, 0, Qt::AlignTop);
+}
+
+void InlineContextMenu::adjustPopupGeometry(const QPoint& menuTopLeft)
+{
     layout()->activate();
     const QSize size = layout()->totalSizeHint();
-    QRect target(QPoint(0, 0), size);
-    if (keepRight) {
-        target.moveTopRight(QPoint(old.right() + 1, old.top()));
-    } else {
-        target.moveTopLeft(anchor_);
-    }
-    const QScreen* screen = QGuiApplication::screenAt(target.topRight());
-    if (!screen) screen = QGuiApplication::screenAt(anchor_);
+    QRect target(menuTopLeft - menuPanel_->pos(), size);
+    const QScreen* screen = QGuiApplication::screenAt(menuTopLeft);
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) {
         const QRect available = screen->availableGeometry();

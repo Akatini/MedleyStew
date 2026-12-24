@@ -12,6 +12,7 @@
 class InlineColorPalette;
 class QPushButton;
 class QLabel;
+class QHBoxLayout;
 class QTimer;
 enum class TableOperation;
 
@@ -48,11 +49,14 @@ private:
     void openTablePanel();
     void closeTablePanel();
     void closeHoverPanelsIfOutside();
-    void adjustPopupGeometry(bool keepRight);
+    void placeSideColumn(QWidget* column, const QPoint& menuTopLeft);
+    void adjustPopupGeometry(const QPoint& menuTopLeft);
     QIcon chipIcon(bool background, const QColor& color) const;
     void updateButtonStyle(QWidget* widget);
 
     InlineFormatState state_;
+    QHBoxLayout* rootLayout_ = nullptr;
+    QWidget* menuPanel_ = nullptr;
     InlineColorPalette* palette_ = nullptr;
     QWidget* paletteColumn_ = nullptr;
     QWidget* tableColumn_ = nullptr;
