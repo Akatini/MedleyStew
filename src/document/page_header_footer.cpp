@@ -68,24 +68,9 @@ QString romanNumber(int number, bool upper)
     return upper ? result : result.toLower();
 }
 
-QString alignmentName(Qt::Alignment alignment)
-{
-    if (alignment.testFlag(Qt::AlignLeft)) return QStringLiteral("left");
-    if (alignment.testFlag(Qt::AlignRight)) return QStringLiteral("right");
-    return QStringLiteral("center");
-}
-
-Qt::Alignment alignmentFromName(const QString& name)
-{
-    if (name == u"left") return Qt::AlignLeft;
-    if (name == u"right") return Qt::AlignRight;
-    return Qt::AlignHCenter;
-}
-
 QJsonObject scriptToJson(const FooterScript& script)
 {
     return QJsonObject{
-        {"alignment", alignmentName(script.alignment)},
         {"expression", script.expression},
     };
 }
@@ -95,27 +80,17 @@ FooterScript scriptFromJson(const QJsonObject& object)
     FooterScript script;
     if (object.contains("expression")) {
         script.expression = object.value("expression").toString();
-        script.alignment = alignmentFromName(object.value("alignment").toString("center"));
         return script;
     }
     // Previous format: left / center / right zones. Prefer the center zone,
-    // then left, then right when migrating to the single alignment slot.
+    // then left, then right when migrating to the single expression slot.
     const auto left = object.value("left").toString();
     const auto center = object.value("center").toString();
     const auto right = object.value("right").toString();
-    if (!center.trimmed().isEmpty()) {
-        script.expression = center;
-        script.alignment = Qt::AlignHCenter;
-    } else if (!left.trimmed().isEmpty()) {
-        script.expression = left;
-        script.alignment = Qt::AlignLeft;
-    } else if (!right.trimmed().isEmpty()) {
-        script.expression = right;
-        script.alignment = Qt::AlignRight;
-    } else {
-        script.expression.clear();
-        script.alignment = Qt::AlignHCenter;
-    }
+    if (!center.trimmed().isEmpty()) script.expression = center;
+    else if (!left.trimmed().isEmpty()) script.expression = left;
+    else if (!right.trimmed().isEmpty()) script.expression = right;
+    else script.expression.clear();
     return script;
 }
 
@@ -168,7 +143,6 @@ FooterScript migrateOldFooter(const QJsonObject& object, bool enabled)
     const auto expression = migrateOldContent(content.toObject());
     if (expression.isEmpty()) return script;
     script.expression = expression;
-    script.alignment = alignmentFromName(content.toObject().value("align").toString("center"));
     return script;
 }
 
@@ -210,22 +184,26 @@ FooterExpression::Context evalContext(const QTextDocument& document, const PageI
 // ---------------------------------------------------------------------------
 // LaTeX code generation for footer expressions.
 
-enum class ExprType { Int, Bool, String };
+enum class ExprType { Int, Bool, String, Layout };
 
 class LatexGenerator
 {
 public:
     LatexGenerator(int sectionCount, QString& error) : sectionCount_(sectionCount), error_(error) {}
 
-    bool generate(const FooterExpression::Node& node, QString& output)
+    bool generate(const FooterExpression::Node& node, QString& left, QString& middle, QString& right)
     {
         const auto type = inferType(node, error_);
+        if (!error_.isEmpty()) return false;
+        if (type == ExprType::Layout) {
+            return emitLayout(node, 0, left, middle, right);
+        }
         if (type == ExprType::String) {
-            return emitText(node, 0, output);
+            return emitText(node, 0, middle);
         }
         QString code;
         if (!emitNumeric(node, 0, code)) return false;
-        output = code + QStringLiteral("\\number\\MedleyCalcA ");
+        middle = code + QStringLiteral("\\number\\MedleyCalcA ");
         return true;
     }
 
@@ -264,6 +242,10 @@ private:
                 if (!piece.expression) continue;
                 const auto type = inferType(*piece.expression, error);
                 if (!error.isEmpty()) return ExprType::Int;
+                if (type == ExprType::Layout) {
+                    error = QStringLiteral("布局函数不能嵌套在文本模板中");
+                    return ExprType::Int;
+                }
                 if (!piece.formatSpec.isEmpty() && piece.formatSpec != u"s" && type == ExprType::String) {
                     error = QStringLiteral("字符串不能使用格式 %1").arg(piece.formatSpec);
                     return ExprType::Int;
@@ -277,6 +259,14 @@ private:
         }
         case Kind::Variable:
             return variableType(node.text);
+        case Kind::Call: {
+            const auto argument = inferType(*node.a, error);
+            if (!error.isEmpty()) return ExprType::Layout;
+            if (argument == ExprType::Layout) {
+                error = QStringLiteral("left()/middle()/right() 不能嵌套使用");
+            }
+            return ExprType::Layout;
+        }
         case Kind::Unary:
             if (node.text == u"not") {
                 inferType(*node.a, error);
@@ -292,7 +282,9 @@ private:
                     const auto left = inferType(*node.a, error);
                     const auto right = inferType(*node.b, error);
                     if (!error.isEmpty()) return ExprType::Bool;
-                    if ((left == ExprType::String) != (right == ExprType::String)) {
+                    if (left == ExprType::Layout || right == ExprType::Layout) {
+                        error = QStringLiteral("布局不能用于比较");
+                    } else if ((left == ExprType::String) != (right == ExprType::String)) {
                         if (op != u"==" && op != u"!=") {
                             error = QStringLiteral("字符串与数字不能比较大小");
                         }
@@ -304,6 +296,12 @@ private:
             const auto right = inferType(*node.b, error);
             if (!error.isEmpty()) return ExprType::Int;
             if (op == u"+") {
+                if (left == ExprType::Layout || right == ExprType::Layout) {
+                    if (left != ExprType::Layout || right != ExprType::Layout) {
+                        error = QStringLiteral("布局只能与布局相加");
+                    }
+                    return ExprType::Layout;
+                }
                 if (left == ExprType::String || right == ExprType::String) {
                     if (left != ExprType::String || right != ExprType::String) {
                         error = QStringLiteral("字符串与数字不能使用 + 拼接");
@@ -547,10 +545,43 @@ private:
         return true;
     }
 
+    bool emitLayout(const FooterExpression::Node& node, int slot, QString& left, QString& middle, QString& right)
+    {
+        if (tooDeep(slot)) return false;
+        using Kind = FooterExpression::Node::Kind;
+        if (node.kind == Kind::Conditional) {
+            QString conditionCode;
+            if (!emitCondition(*node.b, slot + 1, conditionCode)) return false;
+            QString l, m, r;
+            if (!emitLayout(*node.a, slot, l, m, r)) return false;
+            QString l2, m2, r2;
+            if (!emitLayout(*node.c, slot, l2, m2, r2)) return false;
+            const QString prefix = conditionCode + QStringLiteral("\\ifnum") + registerName(slot + 1) + QStringLiteral("=1 ");
+            left += prefix + l + QStringLiteral("\\else ") + l2 + QStringLiteral("\\fi ");
+            middle += prefix + m + QStringLiteral("\\else ") + m2 + QStringLiteral("\\fi ");
+            right += prefix + r + QStringLiteral("\\else ") + r2 + QStringLiteral("\\fi ");
+            return true;
+        }
+        if (node.kind == Kind::Binary && node.text == u"+") {
+            return emitLayout(*node.a, slot, left, middle, right)
+                && emitLayout(*node.b, slot, left, middle, right);
+        }
+        if (node.kind == Kind::Call) {
+            QString* target = node.text == u"left" ? &left : node.text == u"right" ? &right : &middle;
+            return emitText(*node.a, slot, *target);
+        }
+        error_ = QStringLiteral("布局表达式无效，请使用 left()/middle()/right()");
+        return false;
+    }
+
     bool emitText(const FooterExpression::Node& node, int slot, QString& out)
     {
         if (tooDeep(slot)) return false;
         using Kind = FooterExpression::Node::Kind;
+        if (node.kind == Kind::Call || (node.kind == Kind::Conditional && inferType(node, error_) == ExprType::Layout)) {
+            if (error_.isEmpty()) error_ = QStringLiteral("布局函数不能嵌套在文本中");
+            return false;
+        }
         switch (node.kind) {
         case Kind::String:
             out += texEscape(node.text);
@@ -732,7 +763,7 @@ bool FooterScript::isEmpty() const
 
 bool FooterText::isEmpty() const
 {
-    return text.isEmpty();
+    return left.isEmpty() && middle.isEmpty() && right.isEmpty();
 }
 
 Section defaultSection()
@@ -953,7 +984,13 @@ FooterText footerText(const QTextDocument& document, int pageIndex)
         result.error = evaluated.error;
         return result;
     }
-    result.text = evaluated.value.text();
+    if (evaluated.value.type == FooterExpression::ValueType::Layout) {
+        result.left = evaluated.value.left;
+        result.middle = evaluated.value.middle;
+        result.right = evaluated.value.right;
+    } else {
+        result.middle = evaluated.value.text();
+    }
     return result;
 }
 
@@ -962,23 +999,28 @@ void paintFooter(QPainter& painter, const QTextDocument& document, int pageIndex
 {
     const auto footer = footerText(document, pageIndex);
     if (footer.isEmpty()) return;
-    const auto script = footerScript(document);
     QFont font;
     font.setFamilies({QStringLiteral("Times New Roman"), QStringLiteral("SimSun")});
     font.setPointSizeF(10.5);
     const QFontMetricsF metrics(font, painter.device());
     const qreal available = qMax(0.0, paperRect.width() - 2.0 * margin);
     const qreal left = paperRect.left() + margin;
-    const qreal width = metrics.horizontalAdvance(footer.text);
-    const qreal x = script.alignment.testFlag(Qt::AlignLeft) ? left
-        : script.alignment.testFlag(Qt::AlignRight) ? left + available - width
-        : left + (available - width) / 2.0;
     const qreal baseline = paperRect.bottom() - 42.0 * pixelsPerPoint;
     painter.save();
     painter.setClipRect(paperRect);
     painter.setFont(font);
     painter.setPen(QColor(QStringLiteral("#202a27")));
-    painter.drawText(QPointF(x, baseline), footer.text);
+    if (!footer.left.isEmpty()) {
+        painter.drawText(QPointF(left, baseline), footer.left);
+    }
+    if (!footer.middle.isEmpty()) {
+        const qreal x = left + (available - metrics.horizontalAdvance(footer.middle)) / 2.0;
+        painter.drawText(QPointF(x, baseline), footer.middle);
+    }
+    if (!footer.right.isEmpty()) {
+        const qreal x = left + available - metrics.horizontalAdvance(footer.right);
+        painter.drawText(QPointF(x, baseline), footer.right);
+    }
     painter.restore();
 }
 
@@ -1013,9 +1055,9 @@ QString footerLatex(const QTextDocument& document)
     const auto compiled = FooterExpression::compile(script.expression);
     if (!compiled.ok) return {};
     QString error;
-    QString contentCode;
+    QString leftCode, middleCode, rightCode;
     LatexGenerator generator(sectionCountValue, error);
-    if (!generator.generate(*compiled.node, contentCode)) return {};
+    if (!generator.generate(*compiled.node, leftCode, middleCode, rightCode)) return {};
     bool usesPages = generator.usesPages;
     bool usesSectionPages = generator.usesSectionPages;
     collectVariables(*compiled.node, usesPages, usesSectionPages);
@@ -1041,13 +1083,13 @@ QString footerLatex(const QTextDocument& document)
         result += QStringLiteral("\\def\\MedleyFinishSection#1{}\n");
         result += QStringLiteral("\\def\\MedleyFinishSectionAtEnd#1{}\n");
     }
-    result += QStringLiteral("\\newcommand\\MedleyFootContent{%1}\n").arg(contentCode);
-    const auto alignment = script.alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("l")
-        : script.alignment.testFlag(Qt::AlignRight) ? QStringLiteral("r") : QStringLiteral("c");
+    result += QStringLiteral("\\newcommand\\MedleyFootLeft{%1}\n").arg(leftCode);
+    result += QStringLiteral("\\newcommand\\MedleyFootMiddle{%1}\n").arg(middleCode);
+    result += QStringLiteral("\\newcommand\\MedleyFootRight{%1}\n").arg(rightCode);
     result += QStringLiteral("\\def\\ps@Medley{\\let\\@mkboth\\@gobbletwo\\def\\@oddhead{}\\let\\@evenhead\\@oddhead"
         "\\def\\@oddfoot{\\hb@xt@\\textwidth{\\normalfont\\fontsize{10.5bp}{12.6bp}\\selectfont"
-        "\\makebox[\\textwidth][%1]{\\MedleyFootContent}}}"
-        "\\let\\@evenfoot\\@oddfoot}\n").arg(alignment);
+        "\\rlap{\\MedleyFootLeft}\\hfil\\MedleyFootMiddle\\hfil\\llap{\\MedleyFootRight}}}"
+        "\\let\\@evenfoot\\@oddfoot}\n");
     result += QStringLiteral("\\makeatother\n");
     result += QStringLiteral("\\pagestyle{Medley}\n");
     for (int index = 0; index < sectionCountValue; ++index) {

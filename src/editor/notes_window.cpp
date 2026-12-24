@@ -948,8 +948,8 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QTextEdit#footerExpressionEdit {
             background: #fffefa; color: #253431; border: 1px solid #c9d7cf; border-radius: 5px;
-            padding: 9px 7px; font-family: "Microsoft YaHei UI", "Segoe UI";
-            font-size: 12px; selection-background-color: #d8eae0; selection-color: #17352b;
+            padding: 8px 7px; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
+            font-size: 13px; selection-background-color: #d8eae0; selection-color: #17352b;
         }
         QTextEdit#footerExpressionEdit[invalid="true"] { border-color: #c0564b; background: #fff7f5; }
         QLabel#footerStatus { color: #6e7d74; font-size: 12px; }

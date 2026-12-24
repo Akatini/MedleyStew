@@ -6,7 +6,6 @@
 
 #include <functional>
 
-class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -32,7 +31,6 @@ signals:
     void documentModified();
 
 private:
-    Qt::Alignment currentAlignment() const;
     void commitScript();
     void updateStatus();
     void applyNumbering(const std::function<void(PageHeaderFooter::PageNumbering&)>& edit);
@@ -48,10 +46,9 @@ private:
 
     QLabel* sectionInfo_ = nullptr;
     FooterExpressionEdit* expression_ = nullptr;
-    QButtonGroup* alignment_ = nullptr;
-    QMenu* helpMenu_ = nullptr;
     QToolButton* presetButton_ = nullptr;
     QMenu* presetMenu_ = nullptr;
+    QMenu* helpMenu_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* wordStatus_ = nullptr;
     QCheckBox* restart_ = nullptr;

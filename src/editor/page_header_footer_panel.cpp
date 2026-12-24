@@ -2,9 +2,9 @@
 #include "settings/user_settings.h"
 
 #include <QAction>
-#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCursor>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -12,7 +12,6 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSpinBox>
@@ -22,6 +21,7 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -43,6 +43,14 @@ protected:
         for (auto it = variables.globalMatch(text); it.hasNext();) {
             const auto match = it.next();
             setFormat(int(match.capturedStart()), int(match.capturedLength()), variableFormat);
+        }
+        static const QRegularExpression layoutFunctions(QStringLiteral("\\b(?:left|middle|right)\\b"));
+        QTextCharFormat layoutFormat;
+        layoutFormat.setForeground(QColor(QStringLiteral("#2b5f8a")));
+        layoutFormat.setFontWeight(QFont::Bold);
+        for (auto it = layoutFunctions.globalMatch(text); it.hasNext();) {
+            const auto match = it.next();
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), layoutFormat);
         }
         QTextCharFormat stringFormat;
         stringFormat.setForeground(QColor(QStringLiteral("#7a4e2d")));
@@ -69,12 +77,15 @@ th { color: #34443d; text-align: left; }
 td { vertical-align: top; }
 </style>
 <b>页脚写法</b><br>
-直接输入文字，用 <code>{表达式}</code> 插入动态内容，例如：<br>
+直接输入文字，用 <code>{表达式}</code> 插入动态内容，默认居中，例如：<br>
 <code>第 {PAGE} 页 / 共 {PAGES} 页</code><br>
+用布局函数指定左 / 中 / 右，可以多行书写：<br>
+<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
+同时使用多栏：<code>left("第 " + PAGE_TEXT + " 页") + right(f"共 {PAGES} 页")</code><br>
+可用 <code>left()</code>、<code>middle()</code>、<code>right()</code>；<b>不能互相嵌套</b>，例如不允许 <code>left(right("x"))</code>。<br>
 格式：<code>{PAGE:02d}</code>、<code>{PAGE:roman}</code>、<code>{PAGE:ROMAN}</code><br>
 条件：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-也兼容 Python 风格完整表达式，如 <code>f"第 {PAGE} 页"</code>、<code>"奇数" if PAGE % 2 else "偶数"</code>。<br>
-点击右侧“预设”可选择内置设计，也可把当前代码保存为自定义预设。<br><br>
+也兼容 Python 风格完整表达式。点击右侧“预设”可选择内置设计，也可把当前代码保存为自定义预设，悬停预设可查看代码。<br><br>
 <b>可用变量</b><br>
 <table border="1" cellspacing="0" cellpadding="4">
 <tr><th>变量</th><th>含义</th><th>示例</th></tr>
@@ -91,7 +102,7 @@ td { vertical-align: top; }
 <br>
 <b>常用例子</b><br>
 首页显示封面：<code>{"封面" if INDEX == 0 else "第 " + PAGE_TEXT + " 页"}</code><br>
-奇偶页不同：<code>{"偶 " + PAGE_TEXT if PAGE % 2 == 0 else "奇 " + PAGE_TEXT}</code><br>
+奇数页靠左、偶数页靠右：<code>left("奇 " + PAGE_TEXT) if PAGE % 2 else right("偶 " + PAGE_TEXT)</code><br>
 每节第一页特殊：<code>{"节首 " + PAGE_TEXT if SECTION_PAGE_INDEX == 0 else PAGE_TEXT}</code>
 )html");
 }
@@ -106,11 +117,11 @@ public:
         setObjectName(QStringLiteral("footerExpressionEdit"));
         setAcceptRichText(false);
         document()->setDocumentMargin(0);
-        setFixedHeight(38);
+        setFixedHeight(104);
         setLineWrapMode(QTextEdit::NoWrap);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页"));
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        setPlaceholderText(tr("例如：第 {PAGE} 页 / 共 {PAGES} 页\n或：left(\"奇 \" + PAGE_TEXT) if PAGE % 2 else right(\"偶 \" + PAGE_TEXT)"));
         new VariableHighlighter(document());
     }
 
@@ -120,16 +131,6 @@ public:
         setProperty("invalid", invalid);
         style()->unpolish(this);
         style()->polish(this);
-    }
-
-protected:
-    void keyPressEvent(QKeyEvent* event) override
-    {
-        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            event->accept();
-            return;
-        }
-        QTextEdit::keyPressEvent(event);
     }
 };
 
@@ -159,7 +160,7 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     helpLabel->setObjectName(QStringLiteral("footerHelpLabel"));
     helpLabel->setTextFormat(Qt::RichText);
     helpLabel->setWordWrap(false);
-    helpLabel->setMinimumWidth(620);
+    helpLabel->setMinimumWidth(660);
     helpLabel->setContentsMargins(10, 8, 10, 8);
     auto* helpAction = new QWidgetAction(helpMenu_);
     helpAction->setDefaultWidget(helpLabel);
@@ -178,21 +179,7 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     contentRow->setSpacing(7);
     auto* footerLabel = new QLabel(tr("页脚"), this);
     footerLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    auto* alignLabel = new QLabel(tr("对齐"), this);
-    alignLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    alignment_ = new QButtonGroup(this);
-    alignment_->setExclusive(true);
-    const auto addAlign = [this, contentRow](const QString& text, int id, const QString& objectName) {
-        auto* button = new QPushButton(text, this);
-        button->setObjectName(objectName);
-        button->setCheckable(true);
-        button->setFixedWidth(34);
-        alignment_->addButton(button, id);
-        contentRow->addWidget(button);
-    };
-    addAlign(tr("左"), 0, QStringLiteral("footerAlignLeft"));
-    addAlign(tr("中"), 1, QStringLiteral("footerAlignCenter"));
-    addAlign(tr("右"), 2, QStringLiteral("footerAlignRight"));
+    footerLabel->setContentsMargins(0, 0, 0, 0);
     expression_ = new FooterExpressionEdit(this);
     expression_->setAccessibleName(tr("页脚表达式"));
     presetMenu_ = new QMenu(this);
@@ -200,17 +187,18 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
     presetMenu_->setToolTipsVisible(true);
     presetButton_ = new QToolButton(this);
     presetButton_->setObjectName(QStringLiteral("footerPresetButton"));
-    presetButton_->setText(tr("预设 ▾"));
+    presetButton_->setText(tr("预设"));
     presetButton_->setToolTip(tr("打开页脚预设，或把当前代码保存为自定义预设"));
-    presetButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    presetButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    presetButton_->setArrowType(Qt::DownArrow);
     presetButton_->setCursor(Qt::PointingHandCursor);
+    presetButton_->setFixedHeight(32);
     presetButton_->setMenu(presetMenu_);
     presetButton_->setPopupMode(QToolButton::InstantPopup);
-    contentRow->addWidget(footerLabel);
-    contentRow->addWidget(alignLabel);
-    contentRow->addSpacing(1);
+    contentRow->addWidget(footerLabel, 0, Qt::AlignTop);
+    footerLabel->setContentsMargins(0, 8, 0, 0);
     contentRow->addWidget(expression_, 1);
-    contentRow->addWidget(presetButton_);
+    contentRow->addWidget(presetButton_, 0, Qt::AlignTop);
     layout->addLayout(contentRow);
 
     auto* statusRow = new QHBoxLayout;
@@ -252,10 +240,15 @@ PageHeaderFooterPanel::PageHeaderFooterPanel(QWidget* parent) : QWidget(parent)
         commitScript();
     });
     connect(presetMenu_, &QMenu::aboutToShow, this, &PageHeaderFooterPanel::rebuildPresetMenu);
-    connect(alignment_, &QButtonGroup::idClicked, this, [this](int) {
-        if (updating_) return;
-        commitScript();
+    connect(presetMenu_, &QMenu::hovered, this, [this](QAction* action) {
+        const auto expression = action ? action->data().toString() : QString{};
+        if (expression.isEmpty()) {
+            QToolTip::hideText();
+        } else {
+            QToolTip::showText(QCursor::pos() + QPoint(14, 18), expression, presetMenu_);
+        }
     });
+    connect(presetMenu_, &QMenu::aboutToHide, this, [] { QToolTip::hideText(); });
     connect(restart_, &QCheckBox::toggled, this, [this](bool checked) {
         if (updating_) return;
         const int start = checked ? startNumber_->value() : 0;
@@ -287,14 +280,6 @@ void PageHeaderFooterPanel::setCursorPosition(int position)
     refresh();
 }
 
-Qt::Alignment PageHeaderFooterPanel::currentAlignment() const
-{
-    const int id = alignment_->checkedId();
-    if (id == 0) return Qt::AlignLeft;
-    if (id == 2) return Qt::AlignRight;
-    return Qt::AlignHCenter;
-}
-
 void PageHeaderFooterPanel::refresh()
 {
     if (!document_) return;
@@ -306,9 +291,6 @@ void PageHeaderFooterPanel::refresh()
     if (expression_->toPlainText() != script.expression) {
         expression_->setPlainText(script.expression);
     }
-    const int alignId = script.alignment.testFlag(Qt::AlignLeft) ? 0
-        : script.alignment.testFlag(Qt::AlignRight) ? 2 : 1;
-    if (auto* button = alignment_->button(alignId)) button->setChecked(true);
     const auto current = PageHeaderFooter::section(*document_, sectionIndex_);
     const bool restart = current.numbering.start > 0;
     restart_->setChecked(restart);
@@ -325,7 +307,6 @@ void PageHeaderFooterPanel::commitScript()
     if (!document_) return;
     PageHeaderFooter::FooterScript script;
     script.expression = expression_->toPlainText();
-    script.alignment = currentAlignment();
     if (script == PageHeaderFooter::footerScript(*document_)) return;
     QTextCursor transaction(document_);
     transaction.beginEditBlock();
@@ -410,13 +391,15 @@ void PageHeaderFooterPanel::rebuildPresetMenu()
         {"本节页码", "第 {SECTION_PAGE_INDEX + 1} 页 / 共 {SECTION_PAGES} 页"},
         {"节与页码", "第 {SECTION} 节 · 第 {PAGE} 页"},
         {"首页封面", "{\"封面\" if INDEX == 0 else \"第 \" + PAGE_TEXT + \" 页\"}"},
-        {"首页空白", "{ \"\" if INDEX == 0 else PAGE_TEXT }"},
-        {"奇偶页不同", "{\"偶 \" + PAGE_TEXT if PAGE % 2 == 0 else \"奇 \" + PAGE_TEXT}"},
+        {"首页空白", "{\"\" if INDEX == 0 else PAGE_TEXT}"},
+        {"奇偶左右", "left(\"奇 \" + PAGE_TEXT) if PAGE % 2 else right(\"偶 \" + PAGE_TEXT)"},
+        {"左右分布", "left(\"第 \" + PAGE_TEXT + \" 页\") + right(f\"共 {PAGES} 页\")"},
         {"共 N 页", "共 {PAGES} 页"},
     };
     const auto current = expression_ ? expression_->toPlainText() : QString{};
     const auto addPresetAction = [&](QMenu* menu, const QString& label, const QString& expression) {
         auto* action = menu->addAction(label);
+        action->setData(expression);
         action->setToolTip(expression);
         action->setCheckable(true);
         action->setChecked(current == expression);

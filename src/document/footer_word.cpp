@@ -14,7 +14,7 @@ using Node = FooterExpression::Node;
 using Value = FooterExpression::Value;
 using Kind = Node::Kind;
 
-enum class ExprType { Int, Bool, String };
+enum class ExprType { Int, Bool, String, Layout };
 
 struct WordContext {
     int sectionIndex = 0;
@@ -429,7 +429,6 @@ public:
         Plan plan;
         plan.hasFooter = !script.isEmpty();
         if (!plan.hasFooter) return plan;
-        plan.alignment = script.alignment;
         const auto compiled = FooterExpression::compile(script.expression);
         if (!compiled.ok) {
             plan.error = compiled.error;
@@ -467,7 +466,7 @@ public:
             even.pageParity = 0;
 
             const auto compileVariant = [&](const WordContext& context, VariantPlan& variant, QString& errorOut) {
-                return compileText(*node, context, variant.content, errorOut);
+                return compileLayout(*node, context, variant, errorOut);
             };
             QString error;
             if (!compileVariant(odd, sectionPlan.defaultPlan, error)) {
@@ -522,6 +521,10 @@ private:
                 if (!piece.expression) continue;
                 const auto type = inferType(*piece.expression, error);
                 if (!error.isEmpty()) return ExprType::Int;
+                if (type == ExprType::Layout) {
+                    error = QStringLiteral("布局函数不能嵌套在文本模板中");
+                    return ExprType::Int;
+                }
                 if (type == ExprType::String && !piece.formatSpec.isEmpty() && piece.formatSpec != u"s") {
                     error = QStringLiteral("字符串不能使用格式 %1").arg(piece.formatSpec);
                     return ExprType::Int;
@@ -534,6 +537,14 @@ private:
             return ExprType::String;
         case Kind::Variable:
             return node.text == u"PAGE_TEXT" ? ExprType::String : ExprType::Int;
+        case Kind::Call: {
+            const auto argument = inferType(*node.a, error);
+            if (!error.isEmpty()) return ExprType::Layout;
+            if (argument == ExprType::Layout) {
+                error = QStringLiteral("left()/middle()/right() 不能嵌套使用");
+            }
+            return ExprType::Layout;
+        }
         case Kind::Unary:
             if (node.text == u"not") {
                 inferType(*node.a, error);
@@ -551,6 +562,12 @@ private:
             const auto right = inferType(*node.b, error);
             if (!error.isEmpty()) return ExprType::Int;
             if (op == u"+") {
+                if (left == ExprType::Layout || right == ExprType::Layout) {
+                    if (left != ExprType::Layout || right != ExprType::Layout) {
+                        error = QStringLiteral("布局只能与布局相加");
+                    }
+                    return ExprType::Layout;
+                }
                 if (left == ExprType::String || right == ExprType::String) {
                     if (left != ExprType::String || right != ExprType::String) {
                         error = QStringLiteral("字符串与数字不能使用 + 拼接");
@@ -759,6 +776,10 @@ private:
         }
         const auto type = inferType(node, error);
         if (!error.isEmpty()) return false;
+        if (type == ExprType::Layout) {
+            error = QStringLiteral("布局函数不能嵌套在文本中");
+            return false;
+        }
         if (type == ExprType::String) {
             if (!spec.isEmpty() && spec != u"s") {
                 error = QStringLiteral("字符串不能使用格式 %1").arg(spec);
@@ -817,6 +838,34 @@ private:
             }
         }
         return compileNumericField(node, context, spec, output, error);
+    }
+
+    bool compileLayout(const Node& node, const WordContext& context, VariantPlan& variant, QString& error)
+    {
+        if (node.kind == Kind::Conditional) {
+            const auto condition = resolveCondition(*node.b, context);
+            if (!condition) {
+                error = QStringLiteral("条件表达式无法映射为 Word 动态页脚");
+                return false;
+            }
+            return compileLayout(*condition ? *node.a : *node.c, context, variant, error);
+        }
+        const auto type = inferType(node, error);
+        if (!error.isEmpty()) return false;
+        if (type != ExprType::Layout) {
+            return compileText(node, context, variant.middle, error);
+        }
+        if (node.kind == Kind::Binary && node.text == u"+") {
+            return compileLayout(*node.a, context, variant, error)
+                && compileLayout(*node.b, context, variant, error);
+        }
+        if (node.kind == Kind::Call) {
+            Items* target = node.text == u"left" ? &variant.left
+                : node.text == u"right" ? &variant.right : &variant.middle;
+            return compileText(*node.a, context, *target, error);
+        }
+        error = QStringLiteral("布局表达式无法转换为 Word 动态域");
+        return false;
     }
 
     bool compileText(const Node& node, const WordContext& context, Items& output, QString& error)
@@ -901,12 +950,12 @@ Item Item::field(QList<Item> instruction, QString cached)
 
 bool VariantPlan::operator==(const VariantPlan& other) const
 {
-    return content == other.content;
+    return left == other.left && middle == other.middle && right == other.right;
 }
 
 bool VariantPlan::isEmpty() const
 {
-    return content.isEmpty();
+    return left.isEmpty() && middle.isEmpty() && right.isEmpty();
 }
 
 Plan compile(const QTextDocument& document)

@@ -29,6 +29,21 @@ QString quoted(const QString& text)
     return QStringLiteral("「%1」").arg(text);
 }
 
+bool containsLayoutCall(const Node& node)
+{
+    if (node.kind == Node::Kind::Call) return true;
+    if (node.kind == Node::Kind::FString) {
+        for (const auto& piece : node.pieces) {
+            if (piece.expression && containsLayoutCall(*piece.expression)) return true;
+        }
+        return false;
+    }
+    if (node.a && containsLayoutCall(*node.a)) return true;
+    if (node.b && containsLayoutCall(*node.b)) return true;
+    if (node.c && containsLayoutCall(*node.c)) return true;
+    return false;
+}
+
 class Parser
 {
 public:
@@ -339,6 +354,37 @@ private:
             const qsizetype start = position_;
             while (!atEnd() && (current().isLetterOrNumber() || current() == u'_')) ++position_;
             const QString name = source_.mid(start, position_ - start);
+            if (name == u"left" || name == u"middle" || name == u"right") {
+                skipSpaces();
+                if (current() != u'(') {
+                    fail(QStringLiteral("%1 是布局函数，需要使用括号，例如 %1(\"...\")").arg(name), position_);
+                    return {};
+                }
+                ++position_;
+                skipSpaces();
+                std::shared_ptr<Node> argument;
+                if (current() == u')') {
+                    ++position_;
+                    auto empty = make(Kind::String);
+                    empty->text.clear();
+                    argument = std::move(empty);
+                } else {
+                    argument = parseConditional();
+                    if (!argument || failed_) return {};
+                    if (!consumeSingle(u')')) {
+                        fail(QStringLiteral("%1(...) 缺少右括号 )").arg(name), position_);
+                        return {};
+                    }
+                }
+                if (containsLayoutCall(*argument)) {
+                    fail(QStringLiteral("left()/middle()/right() 不能嵌套使用"), start);
+                    return {};
+                }
+                auto node = make(Kind::Call);
+                node->text = name;
+                node->a = std::move(argument);
+                return node;
+            }
             if (name == u"True" || name == u"true") {
                 auto node = make(Kind::Boolean);
                 node->boolean = true;
@@ -620,6 +666,10 @@ QString romanNumber(qlonglong number, bool upper)
 
 QString formatValue(const Value& value, const QString& spec, EvalContext& state)
 {
+    if (value.type == ValueType::Layout) {
+        state.fail(QStringLiteral("布局函数 left()/middle()/right() 不能嵌套在文本模板中"));
+        return {};
+    }
     if (value.type == ValueType::String) {
         if (spec.isEmpty() || spec == u"s") return value.string;
         state.fail(QStringLiteral("字符串不能使用格式 %1").arg(quoted(spec)));
@@ -720,6 +770,14 @@ EvalResult evalNode(const Node& node, EvalContext& state)
         if (!right.ok) return finish({});
         const auto& op = node.text;
         if (op == u"+") {
+            if (left.value.type == ValueType::Layout || right.value.type == ValueType::Layout) {
+                if (left.value.type != ValueType::Layout || right.value.type != ValueType::Layout) {
+                    state.fail(QStringLiteral("布局只能与布局相加"));
+                    return finish({});
+                }
+                return finish(Value::fromLayout(left.value.left + right.value.left,
+                    left.value.middle + right.value.middle, left.value.right + right.value.right));
+            }
             if (left.value.type == ValueType::String || right.value.type == ValueType::String) {
                 bool lok = false, rok = false;
                 stringValue(left.value, state, &lok);
@@ -780,6 +838,20 @@ EvalResult evalNode(const Node& node, EvalContext& state)
         state.fail(QStringLiteral("不支持的运算符 %1").arg(quoted(op)));
         return finish({});
     }
+    case Node::Kind::Call: {
+        const auto argument = evalNode(*node.a, state);
+        if (!argument.ok) return finish({});
+        if (argument.value.type == ValueType::Layout) {
+            state.fail(QStringLiteral("left()/middle()/right() 不能嵌套使用"));
+            return finish({});
+        }
+        const QString text = argument.value.text();
+        if (node.text == u"left") return finish(Value::fromLayout(text, {}, {}));
+        if (node.text == u"middle") return finish(Value::fromLayout({}, text, {}));
+        if (node.text == u"right") return finish(Value::fromLayout({}, {}, text));
+        state.fail(QStringLiteral("未知函数 %1").arg(node.text));
+        return finish({});
+    }
     case Node::Kind::Conditional: {
         const auto condition = evalNode(*node.b, state);
         if (!condition.ok) return finish({});
@@ -816,12 +888,23 @@ Value Value::fromString(QString value)
     return result;
 }
 
+Value Value::fromLayout(QString left, QString middle, QString right)
+{
+    Value result;
+    result.type = ValueType::Layout;
+    result.left = std::move(left);
+    result.middle = std::move(middle);
+    result.right = std::move(right);
+    return result;
+}
+
 QString Value::text() const
 {
     switch (type) {
     case ValueType::Int: return QString::number(integer);
     case ValueType::Bool: return boolean ? QStringLiteral("True") : QStringLiteral("False");
     case ValueType::String: return string;
+    case ValueType::Layout: return middle;
     }
     return {};
 }
@@ -832,6 +915,7 @@ bool Value::truthy() const
     case ValueType::Int: return integer != 0;
     case ValueType::Bool: return boolean;
     case ValueType::String: return !string.isEmpty();
+    case ValueType::Layout: return !left.isEmpty() || !middle.isEmpty() || !right.isEmpty();
     }
     return false;
 }
@@ -850,7 +934,7 @@ CompileResult compile(const QString& source)
     if (expression.ok) return expression;
 
     static const QRegularExpression expressionStart(QStringLiteral(
-        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE)\b|True\b|False\b|not\b))"));
+        R"(^(?:(?:PAGE_TEXT|SECTION_PAGE_INDEX|SECTION_PAGES|SECTION_INDEX|SECTIONS|SECTION|PAGES|INDEX|PAGE|left|middle|right)\b|True\b|False\b|not\b))"));
     const bool looksLikeExpression = expressionStart.match(trimmed).hasMatch()
         || trimmed.startsWith(u'(') || trimmed.startsWith(u'"') || trimmed.startsWith(u'\'')
         || (trimmed.size() > 1 && (trimmed.at(0) == u'f' || trimmed.at(0) == u'F')

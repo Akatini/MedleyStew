@@ -12,6 +12,7 @@ enum class ValueType {
     Int,
     Bool,
     String,
+    Layout,
 };
 
 struct Value {
@@ -19,10 +20,14 @@ struct Value {
     qlonglong integer = 0;
     bool boolean = false;
     QString string;
+    QString left;
+    QString middle;
+    QString right;
 
     static Value fromInt(qlonglong value);
     static Value fromBool(bool value);
     static Value fromString(QString value);
+    static Value fromLayout(QString left, QString middle, QString right);
     QString text() const;
     bool truthy() const;
 };
@@ -54,6 +59,7 @@ struct Node {
         Unary,
         Binary,
         Conditional,
+        Call,
     };
 
     Kind kind = Kind::Integer;

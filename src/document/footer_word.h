@@ -27,7 +27,9 @@ struct Item {
 using Items = QList<Item>;
 
 struct VariantPlan {
-    Items content;
+    Items left;
+    Items middle;
+    Items right;
 
     bool isEmpty() const;
     bool operator==(const VariantPlan& other) const;
@@ -44,7 +46,6 @@ struct Plan {
     QList<SectionPlan> sections;
     bool hasFooter = false;
     bool usesEvenPages = false;
-    Qt::Alignment alignment = Qt::AlignHCenter;
     QString error;
 
     bool ok() const { return error.isEmpty(); }

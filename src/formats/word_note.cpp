@@ -1573,12 +1573,12 @@ QString footerItemsKey(const FooterWord::Items& items)
     return key;
 }
 
-QString footerPlanKey(const FooterWord::VariantPlan& plan, Qt::Alignment alignment)
+QString footerPlanKey(const FooterWord::VariantPlan& plan)
 {
-    return QString::number(static_cast<int>(alignment)) + u'|' + footerItemsKey(plan.content);
+    return footerItemsKey(plan.left) + u'|' + footerItemsKey(plan.middle) + u'|' + footerItemsKey(plan.right);
 }
 
-QByteArray footerXml(const FooterWord::VariantPlan& plan, Qt::Alignment alignment)
+QByteArray footerXml(const FooterWord::VariantPlan& plan)
 {
     QString result;
     QXmlStreamWriter xml(&result);
@@ -1588,6 +1588,14 @@ QByteArray footerXml(const FooterWord::VariantPlan& plan, Qt::Alignment alignmen
     xml.writeStartElement(QStringLiteral("w:p"));
     xml.writeStartElement(QStringLiteral("w:pPr"));
     wordValue(xml, u"w:pStyle", QStringLiteral("Footer"));
+    xml.writeStartElement(QStringLiteral("w:tabs"));
+    xml.writeEmptyElement(QStringLiteral("w:tab"));
+    xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("center"));
+    xml.writeAttribute(QStringLiteral("w:pos"), QStringLiteral("4513"));
+    xml.writeEmptyElement(QStringLiteral("w:tab"));
+    xml.writeAttribute(QStringLiteral("w:val"), QStringLiteral("right"));
+    xml.writeAttribute(QStringLiteral("w:pos"), QStringLiteral("9026"));
+    xml.writeEndElement();
     xml.writeEmptyElement(QStringLiteral("w:spacing"));
     xml.writeAttribute(QStringLiteral("w:after"), QStringLiteral("0"));
     xml.writeAttribute(QStringLiteral("w:line"), QStringLiteral("240"));
@@ -1596,10 +1604,19 @@ QByteArray footerXml(const FooterWord::VariantPlan& plan, Qt::Alignment alignmen
     xml.writeAttribute(QStringLiteral("w:left"), QStringLiteral("0"));
     xml.writeAttribute(QStringLiteral("w:right"), QStringLiteral("0"));
     xml.writeAttribute(QStringLiteral("w:firstLine"), QStringLiteral("0"));
-    wordValue(xml, u"w:jc", alignment.testFlag(Qt::AlignLeft) ? QStringLiteral("left")
-        : alignment.testFlag(Qt::AlignRight) ? QStringLiteral("right") : QStringLiteral("center"));
+    wordValue(xml, u"w:jc", QStringLiteral("left"));
     xml.writeEndElement();
-    writeFooterItems(xml, plan.content);
+    writeFooterItems(xml, plan.left);
+    xml.writeStartElement(QStringLiteral("w:r"));
+    writeFooterRunProperties(xml);
+    xml.writeEmptyElement(QStringLiteral("w:tab"));
+    xml.writeEndElement();
+    writeFooterItems(xml, plan.middle);
+    xml.writeStartElement(QStringLiteral("w:r"));
+    writeFooterRunProperties(xml);
+    xml.writeEmptyElement(QStringLiteral("w:tab"));
+    xml.writeEndElement();
+    writeFooterItems(xml, plan.right);
     xml.writeEndElement();
     xml.writeEndElement();
     return result.toUtf8();
@@ -2054,14 +2071,14 @@ QByteArray WordNote::exportWithTemplate(const QTextDocument& document, QString& 
     Parts footerParts;
     int footerIndex = 0;
     const auto registerFooter = [&](const FooterWord::VariantPlan& plan) {
-        const QString key = footerPlanKey(plan, footerPlan.alignment);
+        const QString key = footerPlanKey(plan);
         if (footerRelIds.contains(key)) return footerRelIds.value(key);
         const int index = ++footerIndex;
         const QString relId = QStringLiteral("rIdMedleyFooter%1").arg(index);
         const QString target = QStringLiteral("footer%1.xml").arg(index);
         footerRelIds.insert(key, relId);
         footerRelationships.append({relId, target});
-        footerParts.insert(QStringLiteral("word/") + target, footerXml(plan, footerPlan.alignment));
+        footerParts.insert(QStringLiteral("word/") + target, footerXml(plan));
         return relId;
     };
     if (footerPlan.hasFooter) {
