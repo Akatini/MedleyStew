@@ -2521,6 +2521,7 @@ void NotesWindow::updateModuleDockOverlayGeometry()
         || !leftModuleHandle_ || !rightModuleHandle_ || !leftDockResize_ || !rightDockResize_) {
         return;
     }
+    if (auto* layout = reviewWorkspace_->layout()) layout->activate();
     const int top = 10;
     leftModuleHandle_->move(6, top);
     rightModuleHandle_->move(qMax(6, reviewWorkspace_->width() - 6 - rightModuleHandle_->width()), top);
