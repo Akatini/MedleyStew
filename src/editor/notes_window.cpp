@@ -740,7 +740,6 @@ NotesWindow::NotesWindow(QWidget* parent)
     connect(sourceEditor_, &QPlainTextEdit::redoAvailable, this, updateCommands);
     const auto updateWorkspace = [=, this] {
         const bool comparing = compare->isChecked();
-        compareMode_ = comparing;
         const bool showEditor = !pdfOnly->isChecked();
         editorStack->setCurrentWidget(sourceMode_ ? static_cast<QWidget*>(sourceEditor_) : paperView_);
         editorStack->setVisible(showEditor);
@@ -766,7 +765,7 @@ NotesWindow::NotesWindow(QWidget* parent)
             paragraphHoverPaletteOpen_ = false;
             paragraphHoverFreeFloating_ = false;
         }
-        leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_ && !comparing);
+        leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
         rightModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
         updateParagraphHoverPalette();
         updateCommands();
@@ -2392,15 +2391,10 @@ void NotesWindow::restoreDockedModules()
     updateParagraphHoverPalette();
 }
 
-int NotesWindow::effectiveDockSide(int side) const
-{
-    return compareMode_ && side == 1 ? 2 : side;
-}
-
 void NotesWindow::placeDockedModule(ToolPane* pane, int side)
 {
     if (!pane) return;
-    const int targetSide = effectiveDockSide(side);
+    const int targetSide = side;
     auto* target = targetSide == 1 ? leftModules_ : (targetSide == 2 ? rightModules_ : nullptr);
     if (leftModules_->contains(pane) && target != leftModules_) leftModules_->removePane(pane);
     if (rightModules_->contains(pane) && target != rightModules_) rightModules_->removePane(pane);
@@ -2508,9 +2502,8 @@ void NotesWindow::beginToolPaneDrag(ToolPane* pane, const QPoint& globalPos)
     if (pane == paragraphHoverPalette_) paragraphHoverFloatingPos_ = pos;
 
     const bool dockAllowed = paragraphHoverPaletteDockAvailable_;
-    const bool leftAllowed = dockAllowed && !compareMode_;
     updateToolPaneOverlayGeometry();
-    toolPaneSnapLeft_->setVisible(leftAllowed);
+    toolPaneSnapLeft_->setVisible(dockAllowed);
     toolPaneSnapRight_->setVisible(dockAllowed);
     setSnapZoneActive(toolPaneSnapLeft_, false);
     setSnapZoneActive(toolPaneSnapRight_, false);
@@ -2541,12 +2534,11 @@ void NotesWindow::moveToolPaneDrag(const QPoint& globalPos)
     if (inClose) toolPaneCloseZone_->raise();
 
     const bool dockAllowed = paragraphHoverPaletteDockAvailable_;
-    const bool leftAllowed = dockAllowed && !compareMode_;
     int snapSide = 0;
     if (!inClose && dockAllowed) {
         const QPoint paneGlobal = pane->mapToGlobal(QPoint(0, 0));
-        const bool nearLeft = leftAllowed
-            && (globalPos.x() < workspaceGlobal.left() + 58 || paneGlobal.x() <= workspaceGlobal.left() + 24);
+        const bool nearLeft = globalPos.x() < workspaceGlobal.left() + 58
+            || paneGlobal.x() <= workspaceGlobal.left() + 24;
         const bool nearRight = globalPos.x() > workspaceGlobal.right() - 58
             || paneGlobal.x() + pane->width() >= workspaceGlobal.right() - 24;
         if (nearLeft && !nearRight) snapSide = 1;
@@ -2654,7 +2646,7 @@ void NotesWindow::updateParagraphHoverPalette()
         return;
     }
 
-    const int side = effectiveDockSide(paragraphHoverModuleSide_);
+    const int side = paragraphHoverModuleSide_;
     if (side == 0) {
         if (leftModules_->contains(paragraphHoverPalette_)) leftModules_->removePane(paragraphHoverPalette_);
         if (rightModules_->contains(paragraphHoverPalette_)) rightModules_->removePane(paragraphHoverPalette_);

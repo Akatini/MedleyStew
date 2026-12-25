@@ -89,7 +89,6 @@ private:
     void setStyleListExpanded(bool expanded);
     void restoreDockedModules();
     void placeDockedModule(ToolPane* pane, int side);
-    int effectiveDockSide(int side) const;
     void setToolPaneDockSide(ToolPane* pane, int side);
     void createToolPaneOverlays();
     QRect toolPaneWorkspaceRect() const;
@@ -135,7 +134,6 @@ private:
     QWidget* toolPaneSnapLeft_ = nullptr;
     QWidget* toolPaneSnapRight_ = nullptr;
     QWidget* toolPaneCloseZone_ = nullptr;
-    bool compareMode_ = false;
     bool paragraphHoverPaletteOpen_ = false;
     bool paragraphHoverPaletteAvailable_ = false;
     bool paragraphHoverPaletteDockAvailable_ = false;
