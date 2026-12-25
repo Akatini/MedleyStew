@@ -1,7 +1,9 @@
 #include "tool_pane_dock.h"
 #include "tool_pane.h"
 
+#include <QHBoxLayout>
 #include <QScrollArea>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 ToolPaneDock::ToolPaneDock(Side side, QWidget* parent) : QFrame(parent), side_(side)
@@ -9,8 +11,28 @@ ToolPaneDock::ToolPaneDock(Side side, QWidget* parent) : QFrame(parent), side_(s
     setObjectName(side == Side::Left ? "leftModuleDock" : "rightModuleDock");
     setFixedWidth(294);
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(7, 7, 7, 7);
-    outer->setSpacing(0);
+    outer->setContentsMargins(7, 5, 7, 7);
+    outer->setSpacing(4);
+    auto* header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(0);
+    auto* collapse = new QToolButton(this);
+    collapse->setObjectName(QStringLiteral("moduleDockCollapse"));
+    collapse->setText(side == Side::Left ? QStringLiteral("‹") : QStringLiteral("›"));
+    collapse->setToolTip(side == Side::Left ? tr("收起左侧模块栏") : tr("收起右侧模块栏"));
+    collapse->setAccessibleName(collapse->toolTip());
+    collapse->setCursor(Qt::PointingHandCursor);
+    collapse->setFocusPolicy(Qt::NoFocus);
+    collapse->setFixedSize(22, 18);
+    if (side == Side::Left) {
+        header->addStretch();
+        header->addWidget(collapse);
+    } else {
+        header->addWidget(collapse);
+        header->addStretch();
+    }
+    outer->addLayout(header);
+    connect(collapse, &QToolButton::clicked, this, [this] { setExpanded(false); });
     scroll_ = new QScrollArea(this);
     scroll_->setObjectName(side == Side::Left ? "leftModuleScroll" : "rightModuleScroll");
     scroll_->setFrameShape(QFrame::NoFrame);

@@ -654,14 +654,14 @@ NotesWindow::NotesWindow(QWidget* parent)
     auto makeModuleHandle = [this, workspace](const QString& objectName) {
         auto* handle = new QToolButton(workspace);
         handle->setObjectName(objectName);
-        handle->setFixedSize(18, 72);
+        handle->setFixedSize(20, 46);
         handle->setCursor(Qt::PointingHandCursor);
         handle->setFocusPolicy(Qt::NoFocus);
         handle->setToolButtonStyle(Qt::ToolButtonTextOnly);
         return handle;
     };
     leftModuleHandle_ = makeModuleHandle(QStringLiteral("leftModuleHandle"));
-    columns->addWidget(leftModuleHandle_, 0, Qt::AlignVCenter);
+    leftModuleHandle_->hide();
     leftModules_ = new ToolPaneDock(ToolPaneDock::Side::Left, workspace);
     columns->addWidget(leftModules_);
     auto* editorStack = new QStackedWidget(workspace);
@@ -727,7 +727,17 @@ NotesWindow::NotesWindow(QWidget* parent)
     rightModules_ = new ToolPaneDock(ToolPaneDock::Side::Right, workspace);
     columns->addWidget(rightModules_);
     rightModuleHandle_ = makeModuleHandle(QStringLiteral("rightModuleHandle"));
-    columns->addWidget(rightModuleHandle_, 0, Qt::AlignVCenter);
+    rightModuleHandle_->hide();
+    leftDockResize_ = new QFrame(workspace);
+    leftDockResize_->setObjectName(QStringLiteral("leftDockResizeHandle"));
+    leftDockResize_->setAttribute(Qt::WA_Hover, true);
+    leftDockResize_->setCursor(Qt::SplitHCursor);
+    leftDockResize_->hide();
+    rightDockResize_ = new QFrame(workspace);
+    rightDockResize_->setObjectName(QStringLiteral("rightDockResizeHandle"));
+    rightDockResize_->setAttribute(Qt::WA_Hover, true);
+    rightDockResize_->setCursor(Qt::SplitHCursor);
+    rightDockResize_->hide();
     toolPanes_.append(paragraphHoverPalette_);
     connect(leftModuleHandle_, &QToolButton::clicked, this, [this] { toggleModuleDock(1); });
     connect(rightModuleHandle_, &QToolButton::clicked, this, [this] { toggleModuleDock(2); });
@@ -788,6 +798,7 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         leftModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
         rightModules_->setAvailable(paragraphHoverPaletteDockAvailable_);
+        clampModuleDockWidths();
         refreshModuleDockHandles();
         updateParagraphHoverPalette();
         updateCommands();
@@ -1222,11 +1233,22 @@ NotesWindow::NotesWindow(QWidget* parent)
         QScrollArea#leftModuleScroll > QWidget > QWidget,
         QScrollArea#rightModuleScroll > QWidget > QWidget { background: transparent; }
         QToolButton#leftModuleHandle, QToolButton#rightModuleHandle {
-            background: #f3f7f4; color: #587366; border: 1px solid #dbe6df;
-            border-radius: 5px; font-size: 16px; font-weight: 600; padding: 0px;
+            background: #f3f7f4; color: #587366; border: 1px solid #cfe0d6;
+            border-radius: 6px; font-size: 15px; font-weight: 600; padding: 0px;
         }
         QToolButton#leftModuleHandle:hover, QToolButton#rightModuleHandle:hover {
             background: #e7f0ea; color: #285c4e; border-color: #b8c9c0;
+        }
+        QToolButton#moduleDockCollapse {
+            background: transparent; color: #587366; border: 1px solid transparent;
+            border-radius: 4px; font-size: 14px; font-weight: 600; padding: 0px;
+        }
+        QToolButton#moduleDockCollapse:hover {
+            background: #e7f0ea; color: #285c4e; border-color: #d2e2d8;
+        }
+        QFrame#leftDockResizeHandle, QFrame#rightDockResizeHandle { background: transparent; border: none; }
+        QFrame#leftDockResizeHandle:hover, QFrame#rightDockResizeHandle:hover {
+            background: rgba(82, 132, 117, 30%); border-radius: 3px;
         }
         QFrame#toolPaneDropIndicator { background: #528475; border: none; border-radius: 1px; }
         QPlainTextEdit#latexEditor {
@@ -2489,16 +2511,68 @@ void NotesWindow::refreshModuleDockHandles()
 {
     if (!leftModuleHandle_ || !rightModuleHandle_) return;
     const bool available = paragraphHoverPaletteDockAvailable_;
-    leftModuleHandle_->setVisible(available);
-    rightModuleHandle_->setVisible(available);
-    const bool leftExpanded = leftModules_->isExpanded();
-    leftModuleHandle_->setText(leftExpanded ? QStringLiteral("‹") : QStringLiteral("›"));
-    leftModuleHandle_->setToolTip(leftExpanded ? tr("收起左侧模块栏") : tr("拉出左侧模块栏"));
+    leftModuleHandle_->setVisible(available && !leftModules_->isExpanded());
+    rightModuleHandle_->setVisible(available && !rightModules_->isExpanded());
+    leftModuleHandle_->setText(QStringLiteral("›"));
+    leftModuleHandle_->setToolTip(tr("展开左侧模块栏"));
     leftModuleHandle_->setAccessibleName(leftModuleHandle_->toolTip());
-    const bool rightExpanded = rightModules_->isExpanded();
-    rightModuleHandle_->setText(rightExpanded ? QStringLiteral("›") : QStringLiteral("‹"));
-    rightModuleHandle_->setToolTip(rightExpanded ? tr("收起右侧模块栏") : tr("拉出右侧模块栏"));
+    rightModuleHandle_->setText(QStringLiteral("‹"));
+    rightModuleHandle_->setToolTip(tr("展开右侧模块栏"));
     rightModuleHandle_->setAccessibleName(rightModuleHandle_->toolTip());
+    updateModuleDockOverlayGeometry();
+}
+
+void NotesWindow::updateModuleDockOverlayGeometry()
+{
+    if (!reviewWorkspace_ || !leftModules_ || !rightModules_
+        || !leftModuleHandle_ || !rightModuleHandle_ || !leftDockResize_ || !rightDockResize_) {
+        return;
+    }
+    const int top = 10;
+    leftModuleHandle_->move(6, top);
+    rightModuleHandle_->move(qMax(6, reviewWorkspace_->width() - 6 - rightModuleHandle_->width()), top);
+    const bool available = paragraphHoverPaletteDockAvailable_;
+    const auto placeResize = [&](int side) {
+        auto* dock = side == 1 ? leftModules_ : rightModules_;
+        auto* handle = side == 1 ? leftDockResize_ : rightDockResize_;
+        const bool show = available && dock->isVisible() && dock->isExpanded();
+        handle->setVisible(show);
+        if (!show) return;
+        const QRect geometry = dock->geometry();
+        const int x = side == 1 ? geometry.right() - 3 : geometry.left() - 4;
+        handle->setGeometry(x, geometry.top() + 2, 7, qMax(0, geometry.height() - 4));
+        handle->raise();
+    };
+    placeResize(1);
+    placeResize(2);
+    if (leftModuleHandle_->isVisible()) leftModuleHandle_->raise();
+    if (rightModuleHandle_->isVisible()) rightModuleHandle_->raise();
+}
+
+void NotesWindow::setModuleDockWidth(int side, int desiredWidth)
+{
+    auto* dock = side == 1 ? leftModules_ : rightModules_;
+    auto* other = side == 1 ? rightModules_ : leftModules_;
+    if (!dock || !reviewWorkspace_ || !dock->isVisible()) return;
+    const int otherWidth = other && other->isVisible() ? other->width() : 0;
+    const int mainMinimum = reviewPane_->isVisible() ? 560 : 420;
+    const int available = reviewWorkspace_->width() - otherWidth - 15 - mainMinimum;
+    const int maximum = qMax(210, qMin(440, available));
+    const int width = qBound(210, desiredWidth, maximum);
+    if (dock->width() != width) dock->setFixedWidth(width);
+    updateModuleDockOverlayGeometry();
+}
+
+void NotesWindow::clampModuleDockWidths()
+{
+    if (!leftModules_ || !rightModules_ || syncingModuleDockWidths_) return;
+    syncingModuleDockWidths_ = true;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (leftModules_->isVisible()) setModuleDockWidth(1, leftModules_->width());
+        if (rightModules_->isVisible()) setModuleDockWidth(2, rightModules_->width());
+    }
+    syncingModuleDockWidths_ = false;
+    updateModuleDockOverlayGeometry();
 }
 
 void NotesWindow::toggleModuleDock(int side)
@@ -2641,8 +2715,8 @@ void NotesWindow::beginToolPaneDrag(ToolPane* pane, const QPoint& globalPos)
 
     const bool dockAllowed = paragraphHoverPaletteDockAvailable_;
     updateToolPaneOverlayGeometry();
-    toolPaneSnapLeft_->setVisible(dockAllowed);
-    toolPaneSnapRight_->setVisible(dockAllowed);
+    toolPaneSnapLeft_->setVisible(dockAllowed && !leftModules_->isVisible());
+    toolPaneSnapRight_->setVisible(dockAllowed && !rightModules_->isVisible());
     setSnapZoneActive(toolPaneSnapLeft_, false);
     setSnapZoneActive(toolPaneSnapRight_, false);
     toolPaneCloseZone_->hide();
@@ -2692,10 +2766,12 @@ void NotesWindow::moveToolPaneDrag(const QPoint& globalPos)
             leftModules_->hideDropIndicator();
             rightModules_->hideDropIndicator();
             const QPoint paneGlobal = pane->mapToGlobal(QPoint(0, 0));
-            const bool nearLeft = globalPos.x() < workspaceGlobal.left() + 58
-                || paneGlobal.x() <= workspaceGlobal.left() + 24;
-            const bool nearRight = globalPos.x() > workspaceGlobal.right() - 58
-                || paneGlobal.x() + pane->width() >= workspaceGlobal.right() - 24;
+            const bool nearLeft = !leftModules_->isVisible()
+                && (globalPos.x() < workspaceGlobal.left() + 58
+                    || paneGlobal.x() <= workspaceGlobal.left() + 24);
+            const bool nearRight = !rightModules_->isVisible()
+                && (globalPos.x() > workspaceGlobal.right() - 58
+                    || paneGlobal.x() + pane->width() >= workspaceGlobal.right() - 24);
             if (nearLeft && !nearRight) snapSide = 1;
             else if (nearRight) snapSide = 2;
         }
@@ -2712,8 +2788,8 @@ void NotesWindow::moveToolPaneDrag(const QPoint& globalPos)
         toolPaneSnapLeft_->hide();
         toolPaneSnapRight_->hide();
     } else {
-        toolPaneSnapLeft_->setVisible(dockAllowed);
-        toolPaneSnapRight_->setVisible(dockAllowed);
+        toolPaneSnapLeft_->setVisible(dockAllowed && !leftModules_->isVisible());
+        toolPaneSnapRight_->setVisible(dockAllowed && !rightModules_->isVisible());
         if (toolPaneSnapLeft_->isVisible()) toolPaneSnapLeft_->raise();
         if (toolPaneSnapRight_->isVisible()) toolPaneSnapRight_->raise();
     }
@@ -2915,8 +2991,35 @@ void NotesWindow::setStyleListExpanded(bool expanded)
 bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
 {
     const auto type = event->type();
+    if ((type == QEvent::MouseButtonPress || type == QEvent::MouseMove || type == QEvent::MouseButtonRelease)
+        && (watched == leftDockResize_ || watched == rightDockResize_ || resizingDockSide_ != 0)) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (type == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton
+            && (watched == leftDockResize_ || watched == rightDockResize_)) {
+            resizingDockSide_ = watched == leftDockResize_ ? 1 : 2;
+            resizeStartGlobalX_ = mouse->globalPosition().toPoint().x();
+            auto* dock = resizingDockSide_ == 1 ? leftModules_ : rightModules_;
+            resizeStartWidth_ = dock ? dock->width() : 0;
+            if (auto* handle = qobject_cast<QWidget*>(watched)) handle->grabMouse();
+            return true;
+        }
+        if (resizingDockSide_ != 0 && type == QEvent::MouseMove) {
+            const int delta = mouse->globalPosition().toPoint().x() - resizeStartGlobalX_;
+            setModuleDockWidth(resizingDockSide_,
+                resizingDockSide_ == 1 ? resizeStartWidth_ + delta : resizeStartWidth_ - delta);
+            return true;
+        }
+        if (resizingDockSide_ != 0 && type == QEvent::MouseButtonRelease
+            && mouse->button() == Qt::LeftButton) {
+            if (auto* handle = qobject_cast<QWidget*>(watched)) handle->releaseMouse();
+            resizingDockSide_ = 0;
+            clampModuleDockWidths();
+            return true;
+        }
+    }
     if (type != QEvent::Wheel && type != QEvent::MouseButtonPress && type != QEvent::FocusIn
-        && type != QEvent::KeyPress && type != QEvent::Resize) {
+        && type != QEvent::KeyPress && type != QEvent::Resize && type != QEvent::MouseMove
+        && type != QEvent::MouseButtonRelease) {
         return QMainWindow::eventFilter(watched, event);
     }
     auto* widget = qobject_cast<QWidget*>(watched);
@@ -2943,6 +3046,11 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
         } else if (type == QEvent::Resize && widget == centralWidget()) {
             positionParagraphHoverPalette();
         }
+    }
+
+    if (type == QEvent::Resize && widget == reviewWorkspace_) {
+        clampModuleDockWidths();
+        updateModuleDockOverlayGeometry();
     }
 
     const bool inStrip = widget == styleStrip_ || styleStrip_->isAncestorOf(widget);

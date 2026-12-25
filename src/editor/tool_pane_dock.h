@@ -51,5 +51,5 @@ private:
     QFrame* dropIndicator_ = nullptr;
     QList<ToolPane*> panes_;
     bool available_ = false;
-    bool expanded_ = false;
+    bool expanded_ = true;
 };

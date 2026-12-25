@@ -93,6 +93,9 @@ private:
     void removeToolPaneFromDock(ToolPane* pane);
     void setToolPaneDockSide(ToolPane* pane, int side);
     void refreshModuleDockHandles();
+    void updateModuleDockOverlayGeometry();
+    void setModuleDockWidth(int side, int desiredWidth);
+    void clampModuleDockWidths();
     void toggleModuleDock(int side);
     void showToolPaneMenu(ToolPane* pane, const QPoint& globalPos);
     void createToolPaneOverlays();
@@ -127,6 +130,8 @@ private:
     ToolPaneDock* rightModules_ = nullptr;
     QToolButton* leftModuleHandle_ = nullptr;
     QToolButton* rightModuleHandle_ = nullptr;
+    QFrame* leftDockResize_ = nullptr;
+    QFrame* rightDockResize_ = nullptr;
     QList<ToolPane*> toolPanes_;
     StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
@@ -154,6 +159,10 @@ private:
     int dragInsertIndex_ = -1;
     bool dragOverDock_ = false;
     bool dragCloseActive_ = false;
+    int resizingDockSide_ = 0;
+    int resizeStartWidth_ = 0;
+    int resizeStartGlobalX_ = 0;
+    bool syncingModuleDockWidths_ = false;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;
     QPushButton* pictureStylesButton_ = nullptr;
