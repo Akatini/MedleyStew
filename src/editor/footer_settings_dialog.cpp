@@ -11,6 +11,8 @@
 #include <QComboBox>
 #include <QCursor>
 #include <QEvent>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -24,6 +26,7 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
@@ -281,36 +284,271 @@ private:
     bool allowNextSuggestions_ = false;
 };
 
-class FooterPresetCombo final : public QComboBox
+struct PresetEntry {
+    QString name;
+    QString expression;
+};
+
+struct PresetGroup {
+    QString title;
+    QList<PresetEntry> entries;
+};
+
+class PresetCard final : public QFrame
 {
 public:
-    explicit FooterPresetCombo(QWidget* parent = nullptr) : QComboBox(parent)
+    explicit PresetCard(const PresetEntry& entry, QWidget* parent = nullptr) : QFrame(parent)
     {
-        setObjectName(QStringLiteral("footerPresetCombo"));
-        setPlaceholderText(tr("选择预设…"));
-        setMaxVisibleItems(16);
-        view()->setMouseTracking(true);
-        view()->viewport()->installEventFilter(this);
+        setObjectName(QStringLiteral("presetCard"));
+        setAttribute(Qt::WA_Hover, true);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip(entry.expression);
+        setProperty("searchText", entry.name + QLatin1Char(' ') + entry.expression);
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(9, 6, 9, 6);
+        layout->setSpacing(2);
+        auto* title = new QLabel(entry.name, this);
+        title->setObjectName(QStringLiteral("presetCardTitle"));
+        title->setToolTip(entry.expression);
+        title->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        auto* code = new QLabel(this);
+        code->setObjectName(QStringLiteral("presetCardCode"));
+        code->setTextFormat(Qt::PlainText);
+        const QFontMetrics metrics(code->font());
+        code->setText(metrics.elidedText(entry.expression, Qt::ElideRight, 224));
+        code->setToolTip(entry.expression);
+        code->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        layout->addWidget(title);
+        layout->addWidget(code);
+        setMinimumHeight(50);
     }
 
+    std::function<void()> onActivated;
+
 protected:
-    bool eventFilter(QObject* watched, QEvent* event) override
+    void mouseReleaseEvent(QMouseEvent* event) override
     {
-        if (watched == view()->viewport()) {
-            if (event->type() == QEvent::MouseMove) {
-                auto* mouse = static_cast<QMouseEvent*>(event);
-                const auto index = view()->indexAt(mouse->position().toPoint());
-                const auto code = index.isValid() ? index.data(Qt::UserRole).toString() : QString{};
-                if (code.isEmpty()) QToolTip::hideText();
-                else QToolTip::showText(QCursor::pos() + QPoint(14, 18), code, view());
-            } else if (event->type() == QEvent::Leave) {
-                QToolTip::hideText();
-            } else if (event->type() == QEvent::MouseButtonPress) {
-                QToolTip::hideText();
-            }
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())) {
+            if (onActivated) onActivated();
+            event->accept();
+            return;
         }
-        return QComboBox::eventFilter(watched, event);
+        QFrame::mouseReleaseEvent(event);
     }
+};
+
+class PresetPickerPopup final : public QFrame
+{
+public:
+    explicit PresetPickerPopup(QWidget* parent = nullptr) : QFrame(parent, Qt::Popup)
+    {
+        setObjectName(QStringLiteral("presetPickerPopup"));
+        setStyleSheet(QStringLiteral(R"QSS(
+QFrame#presetPickerPopup {
+    background: #fffefa;
+    border: 1px solid #b8c9c0;
+    border-radius: 8px;
+}
+QLineEdit#presetPickerSearch {
+    background: #f1f6f2;
+    color: #253431;
+    border: 1px solid #c9d7cf;
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 12px;
+    selection-background-color: #d8eae0;
+    selection-color: #17352b;
+}
+QScrollArea#presetPickerScroll {
+    background: #fffefa;
+    border: none;
+}
+QWidget#presetPickerContent {
+    background: #fffefa;
+}
+QLabel#presetGroupTitle {
+    color: #506962;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 1px 2px;
+}
+QFrame#presetCard {
+    background: #ffffff;
+    border: 1px solid #dbe4de;
+    border-radius: 6px;
+}
+QFrame#presetCard:hover {
+    background: #eef5f0;
+    border-color: #9fb9aa;
+}
+QLabel#presetCardTitle {
+    color: #253431;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+    border: none;
+}
+QLabel#presetCardCode {
+    color: #1d5b4d;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 11px;
+    background: transparent;
+    border: none;
+}
+QLabel#presetPickerEmpty {
+    color: #6e7d74;
+    font-size: 12px;
+    padding: 22px;
+}
+)QSS"));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 10, 10, 10);
+        layout->setSpacing(8);
+
+        search_ = new QLineEdit(this);
+        search_->setObjectName(QStringLiteral("presetPickerSearch"));
+        search_->setPlaceholderText(tr("搜索预设…"));
+        search_->setClearButtonEnabled(true);
+        layout->addWidget(search_);
+
+        scroll_ = new QScrollArea(this);
+        scroll_->setObjectName(QStringLiteral("presetPickerScroll"));
+        scroll_->setWidgetResizable(true);
+        scroll_->setFrameShape(QFrame::NoFrame);
+        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        content_ = new QWidget(scroll_);
+        content_->setObjectName(QStringLiteral("presetPickerContent"));
+        contentLayout_ = new QVBoxLayout(content_);
+        contentLayout_->setContentsMargins(0, 0, 4, 0);
+        contentLayout_->setSpacing(8);
+        scroll_->setWidget(content_);
+        layout->addWidget(scroll_, 1);
+
+        emptyLabel_ = new QLabel(tr("没有匹配的预设"), content_);
+        emptyLabel_->setObjectName(QStringLiteral("presetPickerEmpty"));
+        emptyLabel_->setAlignment(Qt::AlignCenter);
+        emptyLabel_->hide();
+        contentLayout_->addWidget(emptyLabel_);
+        contentLayout_->addStretch(1);
+
+        setFixedSize(560, 356);
+
+        connect(search_, &QLineEdit::textChanged, this, [this](const QString& text) {
+            filter(text);
+        });
+        connect(search_, &QLineEdit::returnPressed, this, [this] {
+            for (const auto& group : groups_) {
+                if (!group.widget->isVisible()) continue;
+                for (auto* card : group.cards) {
+                    if (card->isVisible()) {
+                        if (card->onActivated) card->onActivated();
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    void setGroups(const QList<PresetGroup>& groups)
+    {
+        for (const auto& group : groups_) delete group.widget;
+        groups_.clear();
+        for (const auto& group : groups) {
+            if (group.entries.isEmpty()) continue;
+            auto* groupWidget = new QWidget(content_);
+            auto* groupLayout = new QVBoxLayout(groupWidget);
+            groupLayout->setContentsMargins(0, 0, 0, 0);
+            groupLayout->setSpacing(5);
+            auto* title = new QLabel(group.title, groupWidget);
+            title->setObjectName(QStringLiteral("presetGroupTitle"));
+            groupLayout->addWidget(title);
+            auto* grid = new QGridLayout;
+            grid->setContentsMargins(0, 0, 0, 0);
+            grid->setHorizontalSpacing(8);
+            grid->setVerticalSpacing(8);
+            grid->setColumnStretch(0, 1);
+            grid->setColumnStretch(1, 1);
+            groupLayout->addLayout(grid);
+            GroupInfo info;
+            info.widget = groupWidget;
+            info.grid = grid;
+            info.title = title;
+            for (const auto& entry : group.entries) {
+                auto* card = new PresetCard(entry, groupWidget);
+                const QString expression = entry.expression;
+                card->onActivated = [this, expression] {
+                    hide();
+                    if (onActivated) onActivated(expression);
+                };
+                info.cards.append(card);
+            }
+            groups_.append(info);
+            contentLayout_->insertWidget(contentLayout_->count() - 2, groupWidget);
+        }
+        search_->clear();
+        filter(QString{});
+    }
+
+    void focusSearch()
+    {
+        search_->setFocus(Qt::PopupFocusReason);
+        search_->selectAll();
+    }
+
+    std::function<void(const QString&)> onActivated;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            hide();
+            event->accept();
+            return;
+        }
+        QFrame::keyPressEvent(event);
+    }
+
+private:
+    void filter(const QString& text)
+    {
+        const QString query = text.trimmed();
+        int visibleCount = 0;
+        for (auto& group : groups_) {
+            int visibleInGroup = 0;
+            for (auto* card : group.cards) {
+                const QString searchText = card->property("searchText").toString();
+                const bool match = query.isEmpty()
+                    || searchText.contains(query, Qt::CaseInsensitive);
+                card->setVisible(match);
+                if (match) ++visibleInGroup;
+            }
+            while (QLayoutItem* item = group.grid->takeAt(0)) delete item;
+            int position = 0;
+            for (auto* card : group.cards) {
+                if (!card->isVisible()) continue;
+                group.grid->addWidget(card, position / 2, position % 2);
+                ++position;
+            }
+            group.title->setVisible(visibleInGroup > 0);
+            group.widget->setVisible(visibleInGroup > 0);
+            visibleCount += visibleInGroup;
+        }
+        emptyLabel_->setVisible(visibleCount == 0);
+    }
+
+    QLineEdit* search_ = nullptr;
+    QScrollArea* scroll_ = nullptr;
+    QWidget* content_ = nullptr;
+    QVBoxLayout* contentLayout_ = nullptr;
+    QLabel* emptyLabel_ = nullptr;
+    struct GroupInfo {
+        QWidget* widget = nullptr;
+        QGridLayout* grid = nullptr;
+        QLabel* title = nullptr;
+        QList<PresetCard*> cards;
+    };
+    QList<GroupInfo> groups_;
 };
 
 class FooterPreviewWidget final : public QWidget
@@ -487,8 +725,11 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
     presetRow->setSpacing(7);
     auto* presetLabel = new QLabel(tr("预设"), this);
     presetLabel->setObjectName(QStringLiteral("pagePanelLabel"));
-    presetCombo_ = new FooterPresetCombo(this);
-    presetCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    presetButton_ = new QPushButton(tr("选择预设…"), this);
+    presetButton_->setObjectName(QStringLiteral("footerPresetButton"));
+    presetButton_->setCursor(Qt::PointingHandCursor);
+    presetButton_->setMinimumWidth(200);
+    presetButton_->setToolTip(tr("打开分组预设选择面板，可搜索并点击应用"));
     savePresetButton_ = new QPushButton(tr("保存…"), this);
     savePresetButton_->setObjectName(QStringLiteral("footerPresetSave"));
     savePresetButton_->setToolTip(tr("把当前%1代码保存为自定义预设").arg(partName_));
@@ -496,9 +737,10 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
     deletePresetButton_->setObjectName(QStringLiteral("footerPresetDelete"));
     deletePresetButton_->setToolTip(tr("删除自定义%1预设").arg(partName_));
     presetRow->addWidget(presetLabel);
-    presetRow->addWidget(presetCombo_, 1);
+    presetRow->addWidget(presetButton_);
     presetRow->addWidget(savePresetButton_);
     presetRow->addWidget(deletePresetButton_);
+    presetRow->addStretch();
     layout->addLayout(presetRow);
 
     auto* codeLabel = new QLabel(tr("%1代码").arg(partName_), this);
@@ -542,18 +784,14 @@ FooterSettingsDialog::FooterSettingsDialog(PageHeaderFooter::Slot slot,
     connect(expression_, &QTextEdit::textChanged, this, [this] {
         validate();
     });
-    connect(presetCombo_, &QComboBox::activated, this, [this](int index) {
-        const auto code = presetCombo_->itemData(index, Qt::UserRole).toString();
-        if (!code.isEmpty()) applyPresetExpression(code);
-        presetCombo_->setCurrentIndex(-1);
-    });
+    connect(presetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::openPresetPicker);
     connect(savePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::saveCurrentPreset);
     connect(deletePresetButton_, &QPushButton::clicked, this, &FooterSettingsDialog::deletePreset);
     connect(helpToggle_, &QToolButton::clicked, this, &FooterSettingsDialog::openGuide);
     connect(cancelButton_, &QPushButton::clicked, this, &QDialog::reject);
     connect(okButton_, &QPushButton::clicked, this, &QDialog::accept);
 
-    rebuildPresetCombo();
+    rebuildPresets();
     validate();
 }
 
@@ -611,50 +849,79 @@ void FooterSettingsDialog::updatePreview()
     preview_->setPreview(expression_->toPlainText(), format_, start_, slot_);
 }
 
-void FooterSettingsDialog::rebuildPresetCombo()
+void FooterSettingsDialog::rebuildPresets()
 {
-    const QSignalBlocker blocker(presetCombo_);
-    presetCombo_->clear();
-    struct Preset {
-        const char* name;
-        const char* expression;
-    };
-    static const Preset builtIns[] = {
-        {"页码", "{PAGE}"},
-        {"第 X 页", "第 {PAGE} 页"},
-        {"第 X 页 / 共 Y 页", "第 {PAGE} 页 / 共 {PAGES} 页"},
-        {"X / Y", "{PAGE} / {PAGES}"},
-        {"大写罗马页码", "{PAGE:ROMAN}"},
-        {"小写罗马页码", "{PAGE:roman}"},
-        {"本节页码", "第 {PAGE} 页 / 共 {SECTION_PAGES} 页"},
-        {"节与页码", "第 {SECTION} 节 · 第 {PAGE} 页"},
-        {"首页封面", "{\"封面\" if INDEX == 0 else f\"第 {PAGE} 页\"}"},
-        {"首页空白", "{\"\" if INDEX == 0 else f\"{PAGE}\"}"},
-        {"奇偶左右", "left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")"},
-        {"左右分布", "left(f\"第 {PAGE} 页\") + right(f\"共 {PAGES} 页\")"},
-        {"共 N 页", "共 {PAGES} 页"},
-        {"上方横线", "line_above(f\"第 {PAGE} 页 / 共 {PAGES} 页\")"},
-        {"下方横线", "line_below(f\"第 {PAGE} 页 / 共 {PAGES} 页\")"},
-    };
-    const auto addPreset = [&](const QString& label, const QString& expression) {
-        presetCombo_->addItem(label, expression);
-        const int index = presetCombo_->count() - 1;
-        presetCombo_->setItemData(index, expression, Qt::ToolTipRole);
-    };
-    for (const auto& preset : builtIns) {
-        addPreset(QString::fromUtf8(preset.name), QString::fromUtf8(preset.expression));
+    const auto custom = slot_ == PageHeaderFooter::Slot::Header
+        ? UserSettings::instance().headerPresets()
+        : UserSettings::instance().footerPresets();
+    deletePresetButton_->setEnabled(!custom.isEmpty());
+    if (presetPopup_ && presetPopup_->isVisible()) presetPopup_->hide();
+}
+
+void FooterSettingsDialog::openPresetPicker()
+{
+    auto* popup = static_cast<PresetPickerPopup*>(presetPopup_);
+    if (!popup) {
+        popup = new PresetPickerPopup(this);
+        popup->onActivated = [this](const QString& expression) {
+            applyPresetExpression(expression);
+        };
+        presetPopup_ = popup;
     }
+    if (popup->isVisible()) {
+        popup->hide();
+        return;
+    }
+    QList<PresetGroup> groups;
+    groups.append(PresetGroup{tr("页码"), {
+        {tr("页码"), QStringLiteral("{PAGE}")},
+        {tr("第 X 页"), QStringLiteral("第 {PAGE} 页")},
+        {tr("第 X 页 / 共 Y 页"), QStringLiteral("第 {PAGE} 页 / 共 {PAGES} 页")},
+        {tr("X / Y"), QStringLiteral("{PAGE} / {PAGES}")},
+        {tr("大写罗马页码"), QStringLiteral("{PAGE:ROMAN}")},
+        {tr("小写罗马页码"), QStringLiteral("{PAGE:roman}")},
+        {tr("共 N 页"), QStringLiteral("共 {PAGES} 页")},
+    }});
+    groups.append(PresetGroup{tr("分节与条件"), {
+        {tr("本节页码"), QStringLiteral("第 {PAGE} 页 / 共 {SECTION_PAGES} 页")},
+        {tr("节与页码"), QStringLiteral("第 {SECTION} 节 · 第 {PAGE} 页")},
+        {tr("首页封面"), QStringLiteral("{\"封面\" if INDEX == 0 else f\"第 {PAGE} 页\"}")},
+        {tr("首页空白"), QStringLiteral("{\"\" if INDEX == 0 else f\"{PAGE}\"}")},
+        {tr("奇偶左右"), QStringLiteral("left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")")},
+        {tr("左右分布"), QStringLiteral("left(f\"第 {PAGE} 页\") + right(f\"共 {PAGES} 页\")")},
+    }});
+    groups.append(PresetGroup{tr("线条"), {
+        {tr("上方横线"), QStringLiteral("line_above(f\"第 {PAGE} 页 / 共 {PAGES} 页\")")},
+        {tr("下方横线"), QStringLiteral("line_below(f\"第 {PAGE} 页 / 共 {PAGES} 页\")")},
+    }});
     const auto custom = slot_ == PageHeaderFooter::Slot::Header
         ? UserSettings::instance().headerPresets()
         : UserSettings::instance().footerPresets();
     if (!custom.isEmpty()) {
-        presetCombo_->insertSeparator(presetCombo_->count());
+        PresetGroup customGroup;
+        customGroup.title = tr("自定义预设");
         for (const auto& preset : custom) {
-            addPreset(tr("★ %1").arg(preset.name), preset.expression);
+            customGroup.entries.append(PresetEntry{preset.name, preset.expression});
         }
+        groups.append(std::move(customGroup));
     }
-    presetCombo_->setCurrentIndex(-1);
-    deletePresetButton_->setEnabled(!custom.isEmpty());
+    popup->setGroups(groups);
+    const QPoint anchor = presetButton_->mapToGlobal(QPoint(0, presetButton_->height() + 4));
+    int x = anchor.x();
+    int y = anchor.y();
+    if (auto* currentScreen = presetButton_->screen()) {
+        const QRect available = currentScreen->availableGeometry();
+        x = qBound(available.left(), x,
+            qMax(available.left(), available.right() - popup->width() + 1));
+        if (y + popup->height() > available.bottom() + 1) {
+            y = presetButton_->mapToGlobal(QPoint(0, 0)).y() - popup->height() - 4;
+        }
+        y = qBound(available.top(), y,
+            qMax(available.top(), available.bottom() - popup->height() + 1));
+    }
+    popup->move(x, y);
+    popup->show();
+    popup->focusSearch();
 }
 
 void FooterSettingsDialog::applyPresetExpression(const QString& expression)
@@ -683,7 +950,7 @@ void FooterSettingsDialog::saveCurrentPreset()
     } else {
         UserSettings::instance().saveFooterPreset(name, expression);
     }
-    rebuildPresetCombo();
+    rebuildPresets();
     status_->setText(tr("已保存自定义预设「%1」").arg(name));
     status_->setProperty("state", QStringLiteral("ok"));
     status_->style()->unpolish(status_);
@@ -710,7 +977,7 @@ void FooterSettingsDialog::deletePreset()
     } else {
         UserSettings::instance().removeFooterPreset(name);
     }
-    rebuildPresetCombo();
+    rebuildPresets();
 }
 
 void FooterSettingsDialog::openGuide()

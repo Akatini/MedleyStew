@@ -7,7 +7,6 @@
 #include <functional>
 #include <optional>
 
-class QComboBox;
 class QLabel;
 class QPushButton;
 class QToolButton;
@@ -34,7 +33,8 @@ protected:
 private:
     void validate();
     void updatePreview();
-    void rebuildPresetCombo();
+    void rebuildPresets();
+    void openPresetPicker();
     void applyPresetExpression(const QString& expression);
     void saveCurrentPreset();
     void deletePreset();
@@ -42,8 +42,9 @@ private:
 
     FooterExpressionEdit* expression_ = nullptr;
     FooterPreviewWidget* preview_ = nullptr;
-    QComboBox* presetCombo_ = nullptr;
+    QPushButton* presetButton_ = nullptr;
     QPushButton* savePresetButton_ = nullptr;
+    QWidget* presetPopup_ = nullptr;
     QPushButton* deletePresetButton_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* sectionInfo_ = nullptr;

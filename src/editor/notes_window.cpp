@@ -1032,6 +1032,12 @@ NotesWindow::NotesWindow(QWidget* parent)
         }
         QDialog#footerSettingsDialog QPushButton#footerSettingsCancel:hover { background: #eaf1ec; }
         QComboBox#footerPresetCombo { min-height: 24px; }
+        QPushButton#footerPresetButton {
+            background: #fffefa; color: #253431; border: 1px solid #c9d7cf;
+            border-radius: 4px; padding: 4px 10px; font-size: 12px; text-align: left;
+        }
+        QPushButton#footerPresetButton:hover { background: #eaf1ec; border-color: #9fb9aa; }
+        QPushButton#footerPresetButton:focus { border-color: #528475; }
         QPushButton#footerPresetSave, QPushButton#footerPresetDelete {
             background: #fffefa; color: #253431; border: 1px solid #dbe4de;
             border-radius: 5px; padding: 4px 9px; font-size: 12px;
