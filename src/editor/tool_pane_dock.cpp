@@ -16,6 +16,7 @@ ToolPaneDock::ToolPaneDock(Side side, QWidget* parent) : QFrame(parent), side_(s
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setWidgetResizable(true);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     content_ = new QWidget(scroll_);
     panesLayout_ = new QVBoxLayout(content_);
     panesLayout_->setContentsMargins(0, 0, 0, 0);
@@ -23,6 +24,10 @@ ToolPaneDock::ToolPaneDock(Side side, QWidget* parent) : QFrame(parent), side_(s
     panesLayout_->addStretch();
     scroll_->setWidget(content_);
     outer->addWidget(scroll_);
+    dropIndicator_ = new QFrame(content_);
+    dropIndicator_->setObjectName(QStringLiteral("toolPaneDropIndicator"));
+    dropIndicator_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    dropIndicator_->hide();
     hide();
 }
 
@@ -36,15 +41,64 @@ bool ToolPaneDock::contains(const ToolPane* pane) const
     return panes_.contains(const_cast<ToolPane*>(pane));
 }
 
+bool ToolPaneDock::isExpanded() const
+{
+    return expanded_;
+}
+
+bool ToolPaneDock::isAvailable() const
+{
+    return available_;
+}
+
+QList<ToolPane*> ToolPaneDock::panes() const
+{
+    return panes_;
+}
+
+int ToolPaneDock::paneCount() const
+{
+    return int(panes_.size());
+}
+
+int ToolPaneDock::indexOf(const ToolPane* pane) const
+{
+    return int(panes_.indexOf(const_cast<ToolPane*>(pane)));
+}
+
+void ToolPaneDock::reorderLayout()
+{
+    for (auto* pane : panes_) panesLayout_->removeWidget(pane);
+    int position = 0;
+    for (auto* pane : panes_) {
+        panesLayout_->insertWidget(position++, pane);
+    }
+}
+
+void ToolPaneDock::updateVisibility()
+{
+    const bool visible = available_ && expanded_;
+    setVisible(visible);
+    for (auto* pane : panes_) pane->setVisible(visible);
+    if (!visible) hideDropIndicator();
+}
+
 void ToolPaneDock::addPane(ToolPane* pane)
 {
-    if (!pane || contains(pane)) return;
+    insertPane(pane, int(panes_.size()));
+}
+
+void ToolPaneDock::insertPane(ToolPane* pane, int index)
+{
+    if (!pane) return;
+    if (contains(pane)) panes_.removeOne(pane);
     pane->hide();
-    pane->setParent(content_);
-    panesLayout_->insertWidget(qMax(0, panesLayout_->count() - 1), pane);
-    panes_.append(pane);
-    pane->setVisible(available_);
-    setVisible(available_ && !panes_.isEmpty());
+    if (pane->parentWidget() != content_) pane->setParent(content_);
+    index = qBound(0, index, int(panes_.size()));
+    panes_.insert(index, pane);
+    reorderLayout();
+    if (available_ && !expanded_) setExpanded(true);
+    updateVisibility();
 }
 
 void ToolPaneDock::removePane(ToolPane* pane)
@@ -54,18 +108,81 @@ void ToolPaneDock::removePane(ToolPane* pane)
     panes_.removeOne(pane);
     pane->hide();
     pane->setParent(nullptr);
-    setVisible(available_ && !panes_.isEmpty());
+    hideDropIndicator();
+    updateVisibility();
+}
+
+bool ToolPaneDock::movePane(ToolPane* pane, int delta)
+{
+    const int current = indexOf(pane);
+    const int target = current + delta;
+    if (current < 0 || target < 0 || target >= panes_.size()) return false;
+    panes_.move(current, target);
+    reorderLayout();
+    if (expanded_ && available_) {
+        pane->show();
+        scroll_->ensureWidgetVisible(pane);
+    }
+    return true;
 }
 
 void ToolPaneDock::setAvailable(bool available)
 {
     available_ = available;
-    setVisible(available_ && !panes_.isEmpty());
-    for (auto* pane : panes_) pane->setVisible(available_);
+    updateVisibility();
+}
+
+void ToolPaneDock::setExpanded(bool expanded)
+{
+    if (expanded_ == expanded) {
+        updateVisibility();
+        return;
+    }
+    expanded_ = expanded;
+    updateVisibility();
+    emit expandedChanged(expanded_);
 }
 
 void ToolPaneDock::showPane(ToolPane* pane)
 {
-    if (!contains(pane) || !available_) return;
+    if (!contains(pane) || !available_ || !expanded_) return;
     scroll_->ensureWidgetVisible(pane);
+}
+
+int ToolPaneDock::insertionIndexAt(const QPoint& globalPos) const
+{
+    panesLayout_->activate();
+    const int y = content_->mapFromGlobal(globalPos).y();
+    for (int index = 0; index < panes_.size(); ++index) {
+        const QRect rect = panes_.at(index)->geometry();
+        if (y < rect.center().y()) return index;
+    }
+    return int(panes_.size());
+}
+
+void ToolPaneDock::showDropIndicator(int index)
+{
+    if (!dropIndicator_) return;
+    if (index < 0 || index > panes_.size()) {
+        hideDropIndicator();
+        return;
+    }
+    panesLayout_->activate();
+    int y = 4;
+    if (!panes_.isEmpty()) {
+        if (index < panes_.size()) {
+            y = panes_.at(index)->y() - 4;
+        } else {
+            y = panes_.last()->y() + panes_.last()->height() + 4;
+        }
+    }
+    y = qBound(0, y, qMax(0, content_->height() - 3));
+    dropIndicator_->setGeometry(2, y, qMax(0, content_->width() - 4), 3);
+    dropIndicator_->show();
+    dropIndicator_->raise();
+}
+
+void ToolPaneDock::hideDropIndicator()
+{
+    if (dropIndicator_) dropIndicator_->hide();
 }

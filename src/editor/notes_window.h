@@ -88,8 +88,13 @@ private:
     void positionExpandedStyles();
     void setStyleListExpanded(bool expanded);
     void restoreDockedModules();
-    void placeDockedModule(ToolPane* pane, int side);
+    void placeDockedModule(ToolPane* pane, int side, int index = -1);
+    void dockToolPane(ToolPane* pane, int side, int index = -1);
+    void removeToolPaneFromDock(ToolPane* pane);
     void setToolPaneDockSide(ToolPane* pane, int side);
+    void refreshModuleDockHandles();
+    void toggleModuleDock(int side);
+    void showToolPaneMenu(ToolPane* pane, const QPoint& globalPos);
     void createToolPaneOverlays();
     QRect toolPaneWorkspaceRect() const;
     void updateToolPaneOverlayGeometry();
@@ -120,6 +125,8 @@ private:
     QWidget* reviewWorkspace_ = nullptr;
     ToolPaneDock* leftModules_ = nullptr;
     ToolPaneDock* rightModules_ = nullptr;
+    QToolButton* leftModuleHandle_ = nullptr;
+    QToolButton* rightModuleHandle_ = nullptr;
     QList<ToolPane*> toolPanes_;
     StyleCardList* styleList_ = nullptr;
     QToolButton* moreStyles_ = nullptr;
@@ -144,6 +151,8 @@ private:
     ToolPane* draggedPane_ = nullptr;
     QPoint dragOffset_;
     int dragSnapSide_ = 0;
+    int dragInsertIndex_ = -1;
+    bool dragOverDock_ = false;
     bool dragCloseActive_ = false;
     QPushButton* pageModeButton_ = nullptr;
     QPushButton* paragraphStylesButton_ = nullptr;

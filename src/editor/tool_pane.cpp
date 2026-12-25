@@ -1,5 +1,6 @@
 #include "tool_pane.h"
 
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -48,7 +49,7 @@ ToolPane::ToolPane(const QString& moduleId, const QString& title, QWidget* paren
     dragHandle_->setIconSize(QSize(18, 18));
     dragHandle_->setFixedSize(30, 30);
     dragHandle_->setCursor(Qt::OpenHandCursor);
-    dragHandle_->setToolTip(tr("按住拖动：拖到两侧停靠，拖到右下角关闭"));
+    dragHandle_->setToolTip(tr("按住拖动可停靠或调整顺序；点击打开模块菜单"));
     dragHandle_->setAccessibleName(tr("拖动工具窗格"));
     dragHandle_->installEventFilter(this);
     header->addWidget(heading);
@@ -73,23 +74,36 @@ bool ToolPane::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseButtonPress) {
             auto* mouse = static_cast<QMouseEvent*>(event);
             if (mouse->button() == Qt::LeftButton) {
-                dragging_ = true;
+                pressed_ = true;
+                dragging_ = false;
+                pressGlobal_ = mouse->globalPosition().toPoint();
                 dragHandle_->setCursor(Qt::ClosedHandCursor);
                 dragHandle_->grabMouse();
-                emit dragStarted(mouse->globalPosition().toPoint());
                 return true;
             }
-        } else if (event->type() == QEvent::MouseMove && dragging_) {
+        } else if (event->type() == QEvent::MouseMove && pressed_) {
             auto* mouse = static_cast<QMouseEvent*>(event);
-            emit dragMoved(mouse->globalPosition().toPoint());
+            const QPoint current = mouse->globalPosition().toPoint();
+            if (!dragging_
+                && (current - pressGlobal_).manhattanLength() >= QApplication::startDragDistance()) {
+                dragging_ = true;
+                emit dragStarted(pressGlobal_);
+            }
+            if (dragging_) emit dragMoved(current);
             return true;
-        } else if (event->type() == QEvent::MouseButtonRelease && dragging_) {
+        } else if (event->type() == QEvent::MouseButtonRelease && pressed_) {
             auto* mouse = static_cast<QMouseEvent*>(event);
             if (mouse->button() == Qt::LeftButton) {
+                const bool wasDragging = dragging_;
+                pressed_ = false;
                 dragging_ = false;
                 dragHandle_->releaseMouse();
                 dragHandle_->setCursor(Qt::OpenHandCursor);
-                emit dragFinished(mouse->globalPosition().toPoint());
+                if (wasDragging) {
+                    emit dragFinished(mouse->globalPosition().toPoint());
+                } else {
+                    emit menuRequested(pressGlobal_);
+                }
                 return true;
             }
         }
