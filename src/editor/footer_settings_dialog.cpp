@@ -27,6 +27,7 @@
 #include <QScopedValueRollback>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
@@ -438,13 +439,12 @@ QLabel#presetPickerEmpty {
             filter(text);
         });
         connect(search_, &QLineEdit::returnPressed, this, [this] {
-            for (const auto& group : groups_) {
-                if (!group.widget->isVisible()) continue;
-                for (auto* card : group.cards) {
-                    if (card->isVisible()) {
-                        if (card->onActivated) card->onActivated();
-                        return;
-                    }
+            const auto frames = content_->findChildren<QFrame*>(QStringLiteral("presetCard"));
+            for (auto* frame : frames) {
+                auto* card = static_cast<PresetCard*>(frame);
+                if (card->isVisible()) {
+                    if (card->onActivated) card->onActivated();
+                    return;
                 }
             }
         });
@@ -452,42 +452,12 @@ QLabel#presetPickerEmpty {
 
     void setGroups(const QList<PresetGroup>& groups)
     {
-        for (const auto& group : groups_) delete group.widget;
-        groups_.clear();
-        for (const auto& group : groups) {
-            if (group.entries.isEmpty()) continue;
-            auto* groupWidget = new QWidget(content_);
-            auto* groupLayout = new QVBoxLayout(groupWidget);
-            groupLayout->setContentsMargins(0, 0, 0, 0);
-            groupLayout->setSpacing(5);
-            auto* title = new QLabel(group.title, groupWidget);
-            title->setObjectName(QStringLiteral("presetGroupTitle"));
-            groupLayout->addWidget(title);
-            auto* grid = new QGridLayout;
-            grid->setContentsMargins(0, 0, 0, 0);
-            grid->setHorizontalSpacing(8);
-            grid->setVerticalSpacing(8);
-            grid->setColumnStretch(0, 1);
-            grid->setColumnStretch(1, 1);
-            groupLayout->addLayout(grid);
-            GroupInfo info;
-            info.widget = groupWidget;
-            info.grid = grid;
-            info.title = title;
-            for (const auto& entry : group.entries) {
-                auto* card = new PresetCard(entry, groupWidget);
-                const QString expression = entry.expression;
-                card->onActivated = [this, expression] {
-                    hide();
-                    if (onActivated) onActivated(expression);
-                };
-                info.cards.append(card);
-            }
-            groups_.append(info);
-            contentLayout_->insertWidget(contentLayout_->count() - 2, groupWidget);
+        allGroups_ = groups;
+        {
+            const QSignalBlocker blocker(search_);
+            search_->clear();
         }
-        search_->clear();
-        filter(QString{});
+        rebuild(QString{});
     }
 
     void focusSearch()
@@ -512,29 +482,56 @@ protected:
 private:
     void filter(const QString& text)
     {
+        rebuild(text);
+    }
+
+    void rebuild(const QString& text)
+    {
+        for (auto* group : groupWidgets_) delete group;
+        groupWidgets_.clear();
         const QString query = text.trimmed();
-        int visibleCount = 0;
-        for (auto& group : groups_) {
-            int visibleInGroup = 0;
-            for (auto* card : group.cards) {
-                const QString searchText = card->property("searchText").toString();
-                const bool match = query.isEmpty()
-                    || searchText.contains(query, Qt::CaseInsensitive);
-                card->setVisible(match);
-                if (match) ++visibleInGroup;
+        for (const auto& group : allGroups_) {
+            QList<PresetEntry> matches;
+            for (const auto& entry : group.entries) {
+                const QString searchText = entry.name + QLatin1Char(' ') + entry.expression;
+                if (query.isEmpty() || searchText.contains(query, Qt::CaseInsensitive)) {
+                    matches.append(entry);
+                }
             }
-            while (QLayoutItem* item = group.grid->takeAt(0)) delete item;
-            int position = 0;
-            for (auto* card : group.cards) {
-                if (!card->isVisible()) continue;
-                group.grid->addWidget(card, position / 2, position % 2);
-                ++position;
+            if (matches.isEmpty()) continue;
+            auto* groupWidget = new QWidget(content_);
+            auto* groupLayout = new QVBoxLayout(groupWidget);
+            groupLayout->setContentsMargins(0, 0, 0, 0);
+            groupLayout->setSpacing(5);
+            auto* title = new QLabel(group.title, groupWidget);
+            title->setObjectName(QStringLiteral("presetGroupTitle"));
+            groupLayout->addWidget(title);
+            auto* grid = new QGridLayout;
+            grid->setContentsMargins(0, 0, 0, 0);
+            grid->setHorizontalSpacing(8);
+            grid->setVerticalSpacing(8);
+            grid->setColumnStretch(0, 1);
+            grid->setColumnStretch(1, 1);
+            groupLayout->addLayout(grid);
+            int index = 0;
+            for (const auto& entry : matches) {
+                auto* card = new PresetCard(entry, groupWidget);
+                const QString expression = entry.expression;
+                card->onActivated = [this, expression] {
+                    hide();
+                    if (onActivated) onActivated(expression);
+                };
+                grid->addWidget(card, index / 2, index % 2);
+                ++index;
             }
-            group.title->setVisible(visibleInGroup > 0);
-            group.widget->setVisible(visibleInGroup > 0);
-            visibleCount += visibleInGroup;
+            contentLayout_->insertWidget(contentLayout_->count() - 2, groupWidget);
+            groupWidgets_.append(groupWidget);
         }
-        emptyLabel_->setVisible(visibleCount == 0);
+        emptyLabel_->setVisible(groupWidgets_.isEmpty());
+        contentLayout_->invalidate();
+        contentLayout_->activate();
+        content_->updateGeometry();
+        scroll_->verticalScrollBar()->setValue(0);
     }
 
     QLineEdit* search_ = nullptr;
@@ -542,13 +539,8 @@ private:
     QWidget* content_ = nullptr;
     QVBoxLayout* contentLayout_ = nullptr;
     QLabel* emptyLabel_ = nullptr;
-    struct GroupInfo {
-        QWidget* widget = nullptr;
-        QGridLayout* grid = nullptr;
-        QLabel* title = nullptr;
-        QList<PresetCard*> cards;
-    };
-    QList<GroupInfo> groups_;
+    QList<PresetGroup> allGroups_;
+    QList<QWidget*> groupWidgets_;
 };
 
 class FooterPreviewWidget final : public QWidget
