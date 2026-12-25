@@ -341,9 +341,11 @@ protected:
 class PresetPickerPopup final : public QFrame
 {
 public:
-    explicit PresetPickerPopup(QWidget* parent = nullptr) : QFrame(parent, Qt::Popup)
+    explicit PresetPickerPopup(QWidget* anchor, QWidget* parent)
+        : QFrame(parent, Qt::Dialog | Qt::FramelessWindowHint), anchor_(anchor)
     {
         setObjectName(QStringLiteral("presetPickerPopup"));
+        setWindowModality(Qt::NonModal);
         setStyleSheet(QStringLiteral(R"QSS(
 QFrame#presetPickerPopup {
     background: #fffefa;
@@ -410,6 +412,8 @@ QLabel#presetPickerEmpty {
         search_->setObjectName(QStringLiteral("presetPickerSearch"));
         search_->setPlaceholderText(tr("搜索预设…"));
         search_->setClearButtonEnabled(true);
+        search_->setAttribute(Qt::WA_InputMethodEnabled, true);
+        setFocusProxy(search_);
         layout->addWidget(search_);
 
         scroll_ = new QScrollArea(this);
@@ -434,6 +438,7 @@ QLabel#presetPickerEmpty {
         contentLayout_->addStretch(1);
 
         setFixedSize(560, 356);
+        if (qApp) qApp->installEventFilter(this);
 
         connect(search_, &QLineEdit::textChanged, this, [this](const QString& text) {
             filter(text);
@@ -462,7 +467,7 @@ QLabel#presetPickerEmpty {
 
     void focusSearch()
     {
-        search_->setFocus(Qt::PopupFocusReason);
+        search_->setFocus(Qt::OtherFocusReason);
         search_->selectAll();
     }
 
@@ -477,6 +482,27 @@ protected:
             return;
         }
         QFrame::keyPressEvent(event);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (isVisible()) {
+            if (event->type() == QEvent::MouseButtonPress) {
+                auto* mouse = static_cast<QMouseEvent*>(event);
+                QWidget* target = QApplication::widgetAt(mouse->globalPosition().toPoint());
+                const bool insidePopup = target && (target == this || isAncestorOf(target));
+                const bool onAnchor = target && anchor_
+                    && (target == anchor_ || anchor_->isAncestorOf(target));
+                if (!insidePopup && !onAnchor) hide();
+            } else if (event->type() == QEvent::KeyPress) {
+                auto* key = static_cast<QKeyEvent*>(event);
+                if (key->key() == Qt::Key_Escape) {
+                    hide();
+                    return true;
+                }
+            }
+        }
+        return QFrame::eventFilter(watched, event);
     }
 
 private:
@@ -518,7 +544,9 @@ private:
                 auto* card = new PresetCard(entry, groupWidget);
                 const QString expression = entry.expression;
                 card->onActivated = [this, expression] {
+                    QWidget* owner = parentWidget();
                     hide();
+                    if (owner) owner->activateWindow();
                     if (onActivated) onActivated(expression);
                 };
                 grid->addWidget(card, index / 2, index % 2);
@@ -539,6 +567,7 @@ private:
     QWidget* content_ = nullptr;
     QVBoxLayout* contentLayout_ = nullptr;
     QLabel* emptyLabel_ = nullptr;
+    QWidget* anchor_ = nullptr;
     QList<PresetGroup> allGroups_;
     QList<QWidget*> groupWidgets_;
 };
@@ -854,7 +883,7 @@ void FooterSettingsDialog::openPresetPicker()
 {
     auto* popup = static_cast<PresetPickerPopup*>(presetPopup_);
     if (!popup) {
-        popup = new PresetPickerPopup(this);
+        popup = new PresetPickerPopup(presetButton_, this);
         popup->onActivated = [this](const QString& expression) {
             applyPresetExpression(expression);
         };
@@ -866,19 +895,17 @@ void FooterSettingsDialog::openPresetPicker()
     }
     QList<PresetGroup> groups;
     groups.append(PresetGroup{tr("页码"), {
-        {tr("页码"), QStringLiteral("{PAGE}")},
         {tr("第 X 页"), QStringLiteral("第 {PAGE} 页")},
         {tr("第 X 页 / 共 Y 页"), QStringLiteral("第 {PAGE} 页 / 共 {PAGES} 页")},
         {tr("X / Y"), QStringLiteral("{PAGE} / {PAGES}")},
         {tr("大写罗马页码"), QStringLiteral("{PAGE:ROMAN}")},
         {tr("小写罗马页码"), QStringLiteral("{PAGE:roman}")},
-        {tr("共 N 页"), QStringLiteral("共 {PAGES} 页")},
     }});
     groups.append(PresetGroup{tr("分节与条件"), {
         {tr("本节页码"), QStringLiteral("第 {PAGE} 页 / 共 {SECTION_PAGES} 页")},
         {tr("节与页码"), QStringLiteral("第 {SECTION} 节 · 第 {PAGE} 页")},
         {tr("首页封面"), QStringLiteral("{\"封面\" if INDEX == 0 else f\"第 {PAGE} 页\"}")},
-        {tr("首页空白"), QStringLiteral("{\"\" if INDEX == 0 else f\"{PAGE}\"}")},
+        {tr("首页空白"), QStringLiteral("{\"\" if INDEX == 0 else PAGE}")},
         {tr("奇偶左右"), QStringLiteral("left(f\"奇 {PAGE}\") if PAGE % 2 else right(f\"偶 {PAGE}\")")},
         {tr("左右分布"), QStringLiteral("left(f\"第 {PAGE} 页\") + right(f\"共 {PAGES} 页\")")},
     }});
@@ -913,6 +940,8 @@ void FooterSettingsDialog::openPresetPicker()
     }
     popup->move(x, y);
     popup->show();
+    popup->raise();
+    popup->activateWindow();
     popup->focusSearch();
 }
 
