@@ -51,12 +51,12 @@ ToolPane::ToolPane(const QString& moduleId, const QString& title, QWidget* paren
     dragHandle_->setCursor(Qt::OpenHandCursor);
     dragHandle_->setToolTip(tr("按住拖动可停靠或调整顺序；点击打开模块菜单"));
     dragHandle_->setAccessibleName(tr("拖动工具窗格"));
-    dragHandle_->installEventFilter(this);
     header->addWidget(heading);
     header->addStretch();
     header->addWidget(dragHandle_);
     layout->addLayout(header);
 
+    if (qApp) qApp->installEventFilter(this);
     content_ = new QVBoxLayout;
     content_->setContentsMargins(0, 0, 0, 0);
     content_->setSpacing(8);
@@ -70,43 +70,66 @@ QString ToolPane::moduleId() const
 
 bool ToolPane::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == dragHandle_) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto* mouse = static_cast<QMouseEvent*>(event);
-            if (mouse->button() == Qt::LeftButton) {
-                pressed_ = true;
-                dragging_ = false;
-                pressGlobal_ = mouse->globalPosition().toPoint();
-                dragHandle_->setCursor(Qt::ClosedHandCursor);
-                dragHandle_->grabMouse();
-                return true;
-            }
-        } else if (event->type() == QEvent::MouseMove && pressed_) {
-            auto* mouse = static_cast<QMouseEvent*>(event);
-            const QPoint current = mouse->globalPosition().toPoint();
-            if (!dragging_
-                && (current - pressGlobal_).manhattanLength() >= QApplication::startDragDistance()) {
-                dragging_ = true;
-                emit dragStarted(pressGlobal_);
-            }
-            if (dragging_) emit dragMoved(current);
+    if (watched == dragHandle_ && event->type() == QEvent::MouseButtonPress) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            pressed_ = true;
+            dragging_ = false;
+            pressGlobal_ = mouse->globalPosition().toPoint();
+            lastGlobal_ = pressGlobal_;
+            dragHandle_->setCursor(Qt::ClosedHandCursor);
+            dragHandle_->grabMouse();
             return true;
-        } else if (event->type() == QEvent::MouseButtonRelease && pressed_) {
-            auto* mouse = static_cast<QMouseEvent*>(event);
-            if (mouse->button() == Qt::LeftButton) {
-                const bool wasDragging = dragging_;
-                pressed_ = false;
-                dragging_ = false;
-                dragHandle_->releaseMouse();
-                dragHandle_->setCursor(Qt::OpenHandCursor);
-                if (wasDragging) {
-                    emit dragFinished(mouse->globalPosition().toPoint());
-                } else {
-                    emit menuRequested(pressGlobal_);
-                }
-                return true;
-            }
         }
+    }
+    if (!pressed_) return QFrame::eventFilter(watched, event);
+    const auto type = event->type();
+    if (type == QEvent::MouseMove) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        const QPoint current = mouse->globalPosition().toPoint();
+        if (!(mouse->buttons() & Qt::LeftButton)) {
+            const bool wasDragging = dragging_;
+            pressed_ = false;
+            dragging_ = false;
+            if (QWidget::mouseGrabber() == dragHandle_) dragHandle_->releaseMouse();
+            dragHandle_->setCursor(Qt::OpenHandCursor);
+            if (wasDragging) emit dragFinished(current);
+            return true;
+        }
+        if (!dragging_
+            && (current - pressGlobal_).manhattanLength() >= QApplication::startDragDistance()) {
+            dragging_ = true;
+            emit dragStarted(pressGlobal_);
+        }
+        lastGlobal_ = current;
+        if (dragging_) emit dragMoved(current);
+        return true;
+    }
+    if (type == QEvent::MouseButtonRelease) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            const bool wasDragging = dragging_;
+            const QPoint current = mouse->globalPosition().toPoint();
+            pressed_ = false;
+            dragging_ = false;
+            if (QWidget::mouseGrabber() == dragHandle_) dragHandle_->releaseMouse();
+            dragHandle_->setCursor(Qt::OpenHandCursor);
+            if (wasDragging) {
+                emit dragFinished(current);
+            } else {
+                emit menuRequested(pressGlobal_);
+            }
+            return true;
+        }
+    }
+    if (type == QEvent::ApplicationDeactivate || type == QEvent::WindowDeactivate) {
+        const bool wasDragging = dragging_;
+        pressed_ = false;
+        dragging_ = false;
+        if (QWidget::mouseGrabber() == dragHandle_) dragHandle_->releaseMouse();
+        dragHandle_->setCursor(Qt::OpenHandCursor);
+        if (wasDragging) emit dragFinished(lastGlobal_);
+        return false;
     }
     return QFrame::eventFilter(watched, event);
 }

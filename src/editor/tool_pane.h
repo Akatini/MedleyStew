@@ -33,4 +33,5 @@ private:
     bool pressed_ = false;
     bool dragging_ = false;
     QPoint pressGlobal_;
+    QPoint lastGlobal_;
 };

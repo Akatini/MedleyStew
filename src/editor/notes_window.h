@@ -94,7 +94,8 @@ private:
     void setToolPaneDockSide(ToolPane* pane, int side);
     void refreshModuleDockHandles();
     void updateModuleDockOverlayGeometry();
-    void setModuleDockWidth(int side, int desiredWidth);
+    void setModuleDockWidth(int side, int desiredWidth, bool allowCollapse = false);
+    void finishModuleDockResize();
     void clampModuleDockWidths();
     void toggleModuleDock(int side);
     void showToolPaneMenu(ToolPane* pane, const QPoint& globalPos);

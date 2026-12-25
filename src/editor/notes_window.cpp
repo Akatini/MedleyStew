@@ -1239,13 +1239,6 @@ NotesWindow::NotesWindow(QWidget* parent)
         QToolButton#leftModuleHandle:hover, QToolButton#rightModuleHandle:hover {
             background: #e7f0ea; color: #285c4e; border-color: #b8c9c0;
         }
-        QToolButton#moduleDockCollapse {
-            background: transparent; color: #587366; border: 1px solid transparent;
-            border-radius: 4px; font-size: 14px; font-weight: 600; padding: 0px;
-        }
-        QToolButton#moduleDockCollapse:hover {
-            background: #e7f0ea; color: #285c4e; border-color: #d2e2d8;
-        }
         QFrame#leftDockResizeHandle, QFrame#rightDockResizeHandle { background: transparent; border: none; }
         QFrame#leftDockResizeHandle:hover, QFrame#rightDockResizeHandle:hover {
             background: rgba(82, 132, 117, 30%); border-radius: 3px;
@@ -2549,7 +2542,7 @@ void NotesWindow::updateModuleDockOverlayGeometry()
     if (rightModuleHandle_->isVisible()) rightModuleHandle_->raise();
 }
 
-void NotesWindow::setModuleDockWidth(int side, int desiredWidth)
+void NotesWindow::setModuleDockWidth(int side, int desiredWidth, bool allowCollapse)
 {
     auto* dock = side == 1 ? leftModules_ : rightModules_;
     auto* other = side == 1 ? rightModules_ : leftModules_;
@@ -2558,8 +2551,32 @@ void NotesWindow::setModuleDockWidth(int side, int desiredWidth)
     const int mainMinimum = reviewPane_->isVisible() ? 560 : 420;
     const int available = reviewWorkspace_->width() - otherWidth - 15 - mainMinimum;
     const int maximum = qMax(210, qMin(440, available));
-    const int width = qBound(210, desiredWidth, maximum);
+    const int width = allowCollapse
+        ? qBound(0, desiredWidth, maximum)
+        : qBound(210, desiredWidth, maximum);
     if (dock->width() != width) dock->setFixedWidth(width);
+    updateModuleDockOverlayGeometry();
+}
+
+void NotesWindow::finishModuleDockResize()
+{
+    if (resizingDockSide_ == 0) return;
+    const int side = resizingDockSide_;
+    resizingDockSide_ = 0;
+    if (reviewWorkspace_ && QWidget::mouseGrabber() == reviewWorkspace_) {
+        reviewWorkspace_->releaseMouse();
+    }
+    auto* dock = side == 1 ? leftModules_ : rightModules_;
+    if (!dock) return;
+    if (dock->width() <= 120) {
+        const int restore = qBound(210, resizeStartWidth_, 440);
+        dock->setFixedWidth(restore);
+        dock->setExpanded(false);
+    } else {
+        setModuleDockWidth(side, dock->width());
+    }
+    clampModuleDockWidths();
+    refreshModuleDockHandles();
     updateModuleDockOverlayGeometry();
 }
 
@@ -2991,6 +3008,11 @@ void NotesWindow::setStyleListExpanded(bool expanded)
 bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
 {
     const auto type = event->type();
+    if (resizingDockSide_ != 0
+        && (type == QEvent::ApplicationDeactivate || type == QEvent::WindowDeactivate)) {
+        finishModuleDockResize();
+        return QMainWindow::eventFilter(watched, event);
+    }
     if ((type == QEvent::MouseButtonPress || type == QEvent::MouseMove || type == QEvent::MouseButtonRelease)
         && (watched == leftDockResize_ || watched == rightDockResize_ || resizingDockSide_ != 0)) {
         auto* mouse = static_cast<QMouseEvent*>(event);
@@ -3000,20 +3022,22 @@ bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
             resizeStartGlobalX_ = mouse->globalPosition().toPoint().x();
             auto* dock = resizingDockSide_ == 1 ? leftModules_ : rightModules_;
             resizeStartWidth_ = dock ? dock->width() : 0;
-            if (auto* handle = qobject_cast<QWidget*>(watched)) handle->grabMouse();
+            if (reviewWorkspace_) reviewWorkspace_->grabMouse();
             return true;
         }
         if (resizingDockSide_ != 0 && type == QEvent::MouseMove) {
+            if (!(mouse->buttons() & Qt::LeftButton)) {
+                finishModuleDockResize();
+                return true;
+            }
             const int delta = mouse->globalPosition().toPoint().x() - resizeStartGlobalX_;
             setModuleDockWidth(resizingDockSide_,
-                resizingDockSide_ == 1 ? resizeStartWidth_ + delta : resizeStartWidth_ - delta);
+                resizingDockSide_ == 1 ? resizeStartWidth_ + delta : resizeStartWidth_ - delta, true);
             return true;
         }
         if (resizingDockSide_ != 0 && type == QEvent::MouseButtonRelease
             && mouse->button() == Qt::LeftButton) {
-            if (auto* handle = qobject_cast<QWidget*>(watched)) handle->releaseMouse();
-            resizingDockSide_ = 0;
-            clampModuleDockWidths();
+            finishModuleDockResize();
             return true;
         }
     }
