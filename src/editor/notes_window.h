@@ -14,6 +14,7 @@ class QButtonGroup;
 class QCheckBox;
 class QAction;
 class QCloseEvent;
+class QShowEvent;
 class QFrame;
 class QLabel;
 class QMimeData;
@@ -47,6 +48,7 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private:
     void createNote();

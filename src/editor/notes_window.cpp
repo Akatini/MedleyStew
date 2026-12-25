@@ -2528,7 +2528,7 @@ void NotesWindow::updateModuleDockOverlayGeometry()
     const auto placeResize = [&](int side) {
         auto* dock = side == 1 ? leftModules_ : rightModules_;
         auto* handle = side == 1 ? leftDockResize_ : rightDockResize_;
-        const bool show = available && dock->isVisible() && dock->isExpanded();
+        const bool show = available && dock->isExpanded();
         handle->setVisible(show);
         if (!show) return;
         const QRect geometry = dock->geometry();
@@ -3003,6 +3003,16 @@ void NotesWindow::setStyleListExpanded(bool expanded)
     const QString label = expanded ? tr("收起样式") : tr("更多样式");
     moreStyles_->setToolTip(label);
     moreStyles_->setAccessibleName(label);
+}
+
+void NotesWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    QTimer::singleShot(0, this, [this] {
+        clampModuleDockWidths();
+        refreshModuleDockHandles();
+        updateModuleDockOverlayGeometry();
+    });
 }
 
 bool NotesWindow::eventFilter(QObject* watched, QEvent* event)
